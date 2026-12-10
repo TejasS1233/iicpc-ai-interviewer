@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are emberkv, c++ and record. It also has store, acros and address."
+    },
+    {
+      "question": null,
+      "answer": "pagesim is a project I wrote myself. The main pieces are pagesim, c++ and page. It also has evict, algorithm and fifo."
+    },
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has log_records_ and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are basic, crash and cut. It also has file, format, fsync and logg."
+    },
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are recs, good and kPath. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": null,
+      "answer": "pagesim is a project I wrote myself. The main pieces are hand_, pages_ and ref_. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "emberkv is a project I wrote myself. The main pieces are benchmark, code and condition. It also has measurement, numb, report and test."
+    }
+  ]
+}

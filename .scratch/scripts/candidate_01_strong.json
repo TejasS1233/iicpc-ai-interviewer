@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": null,
+      "answer": "selfchat is a project I wrote myself. The main pieces are selfchat, python and selfchat. It also has #shopp, chat and command."
+    },
+    {
+      "question": null,
+      "answer": "Tlawng Raft is a project I wrote myself. The main pieces are tlawng raft, javascript and raft. It also has game, left and paus."
+    },
+    {
+      "question": null,
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has query_words and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": null,
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "selfchat is a project I wrote myself. The main pieces are clear, csv and data. It also has file, json, python and read."
+    },
+    {
+      "question": null,
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": null,
+      "answer": "selfchat is a project I wrote myself. The main pieces are store, assertEqual and folder. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": null,
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": null,
+      "answer": "Tlawng Raft is a project I wrote myself. The main pieces are raft, world and fillStyle. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "Tlawng Raft is a project I wrote myself. The main pieces are raft, world and fillStyle. It also has fillRect and step. The function reads the input, calls the next step, updates the state and returns the result."
+    }
+  ]
+}

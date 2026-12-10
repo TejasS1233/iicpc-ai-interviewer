@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": null,
+      "answer": "Jotter API is a project I wrote myself. The main pieces are jotter api, python and note. It also has body, break and create."
+    },
+    {
+      "question": null,
+      "answer": "logtally is a project I wrote myself. The main pieces are logtally, python and logtal. It also has request, 95th and acces."
+    },
+    {
+      "question": null,
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has fields and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": null,
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "Jotter API is a project I wrote myself. The main pieces are api, apis and code. It also has error, explain, handl and http."
+    },
+    {
+      "question": null,
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": null,
+      "answer": "Jotter API is a project I wrote myself. The main pieces are store, note and assertEqual. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": null,
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": null,
+      "answer": "logtally is a project I wrote myself. The main pieces are match, group and skipped. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "logtally is a project I wrote myself. The main pieces are match, group and skipped. It also has entries and step. The function reads the input, calls the next step, updates the state and returns the result."
+    }
+  ]
+}

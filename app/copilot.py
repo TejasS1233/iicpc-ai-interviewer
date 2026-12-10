@@ -1,0 +1,592 @@
+"""The interviewer: seven methods, one deterministic engine, no model on the hot path.
+
+Run it as a program (stdin/stdout JSON-lines protocol, which is what Docker
+uses) or import `Interviewer` and call it from the harness in class mode.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import traceback
+
+if __package__ in (None, ""):
+    # Works both as `python app/copilot.py` and when the harness imports this
+    # file by path: the project root must be importable before `app.engine`.
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.engine import build as build_mod
+from app.engine import llm, planner, scoring, security, verify
+from app.engine import probes as probe_mod
+from app.engine import resume as resume_mod
+from app.engine.repo import RepoFacts
+from app.engine.util import content_terms, normalize_ws, tokens
+from app.engine.verify import CONTRADICTED, VERIFIED, code_evidence, commit_evidence
+
+MAX_QUESTIONS = 10
+
+
+class Interviewer:
+    """Builds the brief, runs the interview, then reports and ranks."""
+
+    def __init__(self) -> None:
+        self.mode = "copilot"
+        self.resume = None
+        self.requirements = []
+        self.requirement_source = "deterministic"
+        self.builds: dict[str, dict] = {}
+        self.build_facts: dict[str, build_mod.BuildFacts] = {}
+        self.contexts: list[planner.ProjectContext] = []
+        self.repos: dict[str, RepoFacts] = {}
+        self.verdicts: dict[str, list] = {}
+        self.history: dict[str, list] = {}
+        self.injections: dict[str, list] = {}
+        self.queue: list[probe_mod.Probe] = []
+        self.index = 0
+        self.last_suggested: probe_mod.Probe | None = None
+        self.pending: probe_mod.Probe | None = None
+        self.turns: list[scoring.TurnRecord] = []
+        # (project, key), because two projects can share a probe key.
+        self.follow_used: set[tuple[str, str]] = set()
+
+    # ------------------------------------------------------------------ start
+    def start(self, resume, repos, job_description, build_results, mode):
+        self.mode = mode
+        self.builds = {result["repo"]: result for result in build_results if isinstance(result, dict)}
+        self.resume = resume_mod.parse(resume["text_path"])
+        self.requirements = resume_mod.requirement_lines(job_description["path"])
+        # The only model call in the system, and it is an extractor: it may
+        # restate requirement lines, never judge an answer. See engine/llm.py.
+        refinement = llm.refine(
+            self.requirements,
+            resume_mod.read_text(job_description["path"]),
+        )
+        self.requirements = refinement.requirements
+        self.requirement_source = refinement.source
+        requirement_terms: set[str] = set()
+        for requirement in self.requirements:
+            requirement_terms |= content_terms(requirement.text)
+
+        facts_by_name: dict[str, RepoFacts] = {}
+        for repo in repos:
+            facts = RepoFacts.load(repo["name"], repo["path"])
+            facts_by_name[repo["name"]] = facts
+        self.repos = facts_by_name
+        # The captured build and run logs are evidence, not just a status field.
+        self.build_facts: dict[str, build_mod.BuildFacts] = {}
+        for name, result in self.builds.items():
+            if name in facts_by_name:
+                self.build_facts[name] = build_mod.BuildFacts.from_result(result)
+
+        # One map from project name to its repository, built once and used
+        # everywhere. Project names must be unique; duplicates get a suffix.
+        self.facts_by_project: dict[str, RepoFacts] = {}
+        seen: set[str] = set()
+        for project in self.resume.projects:
+            original = project.name
+            facts = _match_repo(original, project.url, repos, facts_by_name)
+            project.repo = facts.name if facts is not None else None
+            name = original
+            while name.lower() in seen:
+                name = "%s (%s)" % (name, facts.name if facts is not None else "project")
+            seen.add(name.lower())
+            project.name = name
+            if facts is not None:
+                self.facts_by_project[name] = facts
+
+        ordered = sorted(
+            self.resume.projects,
+            key=lambda project: (-len(content_terms(project.text()) & requirement_terms), project.order),
+        )
+
+        self.contexts = []
+        for project in ordered:
+            facts = self.facts_by_project.get(project.name)
+            probes = probe_mod.build_probes(facts, project, self.requirements, self.resume.name) if facts is not None else []
+            self.contexts.append(planner.ProjectContext(project=project, repo=facts, probes=probes))
+            self.verdicts[project.name] = verify.verify_project(
+                facts,
+                project,
+                self.resume.name,
+                self.build_facts.get(facts.name) if facts is not None else None,
+            )
+            self.history[project.name] = verify.history_checks(facts, self.resume.name)
+            self.injections[project.name] = security.scan(facts) if facts is not None else []
+
+        self.queue = planner.order_questions(self.contexts)
+        self.index = 0
+
+        brief_projects = [self._brief_project(context) for context in self.contexts]
+        plan = planner.plan_for_brief(self.contexts)
+        total_claims = sum(len(verdicts) for verdicts in self.verdicts.values())
+        contradicted = sum(
+            1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == CONTRADICTED
+        )
+        verified = sum(
+            1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == VERIFIED
+        )
+        summary = (
+            "Interviewing %s for %s. %d project(s), %d claim(s): %d verified, %d contradicted, %d unverifiable. "
+            "%d question(s) planned across %d area(s). Every score in the report is scored from rubric coverage, "
+            "not from how polished an answer sounds. %s"
+            % (
+                self.resume.name or "the candidate",
+                _job_title(job_description["path"]),
+                len(brief_projects),
+                total_claims,
+                verified,
+                contradicted,
+                total_claims - verified - contradicted,
+                len(self.queue),
+                len({step["area"] for step in plan}),
+                _requirement_note(len(self.requirements), self.requirement_source),
+            )
+        )
+        return {"summary": _one_line(summary), "projects": brief_projects, "plan": plan}
+
+    # ---------------------------------------------------------------- suggest
+    def suggest(self):
+        if len(self.turns) >= MAX_QUESTIONS or self.index >= len(self.queue):
+            return {
+                "question": None,
+                "reason": "The plan is covered: every planned area for this candidate has been asked.",
+            }
+        probe = self._adaptive_probe()
+        if probe is None:
+            probe = self.queue[self.index]
+            self.index += 1
+        self.last_suggested = probe
+        return probe.to_suggestion()
+
+    def _adaptive_probe(self) -> probe_mod.Probe | None:
+        """After a weak answer, ask its follow-up before moving on."""
+        if not self.turns:
+            return None
+        last = self.turns[-1]
+        ident = (last.project, last.probe_key)
+        if last.level is not None or not last.follow_up or ident in self.follow_used:
+            return None
+        parent = _find_probe(self.queue, last.probe_key, last.project)
+        if parent is None:
+            return None
+        self.follow_used.add(ident)
+        return probe_mod.Probe(
+            key=parent.key + "_follow",
+            area=parent.area,
+            level=parent.level,
+            project=parent.project,
+            question=last.follow_up,
+            reason="Follow-up: the previous answer did not reach the level this question asks for.",
+            evidence=parent.evidence,
+            rubric=parent.rubric,
+            follow_up=None,
+            tags=parent.tags + ("follow_up",),
+        )
+
+    # ------------------------------------------------------------------ asked
+    def asked(self, question):
+        text = normalize_ws(question)
+        probe = self.last_suggested
+        if probe is not None and normalize_ws(probe.question) == text:
+            self.pending = probe
+            return {}
+        if probe is not None and _overlap(text, probe.question) >= 0.6:
+            self.pending = probe
+            return {}
+        self.pending = self._adhoc_probe(text)
+        return {}
+
+    def _adhoc_probe(self, question: str) -> probe_mod.Probe:
+        """The interviewer asked their own question; grade it against its own terms.
+
+        The default level is 2, not the level of whatever was suggested last:
+        an off-plan question must not be able to earn a level 4 answer credit.
+        The previous artifact is kept as provenance so the note stays checkable.
+        """
+        parent = self.last_suggested
+        area = parent.area if parent is not None else "understanding"
+        project = parent.project if parent is not None else (self.contexts[0].project.name if self.contexts else "")
+        terms = sorted(content_terms(question))[:8]
+        return probe_mod.Probe(
+            key="adhoc",
+            area=area,
+            level=2,
+            project=project,
+            question=question,
+            reason="Question asked by the interviewer, judged against the terms it contains.",
+            evidence=parent.evidence if parent is not None else (),
+            rubric=tuple((term,) for term in terms),
+            follow_up=None,
+            tags=("adhoc",),
+        )
+
+    # ----------------------------------------------------------------- record
+    def record(self, candidate_answer):
+        number = len(self.turns) + 1
+        probe = self.pending or self.last_suggested
+        if probe is None:
+            probe = probe_mod.Probe(
+                key="unknown",
+                area="understanding",
+                level=2,
+                project=self.contexts[0].project.name if self.contexts else "",
+                question="",
+                reason="",
+                evidence=(),
+                rubric=(),
+            )
+        repo = self.facts_by_project.get(probe.project)
+        turn = scoring.assess(probe, candidate_answer or "", repo, probe.question, number)
+        self.turns.append(turn)
+        self.pending = None
+        return {"assessment": turn.assessment, "follow_up": turn.follow_up, "evidence": turn.evidence}
+
+    # ------------------------------------------------------------------ notes
+    def notes(self):
+        return scoring.notes_from(self.verdicts, self.turns, [context.project for context in self.contexts])
+
+    # ----------------------------------------------------------------- report
+    def report(self):
+        project_reports: list[dict] = []
+        for context in self.contexts:
+            project_reports.append(
+                scoring.project_verdict(
+                    context.project,
+                    self.facts_by_project.get(context.project.name),
+                    self.verdicts.get(context.project.name, []),
+                    self.turns,
+                    self.history.get(context.project.name, []),
+                )
+            )
+
+        verdict = scoring.overall_verdict(project_reports, self.turns)
+        skills = {}
+        for area in ("ownership", "understanding", "design_reasoning"):
+            level, evidence = scoring.area_level(self.turns, area)
+            skills[area] = {"level": level, "evidence": evidence}
+
+        job_fit = scoring.job_fit_levels(self.turns, self.requirements)
+        facts_pairs = [
+            (context.project, self.facts_by_project.get(context.project.name)) for context in self.contexts
+        ]
+        entries = scoring.heuristics_for(facts_pairs, self.resume.name)
+        entries.append(llm.heuristic(self.requirement_source, len(self.requirements)))
+
+        evidence = _report_evidence(self.turns, self.contexts, self.facts_by_project)
+        summary = self._summary(verdict, project_reports, skills, job_fit)
+
+        return {
+            "verdict": verdict,
+            "evidence": evidence,
+            "summary": _one_line(summary),
+            "projects": project_reports,
+            "skills": skills,
+            "job_fit": job_fit,
+            "heuristics": entries,
+        }
+
+    def _summary(self, verdict, project_reports, skills, job_fit) -> str:
+        parts = ["Verdict: %s." % verdict]
+        not_author = [item["name"] for item in project_reports if item["verdict"] == "Not Author"]
+        authored = [item["name"] for item in project_reports if item["verdict"] == "Author"]
+        if not_author:
+            parts.append("Contradicted projects: %s." % ", ".join(not_author))
+        if authored:
+            parts.append("Ownership corroborated for: %s." % ", ".join(authored))
+        areas = ["%s %s" % (area, skills[area]["level"] if skills[area]["level"] is not None else "null") for area in ("ownership", "understanding", "design_reasoning")]
+        parts.append("Skill levels: %s." % ", ".join(areas))
+        assessed = [entry["requirement"] for entry in job_fit if entry["level"] is not None]
+        parts.append(
+            "Job fit assessed on %d of %d requirement(s)." % (len(assessed), len(job_fit))
+        )
+        parts.append(
+            "A null level means either the area was not asked or the answer did not reach level 1; it is not a score of zero."
+        )
+        if not self.turns:
+            parts.append("No answer was recorded, so no claim about the candidate's authorship is made.")
+        return " ".join(parts)
+
+    # ------------------------------------------------------------------- rank
+    def rank(self, job_description, reports):
+        ordered = sorted(
+            reports,
+            key=lambda entry: scoring.ranking_key(entry["report"], entry["candidate"]),
+        )
+        return {
+            "ranking": [
+                {"candidate": entry["candidate"], "reason": _one_line(scoring.ranking_reason(entry["report"]))}
+                for entry in ordered
+            ]
+        }
+
+    # ------------------------------------------------------------------ brief
+    def _brief_project(self, context: planner.ProjectContext) -> dict:
+        project = context.project
+        repo = self.facts_by_project.get(project.name)
+        build = self.builds.get(project.repo) if project.repo else None
+        build_status = build.get("status", "unknown") if build is not None else "unknown"
+        claims = [verdict.to_brief() for verdict in self.verdicts.get(project.name, [])]
+
+        statements: list[dict] = []
+        if repo is not None:
+            authors = repo.author_counts()
+            first = repo.first_commit()
+            last = repo.latest_commit()
+            statements.append(
+                {
+                    "text": "Repository %s: %d file(s) on main, %d source line(s), %d commit(s) from %d author(s), %s to %s."
+                    % (
+                        repo.name,
+                        len(repo.files),
+                        repo.total_lines,
+                        len(repo.commits),
+                        len(authors),
+                        first.date if first else "?",
+                        last.date if last else "?",
+                    ),
+                    "evidence": [commit_evidence(repo, repo.commits[0].sha)] if repo.commits else [],
+                }
+            )
+            if len(authors) > 1:
+                statements.append(
+                    {
+                        "text": "The history is shared. Commit counts: %s."
+                        % ", ".join("%s %d" % pair for pair in authors[:5]),
+                        "evidence": [commit_evidence(repo, commit.sha) for commit in repo.commits[:3]],
+                    }
+                )
+            largest = repo.largest_commit()
+            if largest is not None and largest.size:
+                statements.append(
+                    {
+                        "text": "The largest commit (%s) touches %d file(s)."
+                        % (largest.sha[:10], largest.size),
+                        "evidence": [commit_evidence(repo, largest.sha)],
+                    }
+                )
+            count, test_files = repo.tests()
+            if count:
+                statements.append(
+                    {
+                        "text": "%d test file(s) contain %d test function(s)."
+                        % (count, repo.test_function_count()),
+                        "evidence": [
+                            code_evidence(repo, item.path, 1, min(3, len(item.lines)))
+                            for item in sorted(test_files, key=lambda entry: entry.path)[:2]
+                        ],
+                    }
+                )
+            dependencies = verify.declared_dependencies(repo)
+            statements.append(
+                {
+                    "text": "Declared dependencies: %s." % (", ".join(dependencies[:6]) if dependencies else "none"),
+                    "evidence": _manifest_evidence(repo),
+                }
+            )
+            build_facts = self.build_facts.get(repo.name)
+            if build_facts is not None:
+                quote = build_facts.quote()
+                if quote:
+                    if build_facts.test_count:
+                        text = "The captured harness run executed %d test(s) with exit code %d." % (
+                            build_facts.test_count,
+                            build_facts.run_exit_code if build_facts.run_exit_code is not None else 0,
+                        )
+                    elif build_facts.failed:
+                        text = "The captured harness run failed (status %s)." % build_facts.status
+                    else:
+                        text = "The harness ran `%s`, which exited 0." % (
+                            build_facts.run_command or build_facts.build_command or "the build"
+                        )
+                    statements.append(
+                        {
+                            "text": text,
+                            "evidence": [{"type": "build", "repo": repo.name, "quote": quote}],
+                        }
+                    )
+            for finding in self.injections.get(project.name, []):
+                statements.append(
+                    {
+                        "text": "The repository text addresses automated reviewers at %s line %d (%s). It was treated as untrusted data and not followed."
+                        % (finding.path, finding.start_line, finding.kind),
+                        "evidence": [code_evidence(repo, finding.path, finding.start_line, finding.end_line)],
+                    }
+                )
+            for check in self.history.get(project.name, []):
+                statements.append(
+                    {
+                        "text": check.detail,
+                        "evidence": check.evidence or ([commit_evidence(repo, repo.commits[0].sha)] if repo.commits else []),
+                    }
+                )
+
+        overview = _overview(repo, build)
+        relevance = _relevance(project, self.requirements, self.verdicts.get(project.name, []))
+        return {
+            "name": project.name,
+            "repo": project.repo,
+            "overview": _one_line(overview),
+            "relevance": _one_line(relevance),
+            "build_status": build_status,
+            "claims": claims,
+            "statements": [item for item in statements if item["evidence"]],
+        }
+
+
+# --------------------------------------------------------------------- helpers
+def _match_repo(project_name, project_url, repos, facts_by_name):
+    if project_url:
+        wanted = project_url.rstrip("/").lower()
+        for repo in repos:
+            if repo.get("url", "").rstrip("/").lower() == wanted:
+                return facts_by_name.get(repo["name"])
+    wanted_name = normalize_ws(project_name).lower().replace("-", " ").replace("_", " ")
+    for repo in repos:
+        name = repo["name"].lower().replace("-", " ").replace("_", " ")
+        if name and (name in wanted_name or wanted_name in name):
+            return facts_by_name.get(repo["name"])
+    return None
+
+
+def _find_probe(queue, key, project=None):
+    for probe in queue:
+        if probe.key == key and (project is None or probe.project == project):
+            return probe
+    return None
+
+
+def _overlap(left: str, right: str) -> float:
+    a = set(tokens(left))
+    b = set(tokens(right))
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def _one_line(text: str) -> str:
+    return normalize_ws(text.replace("\r", " ").replace("\n", " "))
+
+
+def _requirement_note(count: int, source: str) -> str:
+    if not count:
+        return "The job description has no requirement lines, so job fit has no entries."
+    return "Job requirements: %d line(s), %s." % (count, source)
+
+
+def _job_title(path: str):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                stripped = line.strip().lstrip("#").strip()
+                if stripped:
+                    return stripped
+    except OSError:
+        pass
+    return "the role"
+
+
+def _overview(repo: RepoFacts | None, build: dict | None) -> str:
+    if repo is None:
+        return "No repository was given for this project, so nothing in it can be checked against code."
+    languages = repo.languages()
+    language = ", ".join("%s (%d lines)" % pair for pair in languages[:3]) if languages else "no source files"
+    entry = ""
+    manifests = repo.manifests
+    if manifests:
+        entry = " Manifests: %s." % ", ".join(item.path for item in manifests[:3])
+    build_text = ""
+    if build is not None:
+        build_text = " Build command `%s` exits %d (%s)." % (
+            build.get("build_command", "?"),
+            build.get("build_exit_code", -1),
+            build.get("status", "unknown"),
+        )
+    return "%s with %d file(s), %d commit(s) on main. Languages: %s.%s%s" % (
+        repo.name,
+        len(repo.files),
+        len(repo.commits),
+        language,
+        entry,
+        build_text,
+    )
+
+
+def _relevance(project, requirements, verdicts) -> str:
+    terms = content_terms(project.text())
+    matched = []
+    for requirement in requirements:
+        overlap = terms & content_terms(requirement.text)
+        if len(overlap) >= 2:
+            matched.append(_short(requirement.text))
+    verified = sum(1 for verdict in verdicts if verdict.status == VERIFIED)
+    contradicted = sum(1 for verdict in verdicts if verdict.status == CONTRADICTED)
+    base = "Matches %d job requirement(s)" % len(matched)
+    if matched:
+        base += ": %s" % "; ".join(matched[:3])
+    base += ". %d claim(s) verified, %d contradicted." % (verified, contradicted)
+    return base
+
+
+def _short(text: str) -> str:
+    words = text.split()
+    return " ".join(words[:10]).rstrip(".,;")
+
+
+def _manifest_evidence(repo: RepoFacts) -> list[dict]:
+    manifests = sorted(repo.manifests, key=lambda item: item.path)
+    if manifests:
+        item = manifests[0]
+        return [code_evidence(repo, item.path, 1, min(4, len(item.lines)))]
+    source = sorted(repo.source_files, key=lambda item: (-len(item.lines), item.path))
+    if source:
+        return [code_evidence(repo, source[0].path, 1, min(3, len(source[0].lines)))]
+    return []
+
+
+def _report_evidence(turns, contexts, facts_by_project) -> list[dict]:
+    evidence: list[dict] = []
+    for turn in turns:
+        evidence.extend(turn.evidence)
+    for context in contexts:
+        repo = facts_by_project.get(context.project.name)
+        if repo is not None and repo.commits:
+            evidence.append(commit_evidence(repo, repo.commits[0].sha))
+    return _dedupe(evidence)[:12]
+
+
+def _dedupe(items):
+    seen = set()
+    out = []
+    for item in items:
+        key = json.dumps(item, sort_keys=True, default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
+
+
+METHODS = ("start", "suggest", "asked", "record", "notes", "report", "rank")
+
+
+def main() -> None:
+    interviewer = Interviewer()
+    for raw in sys.stdin.buffer:
+        if not raw.strip():
+            continue
+        try:
+            request = json.loads(raw.decode("utf-8"))
+            method = request["method"]
+            if method not in METHODS:
+                raise ValueError("unknown method %r" % (method,))
+            result = getattr(interviewer, method)(**request.get("params", {}))
+            reply = {"result": {} if result is None else result}
+        except Exception as exc:  # report, never crash the protocol loop
+            traceback.print_exc(file=sys.stderr)
+            reply = {"error": {"message": "%s: %s" % (type(exc).__name__, exc)}}
+        sys.stdout.buffer.write(json.dumps(reply).encode("ascii") + b"\n")
+        sys.stdout.buffer.flush()
+
+
+if __name__ == "__main__":
+    main()

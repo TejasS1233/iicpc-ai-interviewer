@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": "In a few sentences, what does Campus Eats do, and what did you build it with?",
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are campus eats, java and canteen. It also has order, food and ready."
+    },
+    {
+      "question": "In a few sentences, what does Splitkar do, and what did you build it with?",
+      "answer": "Splitkar is a project I wrote myself. The main pieces are splitkar, java and trip. It also has after, command and down."
+    },
+    {
+      "question": "Walk me through what happens inside src/campuseats/payment/Wallet.java, from the input it receives to the output it produces.",
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are studentId, amount and Entry. It also has history and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": "The history has 4 authors, and your name is on 24% of the commits. Which files did you write yourself, and how did you divide the work?",
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are studentId, amount and Entry. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for Experience with an HTTP API, as its author or as its user. Which part of Campus Eats shows that, and why is it built that way?",
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are api, author and experience. It also has http and user."
+    },
+    {
+      "question": "You built Campus Eats around input parsing and bad input. Why this approach rather than the simpler alternative, and what did it cost you?",
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are studentId, amount and Entry. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": "Pick one test in test/campuseats/PaymentServiceTest.java. What behaviour does it protect, and what change to the code would make it fail?",
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are TestRunner, Wallet and PaymentService. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": "Suppose ten times as many requests arrive at once. What breaks first in Campus Eats, and what would you change?",
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are studentId, amount and Entry. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": "The largest commit adds 7 files in one go. What did you build first, and what did you change before that commit?",
+      "answer": "Splitkar is a project I wrote myself. The main pieces are amountPaise, description and payer. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "Walk me through what happens inside src/splitkar/Expense.java, from the input it receives to the output it produces.",
+      "answer": "Splitkar is a project I wrote myself. The main pieces are amountPaise, description and payer. It also has sharedBy and step. The function reads the input, calls the next step, updates the state and returns the result."
+    }
+  ]
+}

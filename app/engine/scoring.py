@@ -1,0 +1,516 @@
+"""Scoring: deterministic, rubric-based, and deliberately blind to style.
+
+The model is not the judge. Each probe carries the concepts a good answer
+should contain; an answer is scored by which of those concepts it actually
+states. Fluency, length, confidence and English quality are never features,
+which is what the fairness requirement and the LLM-judge bias literature both
+demand.
+
+Three numbers decide a level, and all three are declared in `heuristics`:
+
+- RUBRIC_PASS: share of rubric groups the answer covers.
+- RUBRIC_PARTIAL: below this, the answer is not credited at all.
+- SPECIFIC_MIN: identifiers from the candidate's own code that the answer
+  names and that the question did not contain. This supports authorship; it
+  never overrides a contradicted claim.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .probes import REQUIREMENT_WORDS, Probe
+from .repo import RepoFacts
+from .resume import Requirement, ResumeProject
+from .util import content_terms, covered, match_tokens, normalize_ws, term_hit, tokens, unique
+from .verify import CONTRADICTED, VERIFIED, ClaimVerdict
+
+RUBRIC_PASS = 0.50
+RUBRIC_PARTIAL = 0.25
+SPECIFIC_MIN = 2
+MIN_ANSWER_WORDS = 3
+AUTHOR_MIN_VERIFIED = 2
+NOT_AUTHOR_CONTRADICTIONS = 2
+
+AREA_FALLBACK = {
+    "understanding": ("what", "how", "run", "does", "step"),
+    "ownership": ("wrote", "built", "you", "your", "yourself", "changed"),
+    "design_reasoning": ("why", "because", "trade", "choice", "instead", "alternative"),
+    "job_fit": ("requirement", "job", "code", "project", "skill"),
+}
+
+
+@dataclass
+class TurnRecord:
+    number: int
+    question: str
+    answer: str
+    area: str
+    project: str
+    probe_key: str
+    level: int | None
+    coverage: float
+    hits: tuple[str, ...]
+    specifics: tuple[str, ...]
+    assessment: str
+    follow_up: str | None
+    evidence: list[dict] = field(default_factory=list)
+    def to_evidence(self) -> dict | None:
+        quote = _quote(self.answer)
+        if quote is None:
+            return None
+        return {"type": "answer", "turn": self.number, "quote": quote}
+
+    def below(self) -> bool:
+        return self.level is None
+
+
+def _quote(answer: str) -> str | None:
+    words = [word for word in re.split(r"\s+", normalize_ws(answer)) if word]
+    if not words:
+        return None
+    return " ".join(words[:10])
+
+
+def score_answer(probe: Probe, answer: str, repo: RepoFacts | None, question: str) -> tuple[int | None, float, tuple[str, ...], tuple[str, ...]]:
+    text = normalize_ws(answer)
+    word_count = len([word for word in text.split(" ") if word])
+    if word_count < MIN_ANSWER_WORDS:
+        return None, 0.0, (), ()
+    # Enough words is not enough substance: "I wrote it." is three words and
+    # states nothing. A substantive token is one that survives the stopword
+    # filter, so an answer made only of function words earns no level.
+    if not tokens(text):
+        return None, 0.0, (), ()
+    answer_tokens = set(match_tokens(text))
+    groups = probe.rubric or (tuple(AREA_FALLBACK.get(probe.area, ())),)
+    hits: list[str] = []
+    for group in groups:
+        words = tuple(item for item in group if isinstance(item, str))
+        if any(term_hit(word.lower(), answer_tokens) for word in words):
+            hits.append(words[0] if words else "")
+    coverage = len(hits) / len(groups) if groups else 0.0
+
+    specifics: tuple[str, ...] = ()
+    if repo is not None:
+        question_tokens = set(tokens(question))
+        known = repo.distinctive_identifiers()
+        found = []
+        lowered_tokens = {token.lower() for token in answer_tokens}
+        for name in sorted(known):
+            lower = name.lower()
+            if lower in lowered_tokens and name.lower() not in question_tokens:
+                found.append(name)
+        specifics = tuple(unique(found)[:12])
+
+    if coverage >= RUBRIC_PASS:
+        level = probe.level
+    elif coverage >= RUBRIC_PARTIAL:
+        level = max(1, probe.level - 1)
+    else:
+        level = None
+    return level, coverage, tuple(hits), specifics
+
+
+def assess(probe: Probe, answer: str, repo: RepoFacts | None, question: str, number: int) -> TurnRecord:
+    level, coverage, hits, specifics = score_answer(probe, answer, repo, question)
+    words = len([word for word in normalize_ws(answer).split(" ") if word])
+
+    if words < MIN_ANSWER_WORDS:
+        assessment = (
+            "Turn %d: the answer is too short to score (fewer than %d words). Nothing is concluded from it."
+            % (number, MIN_ANSWER_WORDS)
+        )
+    elif level is None:
+        assessment = (
+            "Turn %d: %d of %d rubric point(s) stated (%s). Below level %d, so no level is recorded for this answer."
+            % (number, len(hits), len(probe.rubric), ", ".join(hits[:4]) or "none", probe.level)
+        )
+    elif level >= probe.level:
+        assessment = (
+            "Turn %d: met the level %d criterion. %d of %d rubric point(s) stated (%s); %d code identifier(s) named."
+            % (number, level, len(hits), len(probe.rubric), ", ".join(hits[:4]), len(specifics))
+        )
+    else:
+        assessment = (
+            "Turn %d: partly met level %d: %d of %d rubric point(s) stated (%s), enough for level %d only."
+            % (number, probe.level, len(hits), len(probe.rubric), ", ".join(hits[:4]), level)
+        )
+
+    follow_up = None
+    if level is None or level < probe.level:
+        follow_up = probe.follow_up
+    evidence = []
+    quote = _quote(answer)
+    if quote is not None:
+        evidence.append({"type": "answer", "turn": number, "quote": quote})
+    # The artifact the question was built from. This is what makes the turn's
+    # note checkable: the answer and the code it was asked about travel together.
+    evidence.extend(probe.evidence)
+
+    return TurnRecord(
+        number=number,
+        question=question,
+        answer=answer,
+        area=probe.area,
+        project=probe.project,
+        probe_key=probe.key,
+        level=level,
+        coverage=coverage,
+        hits=hits,
+        specifics=specifics,
+        assessment=assessment,
+        follow_up=follow_up,
+        evidence=evidence,
+    )
+
+
+def area_level(turns: list[TurnRecord], area: str) -> tuple[int | None, list[dict]]:
+    relevant = [turn for turn in turns if turn.area == area and turn.level is not None]
+    if not relevant:
+        return None, []
+    best = max(turn.level for turn in relevant)
+    evidence: list[dict] = []
+    for turn in relevant:
+        if turn.level == best:
+            evidence.extend(turn.evidence)
+    return best, _dedupe(evidence)
+
+
+def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement]) -> list[dict]:
+    """One report entry per requirement, credited from what was actually said.
+
+    The question names one requirement, but a good answer often demonstrates
+    another: "HTTP API with status codes" also evidences "explain what a query
+    returns" if the candidate says so. So a requirement is credited when either
+    its own question was graded, or any job-fit answer covers its concepts.
+    """
+    direct: dict[int, list[TurnRecord]] = {}
+    for turn in turns:
+        if not turn.probe_key.startswith("job_"):
+            continue
+        try:
+            index = int(turn.probe_key.split("_", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        direct.setdefault(index, []).append(turn)
+
+    entries: list[dict] = []
+    for index, requirement in enumerate(requirements):
+        level: int | None = None
+        evidence: list[dict] = []
+        for turn in direct.get(index, []):
+            if turn.level is not None:
+                level = max(level or 0, turn.level)
+                evidence.extend(turn.evidence)
+        if level is None:
+            anchors = content_terms(requirement.text) - REQUIREMENT_WORDS
+            if len(anchors) >= 2:
+                best_turn = None
+                best_share = 0.0
+                # Any answer can evidence a requirement: an answer about the
+                # tests also evidences a "writes tests" requirement, even if
+                # that requirement was never asked about directly.
+                for turn in turns:
+                    if turn.level is None:
+                        continue
+                    hits = covered(anchors, set(tokens(turn.answer)))
+                    share = len(hits) / len(anchors)
+                    if share > best_share:
+                        best_share = share
+                        best_turn = turn
+                if best_turn is not None and best_share >= RUBRIC_PASS:
+                    level = min(3, best_turn.level)
+                    evidence.extend(best_turn.evidence)
+        if level is None:
+            evidence = [{"type": "job_description", "quote": requirement.quote}]
+        else:
+            evidence = _dedupe(evidence + [{"type": "job_description", "quote": requirement.quote}])
+        entries.append({"requirement": requirement.text, "level": level, "evidence": evidence})
+    return entries
+
+
+def project_verdict(
+    project: ResumeProject,
+    repo: RepoFacts | None,
+    verdicts: list[ClaimVerdict],
+    turns: list[TurnRecord],
+    history: list,
+) -> dict:
+    contradicted = [verdict for verdict in verdicts if verdict.status == CONTRADICTED]
+    verified = [verdict for verdict in verdicts if verdict.status == VERIFIED]
+    own_turns = [turn for turn in turns if turn.project == project.name]
+    answered = [turn for turn in own_turns if turn.level is not None]
+    ownership = [turn for turn in own_turns if turn.area == "ownership"]
+    specifics = sum(len(turn.specifics) for turn in ownership)
+
+    code_evidence: list[dict] = []
+    if repo is not None and repo.commits:
+        code_evidence.append({"type": "commit", "repo": repo.name, "commit": repo.commits[0].sha})
+    for verdict in contradicted if contradicted else verified:
+        code_evidence.extend(verdict.evidence)
+    answer_evidence: list[dict] = []
+    for turn in answered:
+        answer_evidence.extend(turn.evidence)
+    evidence = _dedupe(answer_evidence + code_evidence)[:12]
+
+    if not answered:
+        return {
+            "name": project.name,
+            "repo": repo.name if repo is not None else None,
+            "verdict": "Inconclusive",
+            "evidence": evidence,
+        }
+
+    if (
+        len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS
+        or (contradicted and (not ownership or specifics == 0))
+    ):
+        return {
+            "name": project.name,
+            "repo": repo.name if repo is not None else None,
+            "verdict": "Not Author",
+            "evidence": evidence,
+        }
+
+    # One contradicted claim with ownership corroboration is not fraud, but the
+    # project cannot be called authored while part of its description is false.
+    if contradicted:
+        return {
+            "name": project.name,
+            "repo": repo.name if repo is not None else None,
+            "verdict": "Inconclusive",
+            "evidence": evidence,
+            "reason": "One claim is contradicted by the code, so authorship is not established for this project.",
+        }
+
+    if len(verified) >= AUTHOR_MIN_VERIFIED and ownership and specifics >= SPECIFIC_MIN:
+        return {
+            "name": project.name,
+            "repo": repo.name if repo is not None else None,
+            "verdict": "Author",
+            "evidence": evidence,
+        }
+
+    why = "Ownership was not established strongly enough (needs %d identifiers from the candidate's own code)." % SPECIFIC_MIN
+    if not owned_claims_exist(verdicts):
+        why = "No claim could be verified from the code."
+    return {
+        "name": project.name,
+        "repo": repo.name if repo is not None else None,
+        "verdict": "Inconclusive",
+        "evidence": evidence,
+        "reason": why,
+    }
+
+
+def owned_claims_exist(verdicts: list[ClaimVerdict]) -> bool:
+    return any(verdict.status == VERIFIED for verdict in verdicts)
+
+
+def overall_verdict(project_reports: list[dict], turns: list[TurnRecord]) -> str:
+    if not any(turn.level is not None for turn in turns):
+        return "Inconclusive"
+    if any(report["verdict"] == "Not Author" for report in project_reports):
+        return "Not Author"
+    if project_reports and all(report["verdict"] == "Author" for report in project_reports):
+        return "Author"
+    return "Inconclusive"
+
+
+def notes_from(verdicts_by_project: dict[str, list[ClaimVerdict]], turns: list[TurnRecord], projects: list[ResumeProject]) -> dict:
+    verified: list[dict] = []
+    contradicted: list[dict] = []
+    unclear: list[dict] = []
+    for project in projects:
+        verdicts = verdicts_by_project.get(project.name, [])
+        project_answers = [item for turn in turns if turn.project == project.name for item in turn.evidence]
+        for verdict in verdicts:
+            text = "%s: %s" % (project.name, verdict.explanation)
+            if verdict.status == VERIFIED:
+                if turns and not project_answers:
+                    unclear.append(
+                        {
+                            "text": "Repository-verified but not yet discussed in the interview. " + text,
+                            "evidence": verdict.evidence,
+                        }
+                    )
+                    continue
+                evidence = _dedupe(verdict.evidence + project_answers[:1])
+                verified.append({"text": text, "evidence": evidence})
+            elif verdict.status == CONTRADICTED:
+                evidence = _dedupe(verdict.evidence + project_answers[:1])
+                contradicted.append({"text": text, "evidence": evidence})
+            else:
+                unclear.append({"text": text, "evidence": verdict.evidence})
+    for turn in turns:
+        if turn.level is None:
+            unclear.append(
+                {
+                    "text": "Turn %d asked about %s but the answer did not reach the rubric (%s)."
+                    % (turn.number, turn.project, turn.assessment),
+                    "evidence": turn.evidence,
+                }
+            )
+        elif turn.level >= 3:
+            verified.append(
+                {
+                    "text": "Turn %d reached level %d on %s: %s"
+                    % (turn.number, turn.level, turn.area, turn.assessment),
+                    "evidence": turn.evidence,
+                }
+            )
+    if not turns:
+        unclear.append({"text": "No answer was recorded, so no interview evidence exists.", "evidence": []})
+    return {"verified": verified[:20], "contradicted": contradicted[:20], "unclear": unclear[:20]}
+
+
+def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> list[dict]:
+    entries: list[dict] = [
+        {
+            "name": "Rubric coverage needed to grant a probe's level",
+            "raw_value": RUBRIC_PASS,
+            "threshold": RUBRIC_PASS,
+            "verdict": "An answer at or above this share of rubric concepts is granted the probe's level.",
+            "source": "Declared in app/engine/scoring.py; chosen so a single lucky keyword cannot pass.",
+        },
+        {
+            "name": "Rubric coverage needed for one level below the probe",
+            "raw_value": RUBRIC_PARTIAL,
+            "threshold": RUBRIC_PARTIAL,
+            "verdict": "Between this and the pass threshold, one level below is granted; below it, no level.",
+            "source": "Declared in app/engine/scoring.py.",
+        },
+        {
+            "name": "Code identifiers named but absent from the question",
+            "raw_value": SPECIFIC_MIN,
+            "threshold": SPECIFIC_MIN,
+            "verdict": "At least this many repository-specific identifiers must appear in an ownership answer to count as corroboration.",
+            "source": "Declared in app/engine/scoring.py; identifiers come from source files on main.",
+        },
+        {
+            "name": "Verified claims needed for an Author verdict",
+            "raw_value": AUTHOR_MIN_VERIFIED,
+            "threshold": AUTHOR_MIN_VERIFIED,
+            "verdict": "A project needs this many independently verified claims before Author is possible.",
+            "source": "Declared in app/engine/scoring.py.",
+        },
+        {
+            "name": "Contradicted claims that force a Not Author verdict",
+            "raw_value": NOT_AUTHOR_CONTRADICTIONS,
+            "threshold": NOT_AUTHOR_CONTRADICTIONS,
+            "verdict": "This many contradicted claims, or one with no ownership corroboration, produce Not Author; one contradicted claim with ownership keeps the project Inconclusive.",
+            "source": "Declared in app/engine/scoring.py; a single weak claim is not treated as fraud.",
+        },
+    ]
+    for project, repo in project_facts:
+        if repo is None:
+            continue
+        entries.append(
+            {
+                "name": "Commit authorship share for %s" % project.name,
+                "raw_value": 0.0,
+                "threshold": 0.5,
+                "verdict": "Below 0.5 the history is treated as shared and ownership is probed explicitly.",
+                "source": "git log author field on main.",
+            }
+        )
+        entries.append(
+            {
+                "name": "Largest commit share of files in %s" % project.name,
+                "raw_value": round(repo.bulk_ratio(), 2),
+                "threshold": 0.5,
+                "verdict": "At or above 0.5 the history cannot show the order of work, so the candidate is asked.",
+                "source": "git log --numstat on main.",
+            }
+        )
+        entries.append(
+            {
+                "name": "Test functions counted in %s" % project.name,
+                "raw_value": repo.test_function_count(),
+                "threshold": "claimed count",
+                "verdict": "Compared with any test count the resume states; a claim above 1.5x plus 3 is contradicted.",
+                "source": "Counted from test files on main by language-specific patterns.",
+            }
+        )
+    return entries
+
+
+def heuristics_for(project_facts: list[tuple[ResumeProject, RepoFacts | None]], candidate_name: str) -> list[dict]:
+    entries = _heuristics(project_facts)
+    for project, repo in project_facts:
+        if repo is None:
+            continue
+        for entry in entries:
+            if entry["name"] == "Commit authorship share for %s" % project.name:
+                entry["raw_value"] = round(repo.author_share(candidate_name), 2)
+    return entries
+
+
+def _dedupe(items: list[dict]) -> list[dict]:
+    seen: set[str] = set()
+    out: list[dict] = []
+    for item in items:
+        key = repr(sorted(item.items()))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
+
+
+def ranking_key(report: dict, candidate: str) -> tuple:
+    """Lexicographic, deterministic, and blind to resume length and fluency.
+
+    Lower tuples sort first, so the components are negated where higher is
+    better. The candidate id is the final tie-break, ascending, so the same
+    reports always produce the same order.
+    """
+    verdict_rank = {"Author": 2, "Inconclusive": 1, "Not Author": 0}
+    projects = report.get("projects", [])
+    total = max(1, len(projects))
+    authored = sum(1 for project in projects if project.get("verdict") == "Author")
+    contradicted = sum(1 for project in projects if project.get("verdict") == "Not Author")
+    skills = report.get("skills", {})
+    levels = sorted(
+        (skills.get(area, {}).get("level") or 0) for area in ("ownership", "understanding", "design_reasoning")
+    )
+    job_levels = sorted((entry.get("level") or 0) for entry in report.get("job_fit", []))
+    return (
+        -verdict_rank.get(report.get("verdict"), 0),
+        # A share, not a count: a longer resume with more projects must not
+        # move a candidate up. Two authored projects out of two is the same
+        # as three out of three.
+        -round(authored / total, 4),
+        -sum(levels),
+        -sum(job_levels),
+        contradicted,
+        candidate,
+    )
+
+
+def ranking_reason(report: dict) -> str:
+    skills = report.get("skills", {})
+    levels = "/".join(str(skills.get(area, {}).get("level") or "-") for area in ("ownership", "understanding", "design_reasoning"))
+    job = [entry.get("level") for entry in report.get("job_fit", []) if entry.get("level")]
+    verdict = report.get("verdict", "Inconclusive")
+    if verdict == "Not Author":
+        return "Contradicted claims outrank the interview: skill levels %s, job fit %s." % (
+            levels,
+            "/".join(str(level) for level in job) or "-",
+        )
+    if verdict == "Inconclusive":
+        reason = next(
+            (project.get("reason") for project in report.get("projects", []) if project.get("reason")),
+            "",
+        )
+        detail = reason or "the evidence does not settle authorship for every project."
+        return "Inconclusive: %s Skill levels %s, job fit %s." % (
+            detail.rstrip(".") + ".",
+            levels,
+            "/".join(str(level) for level in job) or "-",
+        )
+    return "Ownership verified; skill levels %s, job fit %s, no contradicted claim." % (
+        levels,
+        "/".join(str(level) for level in job) or "-",
+    )

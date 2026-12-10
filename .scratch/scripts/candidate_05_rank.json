@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": "In a few sentences, what does SprintBoard do, and what did you build it with?",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are sprintboard, javascript and board. It also has card, plain and task."
+    },
+    {
+      "question": "In a few sentences, what does timetable-ics do, and what did you build it with?",
+      "answer": "timetable-ics is a project I wrote myself. The main pieces are timetable-ics, javascript and calendar. It also has timetable, 2026-08-03 and 2026-11-27."
+    },
+    {
+      "question": "Walk me through what happens inside scripts/smoke.js, from the input it receives to the output it produces.",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are await, board and json. It also has cards and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": "The largest commit adds 20 files in one go. What did you build first, and what did you change before that commit?",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are await, board and json. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for you can explain why your project is built the way it is and what. Which part of SprintBoard shows that, and why is it built that way?",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are change, constraint and design. It also has explain, new, project and reason."
+    },
+    {
+      "question": "In lib/position.js, line 9 uses the value 1024. Why that value, and what would change if it were halved?",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are await, board and json. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": "Pick one test in test/store.test.js. What behaviour does it protect, and what change to the code would make it fail?",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are store, assert and card. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": "Suppose the process is killed in the middle of a write. What breaks first in SprintBoard, and what would you change?",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are await, board and json. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": "The history has 7 commits over 2026-08-08 to 2026-08-23. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "timetable-ics is a project I wrote myself. The main pieces are push, until and classes. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for files, a database, or a storage format you designed yourself. Which part of SprintBoard shows that, and why is it built that way?",
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are data, database and design. It also has experience, file, format and stor."
+    }
+  ]
+}

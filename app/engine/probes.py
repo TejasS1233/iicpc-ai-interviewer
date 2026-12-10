@@ -1,0 +1,511 @@
+"""Probe generation: turn code facts into interview questions with rubrics.
+
+A probe is a question plus the evidence it is based on plus the concepts a
+good answer should contain. The question and the rubric are generated
+together, from the same artifact, so grading never has to ask "what was the
+candidate supposed to say?".
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from .repo import CodeFile, RepoFacts
+from .resume import Requirement, ResumeProject
+from .util import content_terms, normalize_ws, tokens, unique
+from .verify import code_evidence, commit_evidence
+
+MECHANISM = ("step", "loop", "call", "function", "update", "check", "read", "write", "return", "store", "send", "parse")
+REASONING = ("because", "reason", "chose", "trade", "instead", "faster", "slower", "memory", "simple", "cost", "alternative", "limit", "cheaper")
+OWNERSHIP = ("wrote", "built", "first", "then", "start", "change", "add", "fix", "test", "refactor", "commit", "rewrite")
+SCALING = ("break", "bottleneck", "scale", "memory", "cpu", "disk", "cache", "index", "lock", "queue", "batch", "limit", "slow", "grow")
+
+# Job descriptions are mostly boilerplate. These words describe how a
+# requirement is phrased, not what the project must do, so they are not
+# evidence that a repository meets the requirement.
+REQUIREMENT_WORDS = frozenset(
+    """
+    experience design check quality ability knowledge familiar familiarity understanding strong
+    solid good excellent plus bonus nice must want wants wanted need needs required requirement
+    requirements year years team teams product products software developer development engineer
+    engineering system systems service services write writing build building maintain maintaining
+    work working collaborate collaboration communication ownership own ensure ensuring include
+    including example examples tool tools technology technologies project projects own yourself
+    """.split()
+)
+
+TOPICS = (
+    ("persistence", re.compile(r"\b(?:fsync|flush|write[- ]ahead|\bwal\b|journal|checkpoint|recover|snapshot|commit)\b", re.IGNORECASE),
+     "what happens to data that is being written when the process stops"),
+    ("hashing", re.compile(r"\b(?:hash|bucket|probe|tombstone|load factor|collision)\b", re.IGNORECASE),
+     "how lookups stay fast as the table fills up"),
+    ("concurrency", re.compile(r"\b(?:mutex|lock|semaphore|thread|atomic|channel|goroutine|async|await|worker)\b", re.IGNORECASE),
+     "what happens when two requests touch the same data at once"),
+    ("networking", re.compile(r"\b(?:socket|listen|route|router|request|response|http|endpoint)\b", re.IGNORECASE),
+     "how a request is routed and answered"),
+    ("parsing", re.compile(r"\b(?:parse|token|lexer|split|csv|json|regex)\b", re.IGNORECASE),
+     "how malformed input is detected and handled"),
+    ("graphics", re.compile(r"\b(?:canvas|render|sprite|draw|animation|frame)\b", re.IGNORECASE),
+     "how a frame is updated and drawn"),
+    ("money", re.compile(r"\b(?:paise|cent|amount|balance|round|decimal)\b", re.IGNORECASE),
+     "how rounding is handled so totals stay exact"),
+    ("ordering", re.compile(r"\b(?:position|rank|sort|index|order)\b", re.IGNORECASE),
+     "how the ordering stays consistent when an item moves"),
+)
+
+TOPIC_PHRASE = {
+    "persistence": "durability and crash recovery",
+    "hashing": "the hash table and its probe sequence",
+    "concurrency": "concurrent access to shared state",
+    "networking": "the request path",
+    "parsing": "input parsing and bad input",
+    "graphics": "the render loop",
+    "money": "exact money arithmetic",
+    "ordering": "the ordering scheme",
+}
+
+
+@dataclass
+class Probe:
+    key: str
+    area: str
+    level: int
+    project: str
+    question: str
+    reason: str
+    evidence: tuple[dict, ...]
+    rubric: tuple[tuple[str, ...], ...]
+    follow_up: str | None = None
+    tags: tuple[str, ...] = ()
+    asked: bool = False
+
+    def to_suggestion(self) -> dict:
+        reply = {
+            "question": self.question,
+            "reason": self.reason,
+            "area": self.area,
+            "project": self.project,
+        }
+        if self.evidence:
+            reply["evidence"] = list(self.evidence)
+        return reply
+
+
+def _block(repo: RepoFacts, path: str, start: int = 1, end: int = 3) -> dict:
+    return code_evidence(repo, path, start, end)
+
+
+def _ident_frequency(file: CodeFile) -> list[tuple[int, str]]:
+    """Distinctive identifiers in a file, most frequent first, then alphabetical."""
+    counts: dict[str, int] = {}
+    for match in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", file.text):
+        counts[match] = counts.get(match, 0) + 1
+    from .repo import COMMON_IDENTIFIERS
+
+    ranked = [
+        (count, name)
+        for name, count in counts.items()
+        if name.lower() not in COMMON_IDENTIFIERS and not name.isupper()
+    ]
+    ranked.sort(key=lambda pair: (-pair[0], pair[1]))
+    return ranked
+
+
+def _identifier_groups(file: CodeFile, limit: int = 4) -> tuple[tuple[str, ...], ...]:
+    names = unique(name for _count, name in _ident_frequency(file))
+    return tuple((name,) for name in names[:limit])
+
+
+def _frequent_terms(text: str, limit: int) -> list[str]:
+    counts: dict[str, int] = {}
+    for word in re.findall(r"[A-Za-z0-9_+#][A-Za-z0-9_+#.\-/]*", text):
+        lowered = word.lower()
+        if len(lowered) < 4 or lowered.isdigit():
+            continue
+        for term in content_terms(lowered):
+            counts[term] = counts.get(term, 0) + 1
+    ranked = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
+    return [term for term, _count in ranked[:limit]]
+
+
+_LANGUAGE_ALIASES = {
+    "javascript": ("javascript", "js", "node"),
+    "typescript": ("typescript", "ts"),
+    "python": ("python",),
+    "java": ("java",),
+    "go": ("go", "golang"),
+    "rust": ("rust",),
+    "ruby": ("ruby",),
+    "php": ("php",),
+    "csharp": ("c#", "csharp", "c sharp"),
+    "cpp": ("c++", "cpp"),
+    "c": ("c",),
+}
+
+
+def _language_group(language: str) -> tuple[str, ...]:
+    return _LANGUAGE_ALIASES.get(language.lower(), (language.lower(),))
+
+
+_NON_PRODUCT_PATHS = re.compile(r"(?:^|/)(?:demo|demos|example|examples|sample|samples|bench|benchmark|fixture|fixtures)(?:/|\.|$)|(?:^|/)(?:demo|example|sample)[\w.-]*\.\w+$", re.IGNORECASE)
+
+
+def _is_product_file(path: str) -> bool:
+    return _NON_PRODUCT_PATHS.search(path) is None
+
+
+def core_file(repo: RepoFacts, project_terms: set[str]) -> CodeFile | None:
+    """The file a candidate should be able to explain: largest, claim-relevant."""
+    candidates = [item for item in repo.source_files if item.kind == "source" and len(item.lines) >= 15]
+    if not candidates:
+        candidates = [item for item in repo.source_files if item.kind == "source"] or repo.source_files
+    if not candidates:
+        return None
+
+    def score(item: CodeFile) -> tuple[int, int, str]:
+        name_terms = content_terms(item.path.replace("/", " ").replace(".", " "))
+        relevance = len(name_terms & project_terms)
+        return (-relevance, -len(item.lines), item.path)
+
+    return sorted(candidates, key=score)[0]
+
+
+def _topic(repo: RepoFacts) -> tuple[str, re.Pattern[str], str, tuple[str, int, int]] | None:
+    """The strongest topic that occurs in source files, not only in the docs.
+
+    Counted per tag, so a game with one incidental "request" in a comment does
+    not get a networking question. Ties keep the TOPICS order, which is stable.
+    """
+    best = None
+    best_score = 0
+    for tag, pattern, _label in TOPICS:
+        lines = [row for row in repo.word_lines(pattern, limit=8, kinds=("source", "test")) if _is_product_file(row[0])][:1]
+        if not lines:
+            continue
+        score = len([row for row in repo.word_lines(pattern, limit=40, kinds=("source", "test")) if _is_product_file(row[0])])
+        if score > best_score:
+            best_score = score
+            path, number, _text = lines[0]
+            end = min(number + 2, repo.line_count(path))
+            best = (tag, pattern, TOPIC_PHRASE[tag], (path, number, max(number, end)))
+    return best if best_score >= 3 else None
+
+
+def _literal(repo: RepoFacts) -> tuple[str, int, str] | None:
+    """A named numeric constant worth asking about, with its file and line.
+
+    Prefers a constant that the author bothered to explain: a config-like file,
+    a nearby "why" comment, or a ratio. That is where a trade-off question has
+    a real answer in the code itself.
+    """
+    assignment = re.compile(
+        r"^\s*(?:export\s+)?(?:const|let|var|final|static)?\s*([A-Z][A-Z0-9_]{1,}|[a-z]\w*)\s*[=:]\s*(\d+(?:\.\d+)?(?:\s*/\s*\d+)?)\s*;?\s*(?://.*)?$"
+    )
+    candidates = []
+    for item in repo.source_files:
+        if item.kind != "source" or not _is_product_file(item.path):
+            continue
+        config_like = bool(re.search(r"config|constant|setting|tuning|params", item.path, re.IGNORECASE))
+        for number, line in enumerate(item.lines, 1):
+            match = assignment.match(line)
+            if match is None:
+                continue
+            name, value = match.group(1), normalize_ws(match.group(2))
+            if not value or len(value) > 10 or value in {"0", "0.0"}:
+                continue
+            context = " ".join(item.lines[max(0, number - 4) : number + 7]).lower()
+            explained = bool(re.search(r"\bwhy\b|\bbecause\b|\bso that\b|\btune|\btrade|\botherwise\b|\bworst case\b", context))
+            tuning = bool(re.search(r"^(?:MAX|MIN|STEP|TICK|RATE|SPEED|TIMEOUT|LIMIT|RETRY|CAP|SIZE|THRESHOLD)", name))
+            score = 0
+            score += 3 if config_like else 0
+            score += 2 if explained else 0
+            score += 3 if "/" in value else 0
+            score += 2 if tuning else 0
+            score += 1 if name.isupper() else 0
+            score += 1 if len(item.lines) < 400 else 0
+            candidates.append((-score, item.path, number, value))
+    if not candidates:
+        return None
+    candidates.sort()
+    _score, path, number, value = candidates[0]
+    return path, number, value
+
+
+def build_probes(
+    repo: RepoFacts,
+    project: ResumeProject,
+    requirements: list[Requirement],
+    candidate_name: str,
+) -> list[Probe]:
+    probes: list[Probe] = []
+    terms = content_terms(project.text())
+    core = core_file(repo, terms)
+    languages = repo.languages()
+    language_name = languages[0][0] if languages else "code"
+
+    # 1. Level 1: what it does. The baseline every interview needs.
+    readme = repo.readme
+    if readme is not None:
+        what_evidence = (_block(repo, readme.path, 1, min(6, len(readme.lines))),)
+    elif core is not None:
+        what_evidence = (_block(repo, core.path, 1, min(3, len(core.lines))),)
+    else:
+        what_evidence = ()
+    overview_text = " ".join(readme.lines[:12]) if readme is not None else (core.text if core is not None else "")
+    language_terms = set(_language_group(language_name))
+    domain: list[str] = []
+    for term in _frequent_terms(overview_text, 12):
+        if term in language_terms or "/" in term or "." in term or term in domain:
+            continue
+        domain.append(term)
+        if len(domain) == 4:
+            break
+    probes.append(
+        Probe(
+            key="what",
+            area="understanding",
+            level=1,
+            project=project.name,
+            question="In a few sentences, what does %s do, and what did you build it with?" % project.name,
+            reason="Level 1 of the skill scale: describe what the project does. This is the baseline every later answer is compared with.",
+            evidence=what_evidence,
+            rubric=((project.name.lower(),), _language_group(language_name), *((term,) for term in domain)),
+            follow_up="Name one thing a user can do with it that the code makes possible.",
+            tags=("what",),
+        )
+    )
+
+    # 2. Level 2: how it works, anchored to one concrete file.
+    if core is not None:
+        probes.append(
+            Probe(
+                key="how",
+                area="understanding",
+                level=2,
+                project=project.name,
+                question="Walk me through what happens inside %s, from the input it receives to the output it produces." % core.path,
+                reason="Level 2 of the skill scale: explain how the cited file works. It is the largest claim-relevant source file.",
+                evidence=(_block(repo, core.path, 1, min(3, len(core.lines))),),
+                rubric=(*_identifier_groups(core), MECHANISM),
+                follow_up="Which function in that file is called first, and which one decides the result?",
+                tags=("how",),
+            )
+        )
+
+    # 3. Level 3: why a specific decision was made.
+    if core is not None:
+        literal = _literal(repo)
+        if literal is not None:
+            literal_path, number, value = literal
+            probes.append(
+                Probe(
+                    key="why_literal",
+                    area="design_reasoning",
+                    level=3,
+                    project=project.name,
+                    question="In %s, line %d uses the value %s. Why that value, and what would change if it were halved?"
+                    % (literal_path, number, value),
+                    reason="Level 3 of the skill scale: a trade-off with a concrete alternative. The value is cited from the code.",
+                    evidence=(_block(repo, literal_path, number, number),),
+                    rubric=(*_identifier_groups(core, 3), REASONING),
+                    follow_up="What would you need to measure to know that value is right?",
+                    tags=("why", "literal"),
+                )
+            )
+        topic = _topic(repo)
+        if topic is not None:
+            tag, _pattern, phrase, (path, start, end) = topic
+            probes.append(
+                Probe(
+                    key="why_topic_%s" % tag,
+                    area="design_reasoning",
+                    level=3,
+                    project=project.name,
+                    question="You built %s around %s. Why this approach rather than the simpler alternative, and what did it cost you?"
+                    % (project.name, phrase),
+                    reason="Level 3 of the skill scale: the design decision behind a concrete part of the code.",
+                    evidence=(_block(repo, path, start, end),),
+                    rubric=(*_identifier_groups(core, 3), REASONING),
+                    follow_up="What is the weakest part of that design today?",
+                    tags=("why", "topic", tag),
+                )
+            )
+
+    # 4. Level 4: extend or adapt under a new constraint.
+    if core is not None:
+        constraint = _constraint(repo)
+        probes.append(
+            Probe(
+                key="adapt",
+                area="design_reasoning",
+                level=4,
+                project=project.name,
+                question="Suppose %s. What breaks first in %s, and what would you change?" % (constraint, project.name),
+                reason="Level 4 of the skill scale: extend the project under a constraint it was not built for.",
+                evidence=(_block(repo, core.path, 1, min(3, len(core.lines))),),
+                rubric=(*_identifier_groups(core, 3), SCALING),
+                follow_up="Which change would you make first, and how would you know it helped?",
+                tags=("adapt",),
+            )
+        )
+
+    # 5. Ownership: history shape. Cite the commits, ask what only an author knows.
+    largest = repo.largest_commit()
+    authors = repo.author_counts()
+    share = repo.author_share(candidate_name)
+    if largest is not None:
+        if len(authors) > 1 and share < 0.6:
+            detail = "The history has %d authors, and your name is on %d%% of the commits. Which files did you write yourself, and how did you divide the work?" % (
+                len(authors),
+                round(share * 100),
+            )
+            reason = "Ownership: the repository is shared, so the candidate's own contribution has to be stated."
+            evidence = tuple(commit_evidence(repo, commit.sha) for commit in _commits_by(repo, candidate_name)[:3])
+        elif largest.size >= max(5, int(len(repo.files) * 0.5)) and repo.commit_count <= 6:
+            detail = "The largest commit adds %d files in one go. What did you build first, and what did you change before that commit?" % largest.size
+            reason = "Ownership: a single bulk commit means the history cannot show the order of work, so the candidate must."
+            evidence = (commit_evidence(repo, largest.sha),)
+        else:
+            detail = "The history has %d commits over %s to %s. Which part took the longest, and what did the first commits get wrong?" % (
+                repo.commit_count,
+                repo.first_commit().date if repo.first_commit() else "?",
+                repo.latest_commit().date if repo.latest_commit() else "?",
+            )
+            reason = "Ownership: an author can describe where the time went and what changed after the first attempt."
+            evidence = (commit_evidence(repo, repo.commits[0].sha),) if repo.commits else ()
+        probes.append(
+            Probe(
+                key="ownership_history",
+                area="ownership",
+                level=3,
+                project=project.name,
+                question=detail,
+                reason=reason,
+                evidence=evidence,
+                rubric=(*(_identifier_groups(core, 3) if core is not None else ()), OWNERSHIP),
+                follow_up="Name a file you changed more than once, and say what changed.",
+                tags=("ownership", "history"),
+            )
+        )
+
+    # 6. Tests: what one test protects, tied to a named test file.
+    count, files = repo.tests()
+    if files:
+        test_file = sorted(files, key=lambda item: (-len(item.lines), item.path))[0]
+        groups = _identifier_groups(test_file, 3)
+        probes.append(
+            Probe(
+                key="tests",
+                area="understanding",
+                level=2,
+                project=project.name,
+                question="Pick one test in %s. What behaviour does it protect, and what change to the code would make it fail?" % test_file.path,
+                reason="Understanding: tests state behaviour. The cited file is the largest test file in the repository.",
+                evidence=(_block(repo, test_file.path, 1, min(3, len(test_file.lines))),),
+                rubric=(*groups, ("fail", "break", "assert", "expect", "error")),
+                follow_up="Which behaviour in this project has no test at all?",
+                tags=("tests",),
+            )
+        )
+
+    # 7. Job fit: one probe per requirement that this repository can evidence.
+    for index, requirement in enumerate(requirements):
+        matched = _requirement_match(repo, requirement)
+        if matched is None:
+            continue
+        path, start, end = matched
+        probes.append(
+            Probe(
+                key="job_%d" % index,
+                area="job_fit",
+                level=3,
+                project=project.name,
+                question="The job asks for %s. Which part of %s shows that, and why is it built that way?"
+                % (_requirement_phrase(requirement.text), project.name),
+                reason="Job fit: the requirement is matched to a concrete part of the candidate's own code.",
+                evidence=(_block(repo, path, start, end),),
+                rubric=tuple((term,) for term in sorted(content_terms(requirement.text) | set(tokens(requirement.text)))),
+                follow_up="Where does that part of the code stop being enough for the job's requirement?",
+                tags=("job_fit",),
+            )
+        )
+
+    return probes
+
+
+def _commits_by(repo: RepoFacts, name: str):
+    wanted = {token for token in tokens(name.replace(".", " ")) if len(token) > 2}
+    found = []
+    for commit in repo.commits:
+        have = {token for token in tokens(commit.author.replace(".", " ")) if len(token) > 2}
+        if wanted & have or commit.author.lower() == name.lower():
+            found.append(commit)
+    return found
+
+
+def _constraint(repo: RepoFacts) -> str:
+    tags = {tag for tag, pattern, _label in TOPICS if repo.word_lines(pattern, limit=1, kinds=("source", "test"))}
+    if "persistence" in tags:
+        return "the process is killed in the middle of a write"
+    if "networking" in tags:
+        return "ten times as many requests arrive at once"
+    if "graphics" in tags:
+        return "the game has to run on a phone at 60 frames per second"
+    if "money" in tags:
+        return "the group has a thousand members instead of five"
+    return "the input grows ten times larger"
+
+
+def _requirement_phrase(text: str) -> str:
+    lowered = text.strip().rstrip(".")
+    for prefix in ("must have:", "nice to have:", "must have", "nice to have"):
+        if lowered.lower().startswith(prefix):
+            lowered = lowered[len(prefix) :].strip(" :")
+    if ":" in lowered and len(lowered.split(":", 1)[1].strip()) > 12:
+        lowered = lowered.split(":", 1)[1].strip()
+    words = lowered.split()
+    if len(words) > 14:
+        lowered = " ".join(words[:14])
+    trailing = {"and", "or", "with", "including", "include", "the", "a", "an", "of", "to", "in", "for", "as", "at", "by", "such", "that", "which", "on", "from"}
+    words = lowered.split()
+    while words and words[-1].lower().strip(".,;:") in trailing:
+        words.pop()
+    return " ".join(words).rstrip(".,;:")
+
+
+def _requirement_match(repo: RepoFacts, requirement: Requirement) -> tuple[str, int, int] | None:
+    """The source file that best evidences a requirement, if any does.
+
+    The anchors are the requirement's content terms minus job-description
+    boilerplate. A match needs at least two anchors in the *same* source file:
+    scattered incidental words across a repository are not evidence that the
+    requirement was met.
+    """
+    anchors = content_terms(requirement.text) - REQUIREMENT_WORDS
+    if len(anchors) < 2:
+        return None
+    best: tuple[int, str, int] | None = None
+    for item in repo.source_files:
+        if item.kind != "source":
+            continue
+        lowered = item.text.lower()
+        present = {anchor for anchor in anchors if anchor in lowered}
+        if len(present) < 2:
+            continue
+        first_line = 0
+        for number, line in enumerate(item.lines, 1):
+            if any(anchor in line.lower() for anchor in present):
+                first_line = number
+                break
+        if not first_line:
+            continue
+        candidate = (len(present), item.path, first_line)
+        if best is None or (-candidate[0], candidate[1], candidate[2]) < (-best[0], best[1], best[2]):
+            best = candidate
+    if best is None:
+        return None
+    share = best[0] / len(anchors)
+    if share < 0.34:
+        return None
+    path, start = best[1], best[2]
+    return path, start, min(start + 2, repo.line_count(path))

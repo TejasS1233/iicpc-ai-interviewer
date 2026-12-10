@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": "In a few sentences, what does emberkv do, and what did you build it with?",
+      "answer": "emberkv is a project I wrote myself. The main pieces are emberkv, c++ and record. It also has store, acros and address."
+    },
+    {
+      "question": "In a few sentences, what does pagesim do, and what did you build it with?",
+      "answer": "pagesim is a project I wrote myself. The main pieces are pagesim, c++ and page. It also has evict, algorithm and fifo."
+    },
+    {
+      "question": "Walk me through what happens inside src/store.cpp, from the input it receives to the output it produces.",
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has log_records_ and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": "The history has 22 commits over 2026-02-07 to 2026-04-05. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for you can explain why your project is built the way it is and what. Which part of emberkv shows that, and why is it built that way?",
+      "answer": "emberkv is a project I wrote myself. The main pieces are change, constraint and design. It also has explain, new, project and reason."
+    },
+    {
+      "question": "You built emberkv around durability and crash recovery. Why this approach rather than the simpler alternative, and what did it cost you?",
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": "Pick one test in tests/test_wal.cpp. What behaviour does it protect, and what change to the code would make it fail?",
+      "answer": "emberkv is a project I wrote myself. The main pieces are recs, good and kPath. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": "Suppose the process is killed in the middle of a write. What breaks first in emberkv, and what would you change?",
+      "answer": "emberkv is a project I wrote myself. The main pieces are table_, Store and good. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": "The history has 8 commits over 2025-10-11 to 2025-11-02. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "pagesim is a project I wrote myself. The main pieces are hand_, pages_ and ref_. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for files, a database, or a storage format you designed yourself. Which part of emberkv shows that, and why is it built that way?",
+      "answer": "emberkv is a project I wrote myself. The main pieces are data, database and design. It also has experience, file, format and stor."
+    }
+  ]
+}

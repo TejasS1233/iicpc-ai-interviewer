@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": "In a few sentences, what does selfchat do, and what did you build it with?",
+      "answer": "selfchat is a project I wrote myself. The main pieces are selfchat, python and selfchat. It also has #shopp, chat and command."
+    },
+    {
+      "question": "In a few sentences, what does Tlawng Raft do, and what did you build it with?",
+      "answer": "Tlawng Raft is a project I wrote myself. The main pieces are tlawng raft, javascript and raft. It also has game, left and paus."
+    },
+    {
+      "question": "Walk me through what happens inside selfchat/search.py, from the input it receives to the output it produces.",
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has query_words and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": "The history has 13 commits over 2026-08-08 to 2026-09-13. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for you can explain why your project is built the way it is and what. Which part of selfchat shows that, and why is it built that way?",
+      "answer": "selfchat is a project I wrote myself. The main pieces are change, constraint and design. It also has explain, new, project and reason."
+    },
+    {
+      "question": "In selfchat/repl.py, line 21 uses the value 5. Why that value, and what would change if it were halved?",
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+      "answer": "selfchat is a project I wrote myself. The main pieces are store, assertEqual and folder. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": "Suppose the input grows ten times larger. What breaks first in selfchat, and what would you change?",
+      "answer": "selfchat is a project I wrote myself. The main pieces are word, query and words. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": "The history has 21 commits over 2026-01-10 to 2026-03-15. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "Tlawng Raft is a project I wrote myself. The main pieces are raft, world and fillStyle. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for files, a database, or a storage format you designed yourself. Which part of selfchat shows that, and why is it built that way?",
+      "answer": "selfchat is a project I wrote myself. The main pieces are data, database and design. It also has experience, file, format and stor."
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": "In a few sentences, what does Jotter API do, and what did you build it with?",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are jotter api, python and note. It also has body, break and create."
+    },
+    {
+      "question": "In a few sentences, what does logtally do, and what did you build it with?",
+      "answer": "logtally is a project I wrote myself. The main pieces are logtally, python and logtal. It also has request, 95th and acces."
+    },
+    {
+      "question": "Walk me through what happens inside jotter/app.py, from the input it receives to the output it produces.",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has fields and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": "The history has 14 commits over 2026-06-08 to 2026-10-15. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for you can explain why your project is built the way it is and what. Which part of Jotter API shows that, and why is it built that way?",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are change, constraint and design. It also has explain, new, project and reason."
+    },
+    {
+      "question": "In jotter/app.py, line 18 uses the value 100. Why that value, and what would change if it were halved?",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are store, note and assertEqual. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": "Suppose ten times as many requests arrive at once. What breaks first in Jotter API, and what would you change?",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are notes, store and send_json. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": "The largest commit adds 5 files in one go. What did you build first, and what did you change before that commit?",
+      "answer": "logtally is a project I wrote myself. The main pieces are match, group and skipped. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for files, a database, or a storage format you designed yourself. Which part of Jotter API shows that, and why is it built that way?",
+      "answer": "Jotter API is a project I wrote myself. The main pieces are data, database and design. It also has experience, file, format and stor."
+    }
+  ]
+}

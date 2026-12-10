@@ -1,0 +1,45 @@
+{
+  "notes_after_each_turn": true,
+  "turns": [
+    {
+      "question": "In a few sentences, what does Parcel Tracker do, and what did you build it with?",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are parcel tracker, python and track. It also has charact, deliver and noth."
+    },
+    {
+      "question": "In a few sentences, what does Roomsplit do, and what did you build it with?",
+      "answer": "Roomsplit is a project I wrote myself. The main pieces are roomsplit, python and roomsplit. It also has room, balanc and between."
+    },
+    {
+      "question": "Walk me through what happens inside parceltrack/server.py, from the input it receives to the output it produces.",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are conn, raise and store. It also has errors and step. The function reads the input, calls the next step, updates the state and returns the result."
+    },
+    {
+      "question": "The history has 31 commits over 2026-02-07 to 2026-04-11. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are conn, raise and store. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for you can explain why your project is built the way it is and what. Which part of Parcel Tracker shows that, and why is it built that way?",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are change, constraint and design. It also has explain, new, project and reason."
+    },
+    {
+      "question": "In parceltrack/store.py, line 11 uses the value 100. Why that value, and what would change if it were halved?",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are conn, raise and store. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+    },
+    {
+      "question": "Pick one test in tests/test_api.py. What behaviour does it protect, and what change to the code would make it fail?",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are assertEqual, parcels and call. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
+    },
+    {
+      "question": "Suppose the process is killed in the middle of a write. What breaks first in Parcel Tracker, and what would you change?",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are conn, raise and store. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
+    },
+    {
+      "question": "The history has 8 commits over 2025-09-06 to 2025-10-04. Which part took the longest, and what did the first commits get wrong?",
+      "answer": "Roomsplit is a project I wrote myself. The main pieces are names, paise and owes. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": "The job asks for files, a database, or a storage format you designed yourself. Which part of Parcel Tracker shows that, and why is it built that way?",
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are data, database and design. It also has experience, file, format and stor."
+    }
+  ]
+}

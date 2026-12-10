@@ -169,7 +169,7 @@ cloned repository, and writes `brief.json`, `notes.json`, `report.json`, `transc
 ### Provenance viewer
 
 ```powershell
-.venv\Scripts\python.exe app\viewer.py --run starter-kit\runs\v2-01
+.venv\Scripts\python.exe app\viewer.py --run starter-kit\runs\demo-01
 ```
 
 Every chip in the page opens what it cites: the exact file lines from the checked-out

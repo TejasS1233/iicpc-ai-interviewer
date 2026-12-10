@@ -37,7 +37,7 @@ def first_code_evidence(data):
 
 def test_a_run_loads_into_one_payload():
     if not (RUN / "transcript.json").exists():
-        pytest.skip("run folders are produced by .scratch/run_all.py")
+        pytest.skip("run folders are produced by scripts/run_all.py")
     data = payload()
     assert data["run"]["candidate"] == "candidate_01"
     assert data["run"]["interview_mode"] == "copilot"
@@ -50,7 +50,7 @@ def test_a_run_loads_into_one_payload():
 
 def test_every_turn_has_its_question_and_answer():
     if not (RUN / "transcript.json").exists():
-        pytest.skip("run folders are produced by .scratch/run_all.py")
+        pytest.skip("run folders are produced by scripts/run_all.py")
     for turn in payload()["turns"]:
         assert turn["question"]
         assert turn["answer"]
@@ -59,7 +59,7 @@ def test_every_turn_has_its_question_and_answer():
 
 def test_code_evidence_opens_the_cited_lines():
     if not (RUN / "transcript.json").exists():
-        pytest.skip("run folders are produced by .scratch/run_all.py")
+        pytest.skip("run folders are produced by scripts/run_all.py")
     data = payload()
     evidence = first_code_evidence(data)
     assert evidence is not None
@@ -73,7 +73,7 @@ def test_code_evidence_opens_the_cited_lines():
 
 def test_the_viewer_refuses_to_leave_the_repositories():
     if not (RUN / "transcript.json").exists():
-        pytest.skip("run folders are produced by .scratch/run_all.py")
+        pytest.skip("run folders are produced by scripts/run_all.py")
     result = viewer.read_code(str(RUN), "selfchat", "../../resume.txt", 1, 2)
     assert "error" in result
     result = viewer.read_code(str(RUN), "selfchat", "C:/Windows/win.ini", 1, 2)
@@ -82,7 +82,7 @@ def test_the_viewer_refuses_to_leave_the_repositories():
 
 def test_the_page_embeds_the_run_and_no_placeholder():
     if not (RUN / "transcript.json").exists():
-        pytest.skip("run folders are produced by .scratch/run_all.py")
+        pytest.skip("run folders are produced by scripts/run_all.py")
     page = viewer.render(payload())
     assert "__RUN_JSON__" not in page
     assert "provenance viewer" in page.lower()
@@ -104,7 +104,7 @@ def test_the_page_script_parses(tmp_path):
 
 def test_the_http_server_serves_the_page_and_evidence():
     if not (RUN / "transcript.json").exists():
-        pytest.skip("run folders are produced by .scratch/run_all.py")
+        pytest.skip("run folders are produced by scripts/run_all.py")
     data = payload()
     evidence = first_code_evidence(data)
     viewer.Handler.run_dir = str(RUN)

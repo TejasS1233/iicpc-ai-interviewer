@@ -1,6 +1,6 @@
 """Run one interview in this process and report its time and memory footprint.
 
-Used by .scratch/make_latency.py. Output is one JSON object on stdout.
+Used by scripts/make_latency.py. Output is one JSON object on stdout.
 """
 import ctypes
 import ctypes.wintypes
@@ -12,7 +12,7 @@ import tracemalloc
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, ".scratch"))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 from make_scripts import load_candidate, natural  # noqa: E402
 

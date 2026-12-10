@@ -2,7 +2,7 @@
 
 Preparation time and per-method time come from the harness' own latency.json
 (so they include the JSON-lines boundary). Memory is the peak working set of a
-fresh process that runs one whole interview: .scratch/one_run.py.
+fresh process that runs one whole interview: scripts/one_run.py.
 """
 import datetime
 import json
@@ -27,7 +27,7 @@ def read_json(path, default=None):
 
 def measure(candidate):
     done = subprocess.run(
-        [PY, os.path.join(ROOT, ".scratch", "one_run.py"), candidate],
+        [PY, os.path.join(ROOT, "scripts", "one_run.py"), candidate],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -77,7 +77,7 @@ def main():
     today = datetime.date.today().isoformat()
     text = """# Latency and footprint
 
-Measured on {today} with `python .scratch/make_latency.py` on Windows, CPython
+Measured on {today} with `python scripts/make_latency.py` on Windows, CPython
 {py}, a single process, no GPU. Every number below is measured, not estimated.
 
 ## Preparation, one `start` per candidate
@@ -127,7 +127,7 @@ was **{slowest:.3f} s**, about {slowest_share:.2f} % of the 20 s limit.
 
 ```powershell
 cd ai-interviewer
-.venv\\Scripts\\python.exe .scratch\\make_latency.py
+.venv\\Scripts\\python.exe scripts\\make_latency.py
 ```
 """.format(
         today=today,

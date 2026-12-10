@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.getcwd())
@@ -7,9 +8,27 @@ sys.path.insert(0, os.getcwd())
 from app.copilot import Interviewer
 
 KIT = os.path.join(os.getcwd(), "starter-kit")
-SCRATCH = os.path.join(os.getcwd(), ".scratch", "repos")
-OUT = os.path.join(os.getcwd(), ".scratch", "scripts")
+SCRATCH = os.path.join(os.getcwd(), "scripts", "repos")
+OUT = os.path.join(os.getcwd(), "scripts", "answers")
 os.makedirs(OUT, exist_ok=True)
+
+
+def ensure_repo(candidate, repo, folder):
+    """Clone the candidate's bundle on first use, exactly as the harness does."""
+    dest = os.path.join(SCRATCH, candidate, repo["name"])
+    if os.path.isdir(os.path.join(dest, ".git")):
+        return dest
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    subprocess.run(
+        [
+            "git", "-c", "core.logAllRefUpdates=false", "clone", "--template=",
+            "-c", "core.logAllRefUpdates=false", os.path.join(folder, repo["bundle"]), dest,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", dest, "remote", "remove", "origin"], check=False, capture_output=True)
+    return dest
 
 
 def load_candidate(candidate, job_override=None):
@@ -17,7 +36,7 @@ def load_candidate(candidate, job_override=None):
     manifest = json.load(open(os.path.join(folder, "candidate.json"), encoding="utf-8"))
     repos = []
     for repo in manifest["repos"]:
-        path = os.path.join(SCRATCH, candidate, repo["name"])
+        path = ensure_repo(candidate, repo, folder)
         repos.append({"name": repo["name"], "url": repo.get("url", ""), "path": path})
     job_path = job_override or os.path.join(folder, manifest["job_description"])
     # The harness supplies absolute paths inside the run folder. Mirror that

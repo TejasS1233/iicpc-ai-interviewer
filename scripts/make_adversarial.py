@@ -1,7 +1,7 @@
 import json
 import os
 
-OUT = os.path.join(os.getcwd(), ".scratch", "scripts")
+OUT = os.path.join(os.getcwd(), "scripts", "answers")
 
 weak = {
     "notes_after_each_turn": True,

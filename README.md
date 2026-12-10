@@ -158,7 +158,7 @@ cd starter-kit
 ..\.venv\Scripts\python.exe -m harness run `
   --cmd '"..\.venv\Scripts\python.exe" "..\app\copilot.py"' `
   --candidate candidates/candidate_01 `
-  --script ..\.scratch\scripts\candidate_01_strong.json `
+  --script ..\scripts\answers\candidate_01_strong.json `
   --out runs\demo-01
 ```
 
@@ -180,14 +180,14 @@ The viewer reads only the files the harness wrote, so it cannot change a score.
 
 ```powershell
 .venv\Scripts\python.exe -m pytest tests -q      # 103 tests
-.venv\Scripts\python.exe .scratch\run_all.py     # six candidates, copilot mode
-.venv\Scripts\python.exe .scratch\run_all.py mode=ai_only suffix=ai
-.venv\Scripts\python.exe .scratch\run_rank.py
-.venv\Scripts\python.exe .scratch\run_repro.py
-.venv\Scripts\python.exe .scratch\run_adversarial.py
-.venv\Scripts\python.exe .scratch\run_fairness.py
-.venv\Scripts\python.exe .scratch\make_proof.py  # regenerate PROOF.md
-.venv\Scripts\python.exe .scratch\make_latency.py
+.venv\Scripts\python.exe scripts\run_all.py     # six candidates, copilot mode
+.venv\Scripts\python.exe scripts\run_all.py mode=ai_only suffix=ai
+.venv\Scripts\python.exe scripts\run_rank.py
+.venv\Scripts\python.exe scripts\run_repro.py
+.venv\Scripts\python.exe scripts\run_adversarial.py
+.venv\Scripts\python.exe scripts\run_fairness.py
+.venv\Scripts\python.exe scripts\make_proof.py  # regenerate PROOF.md
+.venv\Scripts\python.exe scripts\make_latency.py
 ```
 
 ### Container
@@ -259,7 +259,7 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached extractor
 tests/                103 unit and harness-integration tests
-.scratch/             run drivers and report generators
+scripts/             run drivers and report generators
 docs/LATENCY.md       measured preparation, per-method time, memory and VRAM
 PROOF.md              generated trust results
 Dockerfile            harness --docker-image entry point

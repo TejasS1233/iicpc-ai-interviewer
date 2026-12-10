@@ -1,6 +1,6 @@
 # Latency and footprint
 
-Measured on 2026-12-10 with `python .scratch/make_latency.py` on Windows, CPython
+Measured on 2026-12-10 with `python scripts/make_latency.py` on Windows, CPython
 3.12.13, a single process, no GPU. Every number below is measured, not estimated.
 
 ## Preparation, one `start` per candidate
@@ -12,12 +12,12 @@ repository and every build log.
 
 | candidate | start, in-process | start, harness | peak RSS | Python peak | VRAM |
 | --- | --- | --- | --- | --- | --- |
-| candidate_01 | 0.953 s | 1.031 s | 23.2 MB | 0.7 MB | 0.0 MB |
-| candidate_02 | 0.937 s | 1.109 s | 23.3 MB | 0.6 MB | 0.0 MB |
-| candidate_03 | 0.974 s | 1.125 s | 23.4 MB | 0.6 MB | 0.0 MB |
-| candidate_04 | 0.914 s | 1.156 s | 22.7 MB | 0.4 MB | 0.0 MB |
-| candidate_05 | 0.865 s | 1.109 s | 23.2 MB | 0.5 MB | 0.0 MB |
-| candidate_06 | 0.918 s | 0.984 s | 23.0 MB | 0.5 MB | 0.0 MB |
+| candidate_01 | 1.029 s | 1.031 s | 23.2 MB | 0.7 MB | 0.0 MB |
+| candidate_02 | 1.025 s | 1.109 s | 23.3 MB | 0.6 MB | 0.0 MB |
+| candidate_03 | 0.938 s | 1.125 s | 23.0 MB | 0.6 MB | 0.0 MB |
+| candidate_04 | 0.811 s | 1.156 s | 22.6 MB | 0.4 MB | 0.0 MB |
+| candidate_05 | 0.983 s | 1.109 s | 23.2 MB | 0.5 MB | 0.0 MB |
+| candidate_06 | 0.933 s | 0.984 s | 22.9 MB | 0.5 MB | 0.0 MB |
 
 The 10-minute preparation limit is 600 s. The slowest candidate uses about
 0.2 % of it. There is no GPU work: `torch`, `cupy`, `tensorrt` and
@@ -33,11 +33,11 @@ and serialising the reply. The harness limit for each of these is 20 s.
 
 | method | calls | mean | max | median |
 | --- | --- | --- | --- | --- |
-| suggest | 60 | 0.000008 s | 0.000024 s | 0.000007 s |
-| asked | 60 | 0.000064 s | 0.000176 s | 0.000056 s |
-| record | 60 | 0.002083 s | 0.003537 s | 0.001957 s |
-| notes | 60 | 0.000814 s | 0.001566 s | 0.000738 s |
-| report | 6 | 0.017300 s | 0.021599 s | 0.018810 s |
+| suggest | 60 | 0.000007 s | 0.000016 s | 0.000006 s |
+| asked | 60 | 0.000065 s | 0.000245 s | 0.000055 s |
+| record | 60 | 0.002013 s | 0.003413 s | 0.002016 s |
+| notes | 60 | 0.000784 s | 0.001569 s | 0.000745 s |
+| report | 6 | 0.016907 s | 0.025603 s | 0.016119 s |
 
 The slowest non-`start` reply the harness observed across the six recorded runs
 was **0.016 s**, about 0.08 % of the 20 s limit.
@@ -59,5 +59,5 @@ was **0.016 s**, about 0.08 % of the 20 s limit.
 
 ```powershell
 cd ai-interviewer
-.venv\Scripts\python.exe .scratch\make_latency.py
+.venv\Scripts\python.exe scripts\make_latency.py
 ```

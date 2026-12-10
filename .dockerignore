@@ -5,6 +5,7 @@ __pycache__
 *.pyc
 starter-kit
 .scratch
+scripts
 tests
 research
 docs

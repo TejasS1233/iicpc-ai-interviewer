@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KIT = os.path.join(ROOT, "starter-kit")
 PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
 COPILOT = os.path.join(ROOT, "app", "copilot.py")
-SCRIPTS = os.path.join(ROOT, ".scratch", "scripts")
+SCRIPTS = os.path.join(ROOT, "scripts", "answers")
 
 
 def remove(path):

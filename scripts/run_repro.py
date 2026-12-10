@@ -5,7 +5,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KIT = os.path.join(ROOT, "starter-kit")
 PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
 COPILOT = os.path.join(ROOT, "app", "copilot.py")
-SCRIPT = os.path.join(ROOT, ".scratch", "scripts", "candidate_01_strong.json")
+SCRIPT = os.path.join(ROOT, "scripts", "answers", "candidate_01_strong.json")
 
 command = '"%s" "%s"' % (PY, COPILOT)
 argv = [PY, "-m", "harness", "repro", "--cmd", command, "--candidate", "candidates/candidate_01", "--script", SCRIPT]

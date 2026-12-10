@@ -1,9 +1,9 @@
 """Presentation must never move a level.
 
 The same facts are stated six ways, and every level, verdict and job-fit entry
-must stay identical. The transforms live in `.scratch/run_fairness.py`; this
+must stay identical. The transforms live in `scripts/run_fairness.py`; this
 test runs them against the same cloned bundles the rest of the suite uses, so a
-fresh checkout can run it without any prepared `.scratch/repos` folder.
+fresh checkout can run it without any prepared `scripts/repos` folder.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = ROOT / ".scratch"
+SCRATCH = ROOT / "scripts"
 
 
 def load_scratch(name: str):

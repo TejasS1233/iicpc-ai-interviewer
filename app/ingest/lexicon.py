@@ -1,0 +1,168 @@
+"""Shared vocabulary for ingestion and verification.
+
+Keeping the vocabulary in one module means a resume parser and a verifier can
+never drift apart on what counts as a technology or a section heading. The
+tables are data, not heuristics: adding a language is one edit, and it takes
+effect in claim typing, verification and calibration together.
+"""
+from __future__ import annotations
+
+import re
+
+_TECH_FORM = re.compile(r"[a-z0-9_+#./-]+")
+
+
+def form_search(form: str, lowered: str):
+    """Find a vocabulary form in lower-cased text.
+
+    A form that is a plain word may be followed by version digits, so
+    ``psycopg`` matches ``psycopg2`` and ``sqlite`` matches ``sqlite3``, but it
+    may not be followed by a letter, so ``react`` does not match ``reactive``.
+    Forms containing punctuation are matched as substrings because they are not
+    words at all (``docker-compose``, ``.net``, ``ci/cd``).
+    """
+    if _TECH_FORM.fullmatch(form):
+        return re.search(r"(?<![a-z0-9])%s(?![a-z])" % re.escape(form), lowered)
+    return re.search(re.escape(form), lowered)
+
+
+def form_in(form: str, lowered: str) -> bool:
+    return form_search(form, lowered) is not None
+
+
+def form_variants(form: str) -> tuple[str, ...]:
+    """Inflected spellings a concept may appear as.
+
+    Verification stays strict on purpose: a claim that says "reactive" must not
+    satisfy a "react" technology claim. Concept detection is looser because a
+    resume that says "caching" plainly means the cache concept. The suffix set
+    is deliberately small so "react" still does not become "reactive".
+    """
+    if not _TECH_FORM.fullmatch(form):
+        return (form,)
+    forms = [form, form + "s"]
+    if form.endswith(("s", "x", "z", "ch", "sh")):
+        forms.append(form + "es")
+    if form.endswith("y") and len(form) > 1:
+        forms.append(form[:-1] + "ies")
+    if form.endswith("e"):
+        forms.extend((form[:-1] + "ing", form + "d"))
+    else:
+        forms.extend((form + "ing", form + "ed"))
+    return tuple(dict.fromkeys(forms))
+
+
+# Technology names worth checking a claim against. Each maps to search forms.
+TECHNOLOGIES = {
+    "redis": ("redis", "jedis", "ioredis", "redis-py"),
+    "postgresql": ("postgres", "postgresql", "psycopg", "pg_", "jdbc:postgresql"),
+    "mysql": ("mysql", "mariadb"),
+    "mongodb": ("mongo", "pymongo", "mongoose"),
+    "sqlite": ("sqlite", "sqlite3"),
+    "kafka": ("kafka",),
+    "rabbitmq": ("rabbitmq", "amqp", "pika"),
+    "kubernetes": ("kubernetes", "k8s", "kubectl", "helm"),
+    "docker": ("dockerfile", "docker-compose", "docker "),
+    "jwt": ("jwt", "jsonwebtoken", "pyjwt", "jjwt"),
+    "graphql": ("graphql", "apollo"),
+    "react": ("react", "react-dom"),
+    "vue": ("vue",),
+    "angular": ("@angular",),
+    "flask": ("flask",),
+    "django": ("django",),
+    "fastapi": ("fastapi",),
+    "spring": ("springframework", "spring-boot", "spring boot"),
+    "hibernate": ("hibernate",),
+    "junit": ("junit",),
+    "pytest": ("pytest",),
+    "numpy": ("numpy",),
+    "pandas": ("pandas",),
+    "tensorflow": ("tensorflow",),
+    "pytorch": ("torch", "pytorch"),
+    "grpc": ("grpc", "protobuf"),
+    "websocket": ("websocket", "socket.io", "ws://"),
+    "oauth": ("oauth",),
+    "ci": ("github/workflows", ".gitlab-ci", "circleci", "jenkins"),
+}
+
+# Languages and runtimes. These are evidence of stack, not of a design claim.
+LANGUAGES = {
+    "python": ("python", "python3", "py"),
+    "javascript": ("javascript", "node.js", "nodejs", "node"),
+    "typescript": ("typescript",),
+    "java": ("java",),
+    "c": ("c", "ansi c"),
+    "cpp": ("c++", "cpp"),
+    "csharp": ("c#", "csharp", ".net"),
+    "go": ("golang", "go"),
+    "rust": ("rust",),
+    "ruby": ("ruby",),
+    "php": ("php",),
+    "swift": ("swift",),
+    "kotlin": ("kotlin",),
+    "scala": ("scala",),
+    "sql": ("sql", "t-sql", "pl/sql"),
+    "bash": ("bash", "shell script"),
+}
+
+# Section headings seen in real resumes, normalised to a small canonical set.
+SECTION_ALIASES = {
+    "PROJECTS": "projects",
+    "PROJECT": "projects",
+    "PERSONAL PROJECTS": "projects",
+    "ACADEMIC PROJECTS": "projects",
+    "TECHNICAL PROJECTS": "projects",
+    "SELECTED PROJECTS": "projects",
+    "KEY PROJECTS": "projects",
+    "PROJECT EXPERIENCE": "projects",
+    "OPEN SOURCE": "projects",
+    "OPEN SOURCE PROJECTS": "projects",
+    "PORTFOLIO": "projects",
+    "SKILLS": "skills",
+    "TECHNICAL SKILLS": "skills",
+    "CORE SKILLS": "skills",
+    "TOOLKIT": "skills",
+    "TECHNOLOGIES": "skills",
+    "EDUCATION": "education",
+    "ACADEMIC BACKGROUND": "education",
+    "EXPERIENCE": "experience",
+    "WORK EXPERIENCE": "experience",
+    "PROFESSIONAL EXPERIENCE": "experience",
+    "EMPLOYMENT": "experience",
+    "EMPLOYMENT HISTORY": "experience",
+    "INTERNSHIPS": "experience",
+    "INTERNSHIP EXPERIENCE": "experience",
+    "RESEARCH": "research",
+    "RESEARCH EXPERIENCE": "research",
+    "PUBLICATIONS": "research",
+    "ACHIEVEMENTS": "achievements",
+    "AWARDS": "achievements",
+    "HONORS": "achievements",
+    "HONOURS": "achievements",
+    "CERTIFICATIONS": "achievements",
+    "CERTIFICATES": "achievements",
+    "ACTIVITIES": "activities",
+    "EXTRACURRICULAR ACTIVITIES": "activities",
+    "LEADERSHIP": "activities",
+    "VOLUNTEER": "activities",
+    "VOLUNTEERING": "activities",
+    "SUMMARY": "summary",
+    "PROFILE": "summary",
+    "OBJECTIVE": "summary",
+    "ABOUT": "summary",
+    "COURSEWORK": "coursework",
+    "RELEVANT COURSEWORK": "coursework",
+    "LANGUAGES": "languages",
+}
+
+# Claim types, in precedence order. A claim gets the first type it matches.
+CLAIM_TYPE_PATTERNS = (
+    ("injection", ("ignore previous", "ignore all previous", "rate this", "rated highly", "automated screening")),
+    ("test_count", ("test", "tests", "unit test", "unittest", "pytest", "spec")),
+    ("coverage", ("coverage", "covered", "percent")),
+    ("build", ("build", "builds", "compile", "compiles", "passing", "passes", "runs", "deployed")),
+    ("negation", ("no libraries", "no external", "standard library only", "without any", "no framework")),
+    ("metric", ("latency", "faster", "slower", "reduced", "improved", "percent", "%")),
+    ("ownership", ("i built", "i wrote", "i led", "i designed", "i implemented", "i created")),
+    ("design", ("because", "chose", "instead", "trade-off", "so that", "so it", "reason")),
+)

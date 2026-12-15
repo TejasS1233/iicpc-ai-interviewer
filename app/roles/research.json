@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "id": "research",
+  "title": "Researcher",
+  "family": "research",
+  "evidence": {
+    "required": [
+      "resume",
+      "publication"
+    ],
+    "preferred": [
+      "artifact"
+    ],
+    "code_expected": false
+  },
+  "concepts": {
+    "question": [
+      "question",
+      "hypothesis",
+      "gap",
+      "aim"
+    ],
+    "method": [
+      "method",
+      "design",
+      "sample",
+      "protocol",
+      "measure"
+    ],
+    "analysis": [
+      "analysis",
+      "statistic",
+      "coding",
+      "model",
+      "result"
+    ],
+    "validity": [
+      "validity",
+      "bias",
+      "confound",
+      "limitation",
+      "reliability"
+    ],
+    "dissemination": [
+      "publication",
+      "paper",
+      "conference",
+      "talk",
+      "review"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "question",
+        "hypothesis",
+        "study"
+      ],
+      [
+        "method",
+        "sample",
+        "measure"
+      ],
+      [
+        "result",
+        "finding",
+        "analysis"
+      ]
+    ],
+    "ownership": [
+      [
+        "designed",
+        "ran",
+        "wrote"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "revised",
+        "replicated",
+        "checked"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "validity",
+        "bias",
+        "limit"
+      ],
+      [
+        "alternative",
+        "trade",
+        "sample"
+      ]
+    ],
+    "job_fit": [
+      [
+        "method",
+        "analysis",
+        "publication"
+      ],
+      [
+        "question",
+        "evidence",
+        "review"
+      ]
+    ]
+  },
+  "constraints": [
+    "the sample cannot be collected again",
+    "a reviewer challenges the main result",
+    "the study has to be repeated by someone else from your notes"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and what was your role in it?",
+        "reason": "Level 1: establish the artifact and the candidate's part in it."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how you approached {project}, from the brief to the finished result.",
+        "reason": "Level 2: a concrete process, not a summary of the description."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you produce yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the hardest decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What would you change first in {project}, and why?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "researcher",
+        "weight": 5
+      },
+      {
+        "word": "research scientist",
+        "weight": 5
+      },
+      {
+        "word": "research question",
+        "weight": 5
+      },
+      {
+        "word": "research",
+        "weight": 2
+      },
+      {
+        "word": "phd",
+        "weight": 4
+      },
+      {
+        "word": "publication",
+        "weight": 3
+      },
+      {
+        "word": "experiment",
+        "weight": 3
+      },
+      {
+        "word": "study",
+        "weight": 2
+      },
+      {
+        "word": "methodology",
+        "weight": 3
+      },
+      {
+        "word": "method",
+        "weight": 3
+      },
+      {
+        "word": "literature review",
+        "weight": 4
+      },
+      {
+        "word": "findings",
+        "weight": 3
+      },
+      {
+        "word": "qualitative",
+        "weight": 4
+      },
+      {
+        "word": "quantitative",
+        "weight": 4
+      },
+      {
+        "word": "hypothesis",
+        "weight": 4
+      },
+      {
+        "word": "analyse",
+        "weight": 3
+      },
+      {
+        "word": "analyze",
+        "weight": 3
+      },
+      {
+        "word": "participants",
+        "weight": 3
+      }
+    ]
+  }
+}

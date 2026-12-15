@@ -58,14 +58,14 @@ def order_questions(contexts: list[ProjectContext]) -> list[Probe]:
     take(primary, "how")
     take(primary, "ownership_history")
     take(primary, "job_")
-    take(primary, "why_literal", "why_topic")
+    take(primary, "why")
     take(primary, "tests")
     take(primary, "adapt")
     take(secondary, "ownership_history")
     take(primary, "job_")
     take(secondary, "job_")
     take(secondary, "how")
-    take(secondary, "why_literal", "why_topic")
+    take(secondary, "why")
     take(secondary, "tests")
 
     # Any remaining probe, in repo order, fills the rest of the budget.

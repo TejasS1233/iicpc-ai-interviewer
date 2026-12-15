@@ -1,0 +1,112 @@
+"""Role configs are data: they load strictly, detect from a job description,
+and change what evidence and rubrics a non-code project gets."""
+from __future__ import annotations
+
+import json
+import shutil
+
+import pytest
+
+from app.engine.probes import build_claim_probes
+from app.engine.resume import Claim, Requirement, ResumeProject
+from app.ingest import roles
+
+EXPECTED_ROLES = {
+    "candidate_01": "data",
+    "candidate_02": "backend",
+    "candidate_03": "backend",
+    "candidate_04": "backend",
+    "candidate_05": "fullstack",
+    "candidate_06": "general",
+}
+
+
+def test_every_role_config_loads_and_is_complete():
+    loaded = roles.load_roles()
+    assert len(loaded) == 13
+    for identifier, role in loaded.items():
+        assert role.id == identifier
+        assert role.title and role.family
+        assert role.keywords and role.concepts and role.rubrics
+        assert role.constraints
+        assert role.probes
+        assert set(role.probes) <= set(roles.AREAS)
+        assert role.templates_for("ownership")
+
+
+def test_sample_job_descriptions_detect_their_role(corpus):
+    for candidate, expected in EXPECTED_ROLES.items():
+        text = corpus.job(candidate).read_text(encoding="utf-8")
+        assert roles.detect_role(text).id == expected
+
+
+def test_non_code_roles_declare_that_code_is_not_expected():
+    loaded = roles.load_roles()
+    for identifier in ("design", "product", "writing", "research"):
+        assert loaded[identifier].code_expected is False
+    assert loaded["backend"].code_expected is True
+
+
+def test_concepts_expand_to_surface_forms():
+    backend = roles.get_role("backend")
+    assert "api_design" in backend.concept_for("Build REST endpoints over HTTP")
+    assert "persistence" in backend.concept_for("Store rows in PostgreSQL")
+    expanded = backend.expand(("api_design",))
+    assert "rest" in expanded and "endpoint" in expanded
+
+
+def test_invalid_config_fails_at_load_time(tmp_path):
+    source = roles.ROLES_DIR / "backend.json"
+    broken = json.loads(source.read_text(encoding="utf-8"))
+    del broken["evidence"]
+    (tmp_path / "backend.json").write_text(json.dumps(broken), encoding="utf-8")
+    with pytest.raises(roles.RoleConfigError):
+        roles.load_roles(tmp_path)
+
+
+def test_config_id_must_match_its_filename(tmp_path):
+    source = roles.ROLES_DIR / "backend.json"
+    shutil.copyfile(source, tmp_path / "renamed.json")
+    with pytest.raises(roles.RoleConfigError):
+        roles.load_roles(tmp_path)
+
+
+def test_claim_probes_exist_for_a_non_code_project():
+    role = roles.get_role("design")
+    project = ResumeProject(
+        name="Onboarding Flow",
+        url=None,
+        descriptor="Redesigned onboarding for a campus app",
+        dates="2026",
+        claims=[
+            Claim(
+                text="Ran five interviews and rewrote the onboarding flow after the first round.",
+                quote="Ran five interviews and rewrote the onboarding flow after the first round.",
+                order=0,
+                project="Onboarding Flow",
+                id="p1c1",
+            )
+        ],
+    )
+    requirements = [
+        Requirement(
+            text="Run user research and synthesize findings",
+            quote="Run user research and synthesize findings",
+        )
+    ]
+    probes = build_claim_probes(project, requirements, role, "Test Candidate")
+    assert probes
+    assert {probe.area for probe in probes} >= {"understanding", "ownership"}
+    for probe in probes:
+        assert probe.project == "Onboarding Flow"
+        assert "Onboarding Flow" in probe.question
+        assert probe.rubric
+        assert any(item.get("type") == "resume" for item in probe.evidence)
+        assert all(len(group) >= 1 for group in probe.rubric)
+
+
+def test_role_payload_is_json_safe():
+    payload = roles.role_payload(roles.get_role("backend"))
+    json.dumps(payload)
+    assert payload["id"] == "backend"
+    assert payload["code_expected"] is True

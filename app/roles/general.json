@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "id": "general",
+  "title": "General Candidate",
+  "family": "general",
+  "evidence": {
+    "required": [
+      "resume"
+    ],
+    "preferred": [
+      "code",
+      "commit",
+      "artifact"
+    ],
+    "code_expected": false
+  },
+  "concepts": {
+    "problem_solving": [
+      "problem",
+      "solve",
+      "debug",
+      "analyse",
+      "analyze"
+    ],
+    "communication": [
+      "explain",
+      "write",
+      "present",
+      "document",
+      "communicate"
+    ],
+    "collaboration": [
+      "team",
+      "review",
+      "pair",
+      "feedback",
+      "handover"
+    ],
+    "delivery": [
+      "deadline",
+      "ship",
+      "deliver",
+      "plan",
+      "scope"
+    ],
+    "learning": [
+      "learn",
+      "course",
+      "practice",
+      "improve",
+      "study"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "goal",
+        "problem",
+        "result"
+      ],
+      [
+        "step",
+        "first",
+        "then"
+      ],
+      [
+        "check",
+        "test",
+        "review"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "built",
+        "led"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "changed",
+        "fixed",
+        "improved"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "trade",
+        "alternative",
+        "constraint"
+      ],
+      [
+        "cost",
+        "time",
+        "risk"
+      ]
+    ],
+    "job_fit": [
+      [
+        "skill",
+        "project",
+        "work"
+      ],
+      [
+        "team",
+        "deliver",
+        "result"
+      ]
+    ]
+  },
+  "constraints": [
+    "the deadline moves forward by a week",
+    "a teammate leaves and you inherit their part",
+    "the scope doubles but the budget does not"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and what was your role in it?",
+        "reason": "Level 1: establish the artifact and the candidate's part in it."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how you approached {project}, from the brief to the finished result.",
+        "reason": "Level 2: a concrete process, not a summary of the description."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you produce yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the hardest decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What would you change first in {project}, and why?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "graduate",
+        "weight": 2
+      },
+      {
+        "word": "intern",
+        "weight": 2
+      },
+      {
+        "word": "junior",
+        "weight": 2
+      },
+      {
+        "word": "entry level",
+        "weight": 3
+      },
+      {
+        "word": "trainee",
+        "weight": 2
+      },
+      {
+        "word": "systems software",
+        "weight": 4
+      },
+      {
+        "word": "storage engine",
+        "weight": 4
+      },
+      {
+        "word": "embedded",
+        "weight": 3
+      },
+      {
+        "word": "firmware",
+        "weight": 3
+      },
+      {
+        "word": "compiler",
+        "weight": 3
+      },
+      {
+        "word": "operating system",
+        "weight": 3
+      }
+    ]
+  }
+}

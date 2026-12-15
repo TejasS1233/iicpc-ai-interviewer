@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "id": "writing",
+  "title": "Writer or Content Strategist",
+  "family": "content",
+  "evidence": {
+    "required": [
+      "resume",
+      "artifact"
+    ],
+    "preferred": [
+      "publication"
+    ],
+    "code_expected": false
+  },
+  "concepts": {
+    "research": [
+      "research",
+      "source",
+      "interview",
+      "fact-check",
+      "reference"
+    ],
+    "structure": [
+      "structure",
+      "outline",
+      "narrative",
+      "argument",
+      "section"
+    ],
+    "editing": [
+      "edit",
+      "revise",
+      "cut",
+      "proofread",
+      "style guide"
+    ],
+    "audience": [
+      "audience",
+      "reader",
+      "tone",
+      "voice",
+      "brief"
+    ],
+    "publishing": [
+      "publish",
+      "deadline",
+      "cms",
+      "seo",
+      "distribution"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "piece",
+        "story",
+        "argument"
+      ],
+      [
+        "structure",
+        "section",
+        "draft"
+      ],
+      [
+        "audience",
+        "reader",
+        "purpose"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "edited",
+        "researched"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "revised",
+        "cut",
+        "rewrote"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "constraint",
+        "length",
+        "tone"
+      ],
+      [
+        "reader",
+        "audience",
+        "clarity"
+      ]
+    ],
+    "job_fit": [
+      [
+        "writing",
+        "editing",
+        "research"
+      ],
+      [
+        "audience",
+        "brief",
+        "deadline"
+      ]
+    ]
+  },
+  "constraints": [
+    "the piece has to be cut to half its length",
+    "the audience changes from experts to beginners",
+    "a key source withdraws the day before publication"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and what was your role in it?",
+        "reason": "Level 1: establish the artifact and the candidate's part in it."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how you approached {project}, from the brief to the finished result.",
+        "reason": "Level 2: a concrete process, not a summary of the description."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you produce yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the hardest decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What would you change first in {project}, and why?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "writer",
+        "weight": 5
+      },
+      {
+        "word": "editor",
+        "weight": 4
+      },
+      {
+        "word": "editing",
+        "weight": 4
+      },
+      {
+        "word": "edit",
+        "weight": 4
+      },
+      {
+        "word": "copywriter",
+        "weight": 5
+      },
+      {
+        "word": "content strategist",
+        "weight": 5
+      },
+      {
+        "word": "editorial",
+        "weight": 4
+      },
+      {
+        "word": "journalism",
+        "weight": 4
+      },
+      {
+        "word": "content",
+        "weight": 2
+      },
+      {
+        "word": "blog",
+        "weight": 2
+      },
+      {
+        "word": "publish",
+        "weight": 3
+      },
+      {
+        "word": "essay",
+        "weight": 3
+      },
+      {
+        "word": "article",
+        "weight": 3
+      },
+      {
+        "word": "audience",
+        "weight": 3
+      },
+      {
+        "word": "tone",
+        "weight": 2
+      },
+      {
+        "word": "draft",
+        "weight": 2
+      }
+    ]
+  }
+}

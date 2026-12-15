@@ -18,8 +18,9 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from ..ingest.lexicon import TECHNOLOGIES, form_in
 from .build import BuildFacts
-from .repo import TECHNOLOGIES, RepoFacts
+from .repo import RepoFacts
 from .resume import Claim
 from .util import content_terms, covered, normalize_ws
 
@@ -32,7 +33,7 @@ TEST_TOLERANCE = 1.5
 TEST_SLACK = 3
 
 _NUMBER_TESTS = re.compile(
-    r"(\d{1,4})\s+(?:[A-Za-z][A-Za-z-]*\s+){0,3}?(?:tests?|test cases?|test functions?)\b",
+    r"(\d{1,4})\s+(?!(?:percent|%)\b)(?:[A-Za-z][A-Za-z-]*\s+){0,3}?(?:tests?|test cases?|test functions?)\b",
     re.IGNORECASE,
 )
 _PERCENT = re.compile(r"(\d{1,3})\s*(?:%|percent)", re.IGNORECASE)
@@ -133,15 +134,9 @@ def _technology_in_claim(text: str) -> list[str]:
     found: list[str] = []
     for tech in sorted(TECHNOLOGIES):
         forms = TECHNOLOGIES[tech]
-        if any(_form_in(form, lowered) for form in forms):
+        if any(form_in(form, lowered) for form in forms):
             found.append(tech)
     return found
-
-
-def _form_in(form: str, lowered: str) -> bool:
-    if re.fullmatch(r"[a-z0-9_]+", form):
-        return re.search(r"\b%s\b" % re.escape(form), lowered) is not None
-    return form in lowered
 
 
 def _tech_evidence(repo: RepoFacts, tech: str) -> list[dict]:
@@ -172,7 +167,7 @@ def _not_started_line(repo: RepoFacts, tech: str) -> tuple[str, int, str] | None
                 open_block = 0
             if open_block > 0 or "[ ]" in line:
                 lowered = line.lower()
-                if any(_form_in(form, lowered) for form in forms):
+                if any(form_in(form, lowered) for form in forms):
                     return item.path, number, normalize_ws(line)
             if open_block > 0:
                 open_block -= 1
@@ -202,7 +197,7 @@ def _check_technologies(repo: RepoFacts, claim: Claim) -> list[Check]:
                 if item.kind in ("doc", "data"):
                     continue
                 lowered = item.text.lower()
-                if any(_form_in(form, lowered) for form in TECHNOLOGIES[tech]):
+                if any(form_in(form, lowered) for form in TECHNOLOGIES[tech]):
                     real = True
                     break
         label = "Uses %s" % tech
@@ -469,13 +464,42 @@ def history_checks(repo: RepoFacts | None, candidate_name: str) -> list[Check]:
     return checks
 
 
-_CLAIMS_TESTS = re.compile(r"\btests?\b|\btested\b|\btest suite\b|\bpassing\b", re.IGNORECASE)
+_CLAIMS_PASSING = re.compile(
+    r"\b(?:build\s+(?:passes|succeeds|works|is\s+green)"
+    r"|builds?\s+(?:successfully|cleanly|without\s+errors)"
+    r"|compiles?\s+(?:successfully|cleanly)"
+    r"|all\s+(?:\d+\s+)?tests?\s+pass(?:es)?"
+    r"|tests?\s+(?:all\s+)?pass(?:es|ing)?"
+    r"|test\s+suite\s+pass(?:es)?)\b",
+    re.IGNORECASE,
+)
+_CLAIM_ADMITS_FAILURE = re.compile(
+    r"\b(?:does\s+not|doesn't|did\s+not|didn't|never|cannot|can't|failed|failing|broken)\b",
+    re.IGNORECASE,
+)
+_CLAIMS_COVERAGE = re.compile(r"\bcoverage\b|\bcovered\b", re.IGNORECASE)
 
 
 def _check_build(repo: RepoFacts, claim: Claim, build: BuildFacts | None) -> list[Check]:
     """The harness ran the repository. If that run failed, a claim that it works
-    is contradicted by the run itself, not by a guess about the tree."""
-    if build is None or not build.failed or _CLAIMS_TESTS.search(claim.text) is None:
+    is contradicted by the run itself, not by a guess about the tree.
+
+    Two kinds of claim are in scope. A claim that the build passes or the tests
+    pass is falsified by a failed run. A coverage figure is falsified only when
+    the build failed before any test executed, because a coverage number cannot
+    exist if the suite never ran. A claim that tests *exist* ("wrote 9 unit
+    tests") is not falsified by a failing run; that is the test-count check's
+    job.
+    """
+    if build is None or not build.failed:
+        return []
+    asserts_success = _CLAIMS_PASSING.search(claim.text) is not None
+    coverage_unmeasurable = (
+        _CLAIMS_COVERAGE.search(claim.text) is not None and build.test_count is None
+    )
+    if not asserts_success and not coverage_unmeasurable:
+        return []
+    if _CLAIM_ADMITS_FAILURE.search(claim.text) is not None:
         return []
     quote = build.quote()
     if quote is None:
@@ -486,12 +510,16 @@ def _check_build(repo: RepoFacts, claim: Claim, build: BuildFacts | None) -> lis
         detail = "The build exited with code %d" % build.build_exit_code
     else:
         detail = "The run exited with code %d" % (build.run_exit_code or 0)
+    if coverage_unmeasurable and not asserts_success:
+        conclusion = "so the tests never ran and the coverage figure was never measured."
+    else:
+        conclusion = "so the repository does not build or pass its tests as claimed."
     return [
         Check(
             "build",
             "Build and run",
             CONTRADICTED,
-            "%s, so the repository does not build or pass its tests as claimed." % detail,
+            "%s, %s" % (detail, conclusion),
             [{"type": "build", "repo": repo.name, "quote": quote}],
         )
     ]

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ..ingest.roles import RoleConfig
 from .repo import CodeFile, RepoFacts
 from .resume import Requirement, ResumeProject
 from .util import content_terms, normalize_ws, tokens, unique
@@ -236,6 +237,7 @@ def build_probes(
     project: ResumeProject,
     requirements: list[Requirement],
     candidate_name: str,
+    role: RoleConfig | None = None,
 ) -> list[Probe]:
     probes: list[Probe] = []
     terms = content_terms(project.text())
@@ -333,7 +335,7 @@ def build_probes(
 
     # 4. Level 4: extend or adapt under a new constraint.
     if core is not None:
-        constraint = _constraint(repo)
+        constraint = _constraint(repo, role, terms)
         probes.append(
             Probe(
                 key="adapt",
@@ -410,7 +412,7 @@ def build_probes(
 
     # 7. Job fit: one probe per requirement that this repository can evidence.
     for index, requirement in enumerate(requirements):
-        matched = _requirement_match(repo, requirement)
+        matched = _requirement_match(repo, requirement, role)
         if matched is None:
             continue
         path, start, end = matched
@@ -424,13 +426,157 @@ def build_probes(
                 % (_requirement_phrase(requirement.text), project.name),
                 reason="Job fit: the requirement is matched to a concrete part of the candidate's own code.",
                 evidence=(_block(repo, path, start, end),),
-                rubric=tuple((term,) for term in sorted(content_terms(requirement.text) | set(tokens(requirement.text)))),
+                rubric=_requirement_rubric(requirement, role),
                 follow_up="Where does that part of the code stop being enough for the job's requirement?",
                 tags=("job_fit",),
             )
         )
 
     return probes
+
+
+def _requirement_rubric(requirement: Requirement, role: RoleConfig | None) -> tuple[tuple[str, ...], ...]:
+    groups: list[tuple[str, ...]] = [(term,) for term in sorted(content_terms(requirement.text) | set(tokens(requirement.text)))]
+    if role is not None:
+        for concept in role.concept_for(requirement.text):
+            forms = role.expand((concept,))
+            if forms:
+                groups.append(forms)
+    return tuple(groups[:8])
+
+
+def _claim_evidence(project: ResumeProject, limit: int = 2) -> tuple[dict, ...]:
+    out: list[dict] = []
+    for claim in project.claims[:limit]:
+        if claim.quote:
+            out.append({"type": "resume", "quote": claim.quote})
+    return tuple(out)
+
+
+def _claim_terms(project: ResumeProject, limit: int = 3) -> tuple[tuple[str, ...], ...]:
+    counts: dict[str, int] = {}
+    for claim in project.claims:
+        for term in content_terms(claim.text):
+            counts[term] = counts.get(term, 0) + 1
+    ranked = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
+    return tuple((term,) for term, _count in ranked[:limit])
+
+
+def _claim_rubric(project: ResumeProject, area: str, role: RoleConfig | None) -> tuple[tuple[str, ...], ...]:
+    groups: list[tuple[str, ...]] = list(role.rubric(area)) if role is not None else []
+    groups.extend(_claim_terms(project))
+    if not groups:
+        groups.append(tuple(AREA_FALLBACK.get(area, ("because", "then", "result"))))
+    return tuple(groups)
+
+
+AREA_FALLBACK = {
+    "understanding": ("step", "first", "result", "because"),
+    "ownership": ("wrote", "built", "changed", "first"),
+    "design_reasoning": ("because", "chose", "trade", "alternative"),
+    "job_fit": ("project", "skill", "work", "result"),
+    "adapt": ("change", "first", "because", "limit"),
+}
+
+
+def build_claim_probes(
+    project: ResumeProject,
+    requirements: list[Requirement],
+    role: RoleConfig,
+    candidate_name: str,
+) -> list[Probe]:
+    """Probes for work that has no repository to cite: design, product, writing.
+
+    The question set is the same narrative as the code path, so the planner and
+    the report do not need a second mode. What changes is the evidence: each
+    probe cites the resume claim it is built from, and the rubric combines the
+    role's own vocabulary with terms from the candidate's claim, so an answer
+    cannot pass by repeating the question.
+    """
+    evidence = _claim_evidence(project)
+    templates: dict[str, list[Probe]] = {}
+    mapping = {
+        "understanding": ("what", "how"),
+        "ownership": ("ownership_history",),
+        "design_reasoning": ("why_choice",),
+        "adapt": ("adapt",),
+    }
+    for area, keys in mapping.items():
+        for template, key in zip(role.templates_for(area), keys):
+            templates.setdefault(key, []).append(
+                Probe(
+                    key=key,
+                    area=area,
+                    level=template.level,
+                    project=project.name,
+                    question=_fill(template.template, project, role, area),
+                    reason=template.reason,
+                    evidence=evidence,
+                    rubric=_claim_rubric(project, area, role),
+                    follow_up=_claim_follow_up(key, project),
+                    tags=("claim_only", role.id),
+                )
+            )
+    probes: list[Probe] = []
+    for key in ("what", "how", "ownership_history", "why_choice", "adapt"):
+        probes.extend(templates.get(key, []))
+    if not any(probe.key == "tests" for probe in probes):
+        probes.append(
+            Probe(
+                key="tests",
+                area="understanding",
+                level=2,
+                project=project.name,
+                question="How did you check that %s worked, and what would make that check fail?" % project.name,
+                reason="Understanding: validation is part of the work even when there is no test file to cite.",
+                evidence=evidence,
+                rubric=_claim_rubric(project, "understanding", role) + (("test", "check", "review", "feedback"),),
+                follow_up="Which part of the work has no check at all?",
+                tags=("claim_only", role.id),
+            )
+        )
+
+    anchors = content_terms(project.text())
+    for index, requirement in enumerate(requirements):
+        needed = content_terms(requirement.text) - REQUIREMENT_WORDS
+        if len(needed) < 2:
+            continue
+        share = len(needed & anchors) / len(needed)
+        concepts = role.concept_for(requirement.text) if role is not None else ()
+        if share < 0.34 and not concepts:
+            continue
+        probes.append(
+            Probe(
+                key="job_%d" % index,
+                area="job_fit",
+                level=3,
+                project=project.name,
+                question="The job asks for %s. Which part of %s shows that, and how?" % (_requirement_phrase(requirement.text), project.name),
+                reason="Job fit: the requirement overlaps this project's own description, so the link can be probed.",
+                evidence=evidence,
+                rubric=_requirement_rubric(requirement, role),
+                follow_up="Where does %s stop being enough for the job's requirement?" % project.name,
+                tags=("job_fit", "claim_only", role.id),
+            )
+        )
+    return probes
+
+
+def _fill(template: str, project: ResumeProject, role: RoleConfig, area: str) -> str:
+    constraint = role.constraints[project.order % len(role.constraints)] if role.constraints else "the scope doubles"
+    return template.replace("{project}", project.name).replace("{focus}", normalize_ws(constraint))
+
+
+def _claim_follow_up(key: str, project: ResumeProject) -> str:
+    if key == "what":
+        return "Which part of %s would a user notice first if it were missing?" % project.name
+    if key == "how":
+        return "Which step in that process took the most attempts?"
+    if key == "ownership_history":
+        return "Name one part you changed more than once, and say what changed."
+    if key == "why_choice":
+        return "What did the alternative cost, and how did you know to reject it?"
+    return "What would you keep exactly as it is?"
 
 
 def _commits_by(repo: RepoFacts, name: str):
@@ -443,7 +589,13 @@ def _commits_by(repo: RepoFacts, name: str):
     return found
 
 
-def _constraint(repo: RepoFacts) -> str:
+def _constraint(repo: RepoFacts, role: RoleConfig | None = None, terms: set[str] | None = None) -> str:
+    if role is not None and terms:
+        concepts = role.concept_for(" ".join(sorted(terms)))
+        if concepts and role.constraints:
+            return role.constraints[len(concepts) % len(role.constraints)]
+        if role.constraints:
+            return role.constraints[0]
     tags = {tag for tag, pattern, _label in TOPICS if repo.word_lines(pattern, limit=1, kinds=("source", "test"))}
     if "persistence" in tags:
         return "the process is killed in the middle of a write"
@@ -473,15 +625,19 @@ def _requirement_phrase(text: str) -> str:
     return " ".join(words).rstrip(".,;:")
 
 
-def _requirement_match(repo: RepoFacts, requirement: Requirement) -> tuple[str, int, int] | None:
+def _requirement_match(repo: RepoFacts, requirement: Requirement, role: RoleConfig | None = None) -> tuple[str, int, int] | None:
     """The source file that best evidences a requirement, if any does.
 
     The anchors are the requirement's content terms minus job-description
-    boilerplate. A match needs at least two anchors in the *same* source file:
-    scattered incidental words across a repository are not evidence that the
-    requirement was met.
+    boilerplate, plus the role ontology's surface forms for any concept the
+    requirement names. A match needs at least two anchors in the *same* source
+    file: scattered incidental words across a repository are not evidence that
+    the requirement was met.
     """
     anchors = content_terms(requirement.text) - REQUIREMENT_WORDS
+    if role is not None:
+        for concept in role.concept_for(requirement.text):
+            anchors |= set(content_terms(" ".join(role.expand((concept,)))))
     if len(anchors) < 2:
         return None
     best: tuple[int, str, int] | None = None

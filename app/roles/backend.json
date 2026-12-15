@@ -1,0 +1,242 @@
+{
+  "version": 1,
+  "id": "backend",
+  "title": "Backend Engineer",
+  "family": "software",
+  "evidence": {
+    "required": [
+      "code",
+      "commit"
+    ],
+    "preferred": [
+      "tests",
+      "build"
+    ],
+    "code_expected": true
+  },
+  "concepts": {
+    "api_design": [
+      "api",
+      "rest",
+      "endpoint",
+      "http",
+      "graphql",
+      "grpc"
+    ],
+    "persistence": [
+      "database",
+      "sql",
+      "postgres",
+      "postgresql",
+      "sqlite",
+      "mysql",
+      "storage",
+      "persistence"
+    ],
+    "caching": [
+      "cache",
+      "redis",
+      "memcache",
+      "ttl"
+    ],
+    "async_work": [
+      "queue",
+      "worker",
+      "job",
+      "async",
+      "kafka",
+      "rabbitmq",
+      "celery"
+    ],
+    "concurrency": [
+      "thread",
+      "lock",
+      "mutex",
+      "concurrent",
+      "atomic",
+      "race"
+    ],
+    "testing": [
+      "test",
+      "tests",
+      "pytest",
+      "unittest",
+      "junit",
+      "coverage"
+    ],
+    "deployment": [
+      "docker",
+      "kubernetes",
+      "deploy",
+      "ci",
+      "cd",
+      "terraform"
+    ],
+    "observability": [
+      "log",
+      "logging",
+      "metric",
+      "monitor",
+      "trace",
+      "alert"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "step",
+        "first",
+        "then"
+      ],
+      [
+        "input",
+        "output",
+        "result"
+      ],
+      [
+        "test",
+        "tests",
+        "tested"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "built",
+        "implemented"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "changed",
+        "fixed",
+        "refactored"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "trade",
+        "cost",
+        "alternative"
+      ],
+      [
+        "scale",
+        "load",
+        "limit"
+      ]
+    ],
+    "job_fit": [
+      [
+        "code",
+        "project",
+        "built"
+      ],
+      [
+        "test",
+        "tests",
+        "testing"
+      ]
+    ]
+  },
+  "constraints": [
+    "the service receives ten times as many requests at once",
+    "the database doubles in size every month",
+    "one dependency becomes unavailable for a minute at a time"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and which part of it is your own work?",
+        "reason": "Level 1: establish what the project is and where the candidate's part begins."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how {project} works, from the input it receives to the result it produces.",
+        "reason": "Level 2: a concrete mechanism, not a summary of the README."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you write yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the most consequential decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What breaks first in {project}, and what would you change?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "backend",
+        "weight": 4
+      },
+      {
+        "word": "back-end",
+        "weight": 4
+      },
+      {
+        "word": "back end",
+        "weight": 4
+      },
+      {
+        "word": "api",
+        "weight": 2
+      },
+      {
+        "word": "rest",
+        "weight": 3
+      },
+      {
+        "word": "server",
+        "weight": 2
+      },
+      {
+        "word": "database",
+        "weight": 2
+      },
+      {
+        "word": "distributed",
+        "weight": 2
+      },
+      {
+        "word": "microservice",
+        "weight": 2
+      },
+      {
+        "word": "service",
+        "weight": 1
+      },
+      {
+        "word": "python",
+        "weight": 1
+      }
+    ]
+  }
+}

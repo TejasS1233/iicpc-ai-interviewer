@@ -48,7 +48,7 @@ works on an in-memory view of each repository that `start` builds once.
 
 | method | what this system does |
 | --- | --- |
-| `start` | Parses the resume and job description, loads every repository on `main` plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. |
+| `start` | Parses the resume from text, Markdown or PDF, detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. |
 | `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
@@ -58,6 +58,32 @@ works on an in-memory view of each repository that `start` builds once.
 
 Both interview modes are supported. With the same answers, `copilot` and `ai_only` produce
 byte-for-byte identical replies, checked on all six sample candidates.
+
+## Built for more than the sample six
+
+The sample bundle is six candidates, but the ingestion path is designed for many resumes,
+roles and repository types.
+
+- **Resume ingestion** accepts plain text, Markdown and PDF. The PDF reader is
+  dependency-free and reconstructs lines from the page content, including two-column
+  layouts. Every claim keeps a locator, a confidence and a review state. A reviewer can
+  keep, drop or add a claim through a versioned JSON payload, and an unmentioned claim is
+  rejected rather than silently deleted.
+- **Repository ingestion** accepts a local path or a remote URL. It resolves the requested
+  branch, then `main`, `master` or `HEAD`, so a repository that does not use `main` still
+  works. It records the exact commit, supports a monorepo `scope`, detects a fork when the
+  remote owner is not the candidate, redacts credentials from reported origins, and caches
+  remote clones with a lock. Network access is off by default.
+- **Role configuration** is data, not code branches. Thirteen validated JSON configs cover
+  backend, frontend, fullstack, data, ML, devops, mobile, security, design, product,
+  writing, research and general. Each declares detection keywords, required evidence,
+  concepts, rubrics, constraints and question templates. Claim-only roles can reach
+  `Author` from interview evidence without a repository.
+- **Calibration** is construction-labelled: 40 specifications, each answered strongly,
+  partly and weakly, for 120 candidates with dev and test splits. It checks claim status,
+  project verdicts, extraction confidence and within-triad ranking across 13 roles, four
+  resume formats and six repository histories. `docs/CALIBRATION.md` states the limits of
+  the numbers, including the fact that the test split informed fixes.
 
 ## What "verified" means
 
@@ -119,7 +145,7 @@ project is `Author` and at least one answer scored, and `Inconclusive` otherwise
 
 All twelve runs (six candidates × two modes) exited 0, validated cleanly, and produced zero
 problems and zero warnings. The ranking over the shared job description is
-`01, 03, 05, 02, 06, 04`.
+`03, 05, 01, 06, 02, 04`.
 
 ## Proof, not claims
 
@@ -131,10 +157,11 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 103 passing tests |
-| preparation time | ≈ 1.0 s per candidate (limit 600 s) |
-| slowest other reply | 0.016 s (limit 20 s) |
-| memory | ≈ 23 MB peak RSS; 0 MB VRAM |
+| test suite | 150 passing tests |
+| construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
+| preparation time | about 5.5 s per candidate in-process (limit 600 s) |
+| slowest other reply | 0.094 s (limit 20 s) |
+| memory | about 26 MB peak RSS; 0 MB VRAM |
 
 ## Quickstart
 
@@ -179,7 +206,10 @@ The viewer reads only the files the harness wrote, so it cannot change a score.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 103 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 150 tests
+uvx ruff check app tests scripts
+.venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
+.venv\Scripts\python.exe scripts\run_calibration.py
 .venv\Scripts\python.exe scripts\run_all.py     # six candidates, copilot mode
 .venv\Scripts\python.exe scripts\run_all.py mode=ai_only suffix=ai
 .venv\Scripts\python.exe scripts\run_rank.py
@@ -224,9 +254,9 @@ Measured, not estimated (`docs/LATENCY.md`):
 
 | measurement | value | limit |
 | --- | --- | --- |
-| preparation per candidate | ≈ 1.0 s | 600 s |
-| slowest suggestion / record / report reply | 0.016 s | 20 s |
-| peak resident memory | ≈ 23 MB | n/a |
+| preparation per candidate | about 5.5 s in-process, 7.3 s through the harness | 600 s |
+| slowest suggestion / record / report reply | 0.094 s | 20 s |
+| peak resident memory | about 26 MB | n/a |
 | GPU memory | 0 MB (no GPU code is imported) | n/a |
 
 ## What it deliberately does not do
@@ -235,8 +265,11 @@ Measured, not estimated (`docs/LATENCY.md`):
   declared threshold, and returns `Inconclusive` when the evidence does not settle it.
 - It does not use embeddings. Verification is lexical and structural, so an exotic synonym
   can be missed; the cost of a miss is `Inconclusive`, not an accusation.
-- It does not read PDF layout. The harness supplies extracted resume text; the PDF path is
-  accepted for completeness.
+- It does not treat PDF layout as truth. A dependency-free reader reconstructs lines,
+  including two-column pages, but a scanned or image-only PDF still falls back to supplied
+  text, and any lossy extraction is reported as a warning rather than promoted to fact.
+- It does not prove scale. Fork detection, branch fallback and monorepo scoping are
+  implemented and tested, but the sample repositories are small.
 - It does not call hosted APIs and does not require a model. Every result above was produced
   with the model layer switched off.
 - It does not re-score in the viewer. The viewer displays what the run recorded.
@@ -248,6 +281,13 @@ app/
   copilot.py          the seven methods and the JSON-lines protocol
   viewer.py           local provenance viewer for a finished run
   viewer.html         its single-page front end
+  ingest/
+    pdf.py            dependency-free, layout-preserving PDF text extraction
+    lexicon.py        shared technologies, section aliases, claim types and matcher
+    resume.py         structured resume, confidence, review payload, text/PDF fallback
+    repository.py     local/remote acquisition, branch fallback, scope, fork, cache
+    roles.py          strict role-config loader, detection and concept expansion
+  roles/              13 validated JSON role definitions
   engine/
     repo.py           repository facts: files, commits, authorship, tests, manifests
     resume.py         resume and job-description parsing
@@ -258,8 +298,10 @@ app/
     scoring.py        rubric scoring, verdicts, notes, job fit, ranking
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached extractor
-tests/                103 unit and harness-integration tests
-scripts/             run drivers and report generators
+calibration/          manifest, results and generated report for the labelled set
+tests/                150 unit and harness-integration tests
+scripts/             run drivers, calibration builder, calibration runner and report generators
+docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/LATENCY.md       measured preparation, per-method time, memory and VRAM
 PROOF.md              generated trust results
 Dockerfile            harness --docker-image entry point

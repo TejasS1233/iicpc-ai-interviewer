@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "id": "devops",
+  "title": "DevOps or Site Reliability Engineer",
+  "family": "infrastructure",
+  "evidence": {
+    "required": [
+      "code",
+      "commit"
+    ],
+    "preferred": [
+      "build"
+    ],
+    "code_expected": true
+  },
+  "concepts": {
+    "infrastructure_as_code": [
+      "terraform",
+      "cloudformation",
+      "ansible",
+      "iac",
+      "provision"
+    ],
+    "ci_cd": [
+      "ci",
+      "cd",
+      "pipeline",
+      "github actions",
+      "jenkins",
+      "deploy"
+    ],
+    "containers": [
+      "docker",
+      "kubernetes",
+      "container",
+      "helm",
+      "pod"
+    ],
+    "monitoring": [
+      "monitor",
+      "metric",
+      "log",
+      "alert",
+      "dashboard",
+      "trace"
+    ],
+    "reliability": [
+      "slo",
+      "sli",
+      "uptime",
+      "incident",
+      "rollback",
+      "backup"
+    ],
+    "security": [
+      "secret",
+      "iam",
+      "permission",
+      "tls",
+      "scan"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "step",
+        "first",
+        "then"
+      ],
+      [
+        "input",
+        "output",
+        "result"
+      ],
+      [
+        "test",
+        "tests",
+        "tested"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "built",
+        "implemented"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "changed",
+        "fixed",
+        "refactored"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "trade",
+        "cost",
+        "alternative"
+      ],
+      [
+        "scale",
+        "load",
+        "limit"
+      ]
+    ],
+    "job_fit": [
+      [
+        "code",
+        "project",
+        "built"
+      ],
+      [
+        "test",
+        "tests",
+        "testing"
+      ]
+    ]
+  },
+  "constraints": [
+    "a deployment fails halfway through and must roll back",
+    "traffic triples for one hour with no extra budget",
+    "the primary region becomes unavailable"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and which part of it is your own work?",
+        "reason": "Level 1: establish what the project is and where the candidate's part begins."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how {project} works, from the input it receives to the result it produces.",
+        "reason": "Level 2: a concrete mechanism, not a summary of the README."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you write yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the most consequential decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What breaks first in {project}, and what would you change?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "devops",
+        "weight": 5
+      },
+      {
+        "word": "sre",
+        "weight": 5
+      },
+      {
+        "word": "site reliability",
+        "weight": 5
+      },
+      {
+        "word": "kubernetes",
+        "weight": 3
+      },
+      {
+        "word": "terraform",
+        "weight": 3
+      },
+      {
+        "word": "ci/cd",
+        "weight": 3
+      },
+      {
+        "word": "infrastructure",
+        "weight": 3
+      },
+      {
+        "word": "on-call",
+        "weight": 3
+      },
+      {
+        "word": "observability",
+        "weight": 3
+      }
+    ]
+  }
+}

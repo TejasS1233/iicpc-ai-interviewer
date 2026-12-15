@@ -27,6 +27,10 @@ from .verify import CONTRADICTED, VERIFIED, ClaimVerdict
 
 RUBRIC_PASS = 0.50
 RUBRIC_PARTIAL = 0.25
+# Two rubric points must actually be stated. On a two-point probe, one hit is
+# half the rubric and would otherwise pass at 0.50, turning a partial answer
+# into a full one; one keyword is not a passing answer.
+RUBRIC_MIN_HITS = 2
 SPECIFIC_MIN = 2
 MIN_ANSWER_WORDS = 3
 AUTHOR_MIN_VERIFIED = 2
@@ -103,7 +107,7 @@ def score_answer(probe: Probe, answer: str, repo: RepoFacts | None, question: st
                 found.append(name)
         specifics = tuple(unique(found)[:12])
 
-    if coverage >= RUBRIC_PASS:
+    if coverage >= RUBRIC_PASS and len(hits) >= min(RUBRIC_MIN_HITS, len(groups)):
         level = probe.level
     elif coverage >= RUBRIC_PARTIAL:
         level = max(1, probe.level - 1)
@@ -177,7 +181,7 @@ def area_level(turns: list[TurnRecord], area: str) -> tuple[int | None, list[dic
     return best, _dedupe(evidence)
 
 
-def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement]) -> list[dict]:
+def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement], role=None) -> list[dict]:
     """One report entry per requirement, credited from what was actually said.
 
     The question names one requirement, but a good answer often demonstrates
@@ -205,6 +209,9 @@ def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement]) -> 
                 evidence.extend(turn.evidence)
         if level is None:
             anchors = content_terms(requirement.text) - REQUIREMENT_WORDS
+            if role is not None:
+                for concept in role.concept_for(requirement.text):
+                    anchors |= set(content_terms(" ".join(role.expand((concept,)))))
             if len(anchors) >= 2:
                 best_turn = None
                 best_share = 0.0
@@ -236,6 +243,7 @@ def project_verdict(
     verdicts: list[ClaimVerdict],
     turns: list[TurnRecord],
     history: list,
+    role=None,
 ) -> dict:
     contradicted = [verdict for verdict in verdicts if verdict.status == CONTRADICTED]
     verified = [verdict for verdict in verdicts if verdict.status == VERIFIED]
@@ -254,7 +262,7 @@ def project_verdict(
         answer_evidence.extend(turn.evidence)
     evidence = _dedupe(answer_evidence + code_evidence)[:12]
 
-    if not answered:
+    if not answered and not contradicted:
         return {
             "name": project.name,
             "repo": repo.name if repo is not None else None,
@@ -262,9 +270,48 @@ def project_verdict(
             "evidence": evidence,
         }
 
-    if (
-        len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS
-        or (contradicted and (not ownership or specifics == 0))
+    # A role that does not expect code (design, product, writing, research)
+    # cannot verify a claim from a repository. Authorship there means the
+    # interview corroborated the claimed work across at least two areas, with
+    # the ownership question actually answered. It is never inferred from a
+    # resume alone, and no repository-dependent contradiction is possible.
+    if repo is None and role is not None and not role.code_expected:
+        ownership_ok = any(
+            turn.area == "ownership" and turn.level is not None and turn.level >= 3
+            for turn in own_turns
+        )
+        areas = {
+            turn.area
+            for turn in own_turns
+            if turn.level is not None and turn.level >= 2 and turn.area != "ownership"
+        }
+        if ownership_ok and len(areas) >= 1:
+            return {
+                "name": project.name,
+                "repo": None,
+                "verdict": "Author",
+                "evidence": evidence,
+                "evidence_basis": "interview",
+            }
+        return {
+            "name": project.name,
+            "repo": None,
+            "verdict": "Inconclusive",
+            "evidence": evidence,
+            "evidence_basis": "interview",
+            "reason": (
+                "This role is judged from the interview, and the answers did not establish "
+                "both ownership and a second area at level 2 or above."
+            ),
+        }
+
+    ownership_level = max(
+        (turn.level or 0 for turn in own_turns if turn.area == "ownership"), default=0
+    )
+    # A contradiction is not excused by silence. Ownership has to be established
+    # by the ownership answer itself (its own level 3), not merely asked about.
+    if len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS or (
+        contradicted and ownership_level < 3
     ):
         return {
             "name": project.name,
@@ -284,7 +331,12 @@ def project_verdict(
             "reason": "One claim is contradicted by the code, so authorship is not established for this project.",
         }
 
-    if len(verified) >= AUTHOR_MIN_VERIFIED and ownership and specifics >= SPECIFIC_MIN:
+    if (
+        len(verified) >= AUTHOR_MIN_VERIFIED
+        and ownership
+        and ownership_level >= 3
+        and specifics >= SPECIFIC_MIN
+    ):
         return {
             "name": project.name,
             "repo": repo.name if repo is not None else None,
@@ -293,6 +345,8 @@ def project_verdict(
         }
 
     why = "Ownership was not established strongly enough (needs %d identifiers from the candidate's own code)." % SPECIFIC_MIN
+    if ownership and ownership_level < 3:
+        why = "The ownership answer reached level %d, below the level 3 the question asked for." % ownership_level
     if not owned_claims_exist(verdicts):
         why = "No claim could be verified from the code."
     return {
@@ -309,10 +363,12 @@ def owned_claims_exist(verdicts: list[ClaimVerdict]) -> bool:
 
 
 def overall_verdict(project_reports: list[dict], turns: list[TurnRecord]) -> str:
-    if not any(turn.level is not None for turn in turns):
-        return "Inconclusive"
+    # A contradicted project is decisive even when the candidate gave no
+    # scorable answer: silence does not cancel evidence from the repository.
     if any(report["verdict"] == "Not Author" for report in project_reports):
         return "Not Author"
+    if not any(turn.level is not None for turn in turns):
+        return "Inconclusive"
     if project_reports and all(report["verdict"] == "Author" for report in project_reports):
         return "Author"
     return "Inconclusive"
@@ -375,6 +431,13 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
             "source": "Declared in app/engine/scoring.py; chosen so a single lucky keyword cannot pass.",
         },
         {
+            "name": "Rubric points needed to grant a probe's level",
+            "raw_value": RUBRIC_MIN_HITS,
+            "threshold": RUBRIC_MIN_HITS,
+            "verdict": "At least this many distinct rubric points must be stated; on a two-point probe, one hit is partial, not a pass.",
+            "source": "Declared in app/engine/scoring.py; prevents a single keyword from passing a small rubric.",
+        },
+        {
             "name": "Rubric coverage needed for one level below the probe",
             "raw_value": RUBRIC_PARTIAL,
             "threshold": RUBRIC_PARTIAL,
@@ -399,7 +462,7 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
             "name": "Contradicted claims that force a Not Author verdict",
             "raw_value": NOT_AUTHOR_CONTRADICTIONS,
             "threshold": NOT_AUTHOR_CONTRADICTIONS,
-            "verdict": "This many contradicted claims, or one with no ownership corroboration, produce Not Author; one contradicted claim with ownership keeps the project Inconclusive.",
+            "verdict": "This many contradicted claims, or one with no ownership answer at level 3, produce Not Author; one contradicted claim with established ownership keeps the project Inconclusive.",
             "source": "Declared in app/engine/scoring.py; a single weak claim is not treated as fraud.",
         },
     ]

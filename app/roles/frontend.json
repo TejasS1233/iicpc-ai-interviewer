@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "id": "frontend",
+  "title": "Frontend Engineer",
+  "family": "software",
+  "evidence": {
+    "required": [
+      "code",
+      "commit"
+    ],
+    "preferred": [
+      "tests",
+      "build"
+    ],
+    "code_expected": true
+  },
+  "concepts": {
+    "components": [
+      "component",
+      "react",
+      "vue",
+      "angular",
+      "jsx",
+      "template"
+    ],
+    "state_management": [
+      "state",
+      "store",
+      "redux",
+      "context",
+      "signal",
+      "reducer"
+    ],
+    "accessibility": [
+      "accessibility",
+      "a11y",
+      "aria",
+      "keyboard",
+      "screen reader",
+      "contrast"
+    ],
+    "performance": [
+      "performance",
+      "render",
+      "bundle",
+      "lazy",
+      "paint",
+      "layout shift"
+    ],
+    "styling": [
+      "css",
+      "style",
+      "layout",
+      "responsive",
+      "flexbox",
+      "grid"
+    ],
+    "build_tooling": [
+      "webpack",
+      "vite",
+      "build",
+      "bundler",
+      "npm",
+      "eslint"
+    ],
+    "testing": [
+      "test",
+      "tests",
+      "jest",
+      "vitest",
+      "playwright",
+      "testing library"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "step",
+        "first",
+        "then"
+      ],
+      [
+        "input",
+        "output",
+        "result"
+      ],
+      [
+        "test",
+        "tests",
+        "tested"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "built",
+        "implemented"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "changed",
+        "fixed",
+        "refactored"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "trade",
+        "cost",
+        "alternative"
+      ],
+      [
+        "scale",
+        "load",
+        "limit"
+      ]
+    ],
+    "job_fit": [
+      [
+        "code",
+        "project",
+        "built"
+      ],
+      [
+        "test",
+        "tests",
+        "testing"
+      ]
+    ]
+  },
+  "constraints": [
+    "the page must stay usable on a low-end phone with a slow connection",
+    "every interactive control has to work from the keyboard alone",
+    "the list grows to ten thousand items on screen"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and which part of it is your own work?",
+        "reason": "Level 1: establish what the project is and where the candidate's part begins."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how {project} works, from the input it receives to the result it produces.",
+        "reason": "Level 2: a concrete mechanism, not a summary of the README."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you write yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the most consequential decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What breaks first in {project}, and what would you change?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "frontend",
+        "weight": 4
+      },
+      {
+        "word": "front-end",
+        "weight": 4
+      },
+      {
+        "word": "front end",
+        "weight": 4
+      },
+      {
+        "word": "react",
+        "weight": 3
+      },
+      {
+        "word": "vue",
+        "weight": 3
+      },
+      {
+        "word": "angular",
+        "weight": 3
+      },
+      {
+        "word": "ui",
+        "weight": 2
+      },
+      {
+        "word": "css",
+        "weight": 2
+      },
+      {
+        "word": "accessibility",
+        "weight": 2
+      },
+      {
+        "word": "browser",
+        "weight": 2
+      },
+      {
+        "word": "javascript",
+        "weight": 1
+      }
+    ]
+  }
+}

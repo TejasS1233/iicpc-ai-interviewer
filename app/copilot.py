@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import traceback
 
 if __package__ in (None, ""):
@@ -22,6 +23,8 @@ from app.engine import resume as resume_mod
 from app.engine.repo import RepoFacts
 from app.engine.util import content_terms, normalize_ws, tokens
 from app.engine.verify import CONTRADICTED, VERIFIED, code_evidence, commit_evidence
+from app.ingest import roles
+from app.ingest.repository import RepositoryError, RepositoryService, RepositorySource
 
 MAX_QUESTIONS = 10
 
@@ -32,6 +35,7 @@ class Interviewer:
     def __init__(self) -> None:
         self.mode = "copilot"
         self.resume = None
+        self.role = roles.get_role("general")
         self.requirements = []
         self.requirement_source = "deterministic"
         self.builds: dict[str, dict] = {}
@@ -46,6 +50,9 @@ class Interviewer:
         self.last_suggested: probe_mod.Probe | None = None
         self.pending: probe_mod.Probe | None = None
         self.turns: list[scoring.TurnRecord] = []
+        # Ingestion facts that a reader needs in order to trust the evidence.
+        self.ingest: dict[str, dict] = {}
+        self.ingest_warnings: list[str] = []
         # (project, key), because two projects can share a probe key.
         self.follow_used: set[tuple[str, str]] = set()
 
@@ -53,25 +60,68 @@ class Interviewer:
     def start(self, resume, repos, job_description, build_results, mode):
         self.mode = mode
         self.builds = {result["repo"]: result for result in build_results if isinstance(result, dict)}
-        self.resume = resume_mod.parse(resume["text_path"])
+        # The text and the PDF are two renderings of one document. The text wins
+        # when both are readable because the harness checks quote evidence
+        # against it; the PDF is the fallback and a disagreement is reported.
+        self.resume = resume_mod.parse_with_fallback(
+            resume.get("text_path", ""), resume.get("pdf_path")
+        )
+        self.ingest = {
+            "resume": {
+                "source": self.resume.source,
+                "confidence": self.resume.confidence,
+                "warnings": list(self.resume.warnings),
+                "needs_confirmation": len(self.resume.needs_confirmation),
+                "reviewed": self.resume.reviewed,
+            }
+        }
+        self.ingest_warnings.extend(self.resume.warnings)
+        job_text = resume_mod.read_text(job_description["path"])
         self.requirements = resume_mod.requirement_lines(job_description["path"])
         # The only model call in the system, and it is an extractor: it may
         # restate requirement lines, never judge an answer. See engine/llm.py.
-        refinement = llm.refine(
-            self.requirements,
-            resume_mod.read_text(job_description["path"]),
-        )
+        refinement = llm.refine(self.requirements, job_text)
         self.requirements = refinement.requirements
         self.requirement_source = refinement.source
+        role_text = " ".join([job_text] + [requirement.text for requirement in self.requirements])
+        self.role = roles.detect_role(role_text)
         requirement_terms: set[str] = set()
         for requirement in self.requirements:
             requirement_terms |= content_terms(requirement.text)
 
         facts_by_name: dict[str, RepoFacts] = {}
+        self.facts_by_project: dict[str, RepoFacts] = {}
+        handles = _handles(self.resume)
+        service = RepositoryService(
+            cache_dir=_cache_dir(),
+            allow_network=os.environ.get("INTERVIEW_ALLOW_NETWORK", "") == "1",
+        )
+        acquired_by_name: dict[str, dict] = {}
         for repo in repos:
-            facts = RepoFacts.load(repo["name"], repo["path"])
-            facts_by_name[repo["name"]] = facts
+            name = repo["name"]
+            source = RepositorySource(
+                name=name,
+                path=repo.get("path"),
+                url=repo.get("url"),
+                ref=repo.get("ref", "main"),
+                scope=repo.get("scope"),
+                handles=handles,
+            )
+            try:
+                acquired = service.acquire(source)
+                facts = RepoFacts.load(
+                    name, acquired.path, branch=acquired.branch, scope=acquired.scope
+                )
+            except (RepositoryError, RuntimeError, OSError) as error:
+                message = "repository %s was skipped during ingestion: %s" % (name, error)
+                self.ingest_warnings.append(message)
+                continue
+            facts_by_name[name] = facts
+            acquired_by_name[name] = acquired.to_dict()
+            if acquired.fork:
+                self.ingest_warnings.extend(acquired.warnings)
         self.repos = facts_by_name
+        self.ingest["repositories"] = acquired_by_name
         # The captured build and run logs are evidence, not just a status field.
         self.build_facts: dict[str, build_mod.BuildFacts] = {}
         for name, result in self.builds.items():
@@ -80,9 +130,13 @@ class Interviewer:
 
         # One map from project name to its repository, built once and used
         # everywhere. Project names must be unique; duplicates get a suffix.
-        self.facts_by_project: dict[str, RepoFacts] = {}
         seen: set[str] = set()
-        for project in self.resume.projects:
+        entries = list(self.resume.projects)
+        if not self.role.code_expected:
+            # For a non-code role, an experience entry is a first-class project:
+            # it is the artifact the candidate can actually be asked about.
+            entries.extend(self.resume.experiences)
+        for project in entries:
             original = project.name
             facts = _match_repo(original, project.url, repos, facts_by_name)
             project.repo = facts.name if facts is not None else None
@@ -95,14 +149,23 @@ class Interviewer:
                 self.facts_by_project[name] = facts
 
         ordered = sorted(
-            self.resume.projects,
+            entries,
             key=lambda project: (-len(content_terms(project.text()) & requirement_terms), project.order),
         )
 
         self.contexts = []
         for project in ordered:
             facts = self.facts_by_project.get(project.name)
-            probes = probe_mod.build_probes(facts, project, self.requirements, self.resume.name) if facts is not None else []
+            if facts is not None:
+                probes = probe_mod.build_probes(
+                    facts, project, self.requirements, self.resume.name, self.role
+                )
+            elif not self.role.code_expected:
+                probes = probe_mod.build_claim_probes(
+                    project, self.requirements, self.role, self.resume.name
+                )
+            else:
+                probes = []
             self.contexts.append(planner.ProjectContext(project=project, repo=facts, probes=probes))
             self.verdicts[project.name] = verify.verify_project(
                 facts,
@@ -110,7 +173,7 @@ class Interviewer:
                 self.resume.name,
                 self.build_facts.get(facts.name) if facts is not None else None,
             )
-            self.history[project.name] = verify.history_checks(facts, self.resume.name)
+            self.history[project.name] = verify.history_checks(facts, self.resume.name) if facts else []
             self.injections[project.name] = security.scan(facts) if facts is not None else []
 
         self.queue = planner.order_questions(self.contexts)
@@ -126,12 +189,13 @@ class Interviewer:
             1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == VERIFIED
         )
         summary = (
-            "Interviewing %s for %s. %d project(s), %d claim(s): %d verified, %d contradicted, %d unverifiable. "
-            "%d question(s) planned across %d area(s). Every score in the report is scored from rubric coverage, "
-            "not from how polished an answer sounds. %s"
+            "Interviewing %s for %s (%s). %d project(s), %d claim(s): %d verified, %d contradicted, "
+            "%d unverifiable. %d question(s) planned across %d area(s). Every score in the report is "
+            "scored from rubric coverage, not from how polished an answer sounds. %s"
             % (
                 self.resume.name or "the candidate",
                 _job_title(job_description["path"]),
+                self.role.title,
                 len(brief_projects),
                 total_claims,
                 verified,
@@ -142,7 +206,17 @@ class Interviewer:
                 _requirement_note(len(self.requirements), self.requirement_source),
             )
         )
-        return {"summary": _one_line(summary), "projects": brief_projects, "plan": plan}
+        return {
+            "summary": _one_line(summary),
+            "projects": brief_projects,
+            "plan": plan,
+            "role": roles.role_payload(self.role),
+            "ingestion": {
+                "resume": self.ingest["resume"],
+                "repositories": self.ingest.get("repositories", {}),
+                "warnings": self.ingest_warnings,
+            },
+        }
 
     # ---------------------------------------------------------------- suggest
     def suggest(self):
@@ -243,7 +317,30 @@ class Interviewer:
 
     # ------------------------------------------------------------------ notes
     def notes(self):
-        return scoring.notes_from(self.verdicts, self.turns, [context.project for context in self.contexts])
+        payload = scoring.notes_from(
+            self.verdicts, self.turns, [context.project for context in self.contexts]
+        )
+        if not self.role.code_expected:
+            # In a non-code role no repository is expected, so "no repository"
+            # is not an open question. Replace the repeated entries with one
+            # statement about the evidence basis.
+            kept = [
+                item
+                for item in payload["unclear"]
+                if "no repository" not in item["text"].lower()
+            ]
+            kept.append(
+                {
+                    "text": (
+                        "This role (%s) does not require a repository. Claims are cited from the "
+                        "resume and authorship is judged from the interview, not from code."
+                    )
+                    % self.role.title,
+                    "evidence": [],
+                }
+            )
+            payload["unclear"] = kept[:20]
+        return payload
 
     # ----------------------------------------------------------------- report
     def report(self):
@@ -256,6 +353,7 @@ class Interviewer:
                     self.verdicts.get(context.project.name, []),
                     self.turns,
                     self.history.get(context.project.name, []),
+                    role=self.role,
                 )
             )
 
@@ -265,7 +363,7 @@ class Interviewer:
             level, evidence = scoring.area_level(self.turns, area)
             skills[area] = {"level": level, "evidence": evidence}
 
-        job_fit = scoring.job_fit_levels(self.turns, self.requirements)
+        job_fit = scoring.job_fit_levels(self.turns, self.requirements, self.role)
         facts_pairs = [
             (context.project, self.facts_by_project.get(context.project.name)) for context in self.contexts
         ]
@@ -283,6 +381,12 @@ class Interviewer:
             "skills": skills,
             "job_fit": job_fit,
             "heuristics": entries,
+            "role": roles.role_payload(self.role),
+            "ingestion": {
+                "resume": self.ingest.get("resume", {}),
+                "repositories": self.ingest.get("repositories", {}),
+                "warnings": self.ingest_warnings,
+            },
         }
 
     def _summary(self, verdict, project_reports, skills, job_fit) -> str:
@@ -419,8 +523,27 @@ class Interviewer:
                         "evidence": check.evidence or ([commit_evidence(repo, repo.commits[0].sha)] if repo.commits else []),
                     }
                 )
+        else:
+            for claim in project.claims[:5]:
+                if claim.quote:
+                    statements.append(
+                        {
+                            "text": "Resume evidence: %s" % claim.text,
+                            "evidence": [{"type": "resume", "quote": claim.quote}],
+                        }
+                    )
+            statements.append(
+                {
+                    "text": (
+                        "No repository is cited for this entry, which the %s role profile allows. "
+                        "Authorship is judged from the interview, not from code."
+                    )
+                    % self.role.title,
+                    "evidence": _resume_quote_evidence(project),
+                }
+            )
 
-        overview = _overview(repo, build)
+        overview = _overview(repo, build, project)
         relevance = _relevance(project, self.requirements, self.verdicts.get(project.name, []))
         return {
             "name": project.name,
@@ -434,6 +557,32 @@ class Interviewer:
 
 
 # --------------------------------------------------------------------- helpers
+def _handles(resume) -> tuple[str, ...]:
+    """Owner names from the links a candidate lists, used to tell a fork from their own repo."""
+    found: list[str] = []
+    for link in getattr(resume, "links", ()) or ():
+        path = link.split("://", 1)[-1]
+        parts = [part for part in path.split("/") if part]
+        if len(parts) >= 3:
+            found.append(parts[-2])
+    return tuple(dict.fromkeys(name for name in found if name))
+
+
+def _cache_dir() -> str:
+    explicit = os.environ.get("INTERVIEW_REPO_CACHE", "").strip()
+    if explicit:
+        return explicit
+    return os.path.join(tempfile.gettempdir(), "iicpc-repos")
+
+
+def _resume_quote_evidence(project) -> list[dict]:
+    return [
+        {"type": "resume", "quote": claim.quote}
+        for claim in project.claims[:2]
+        if claim.quote
+    ]
+
+
 def _match_repo(project_name, project_url, repos, facts_by_name):
     if project_url:
         wanted = project_url.rstrip("/").lower()
@@ -485,9 +634,13 @@ def _job_title(path: str):
     return "the role"
 
 
-def _overview(repo: RepoFacts | None, build: dict | None) -> str:
+def _overview(repo: RepoFacts | None, build: dict | None, project=None) -> str:
     if repo is None:
-        return "No repository was given for this project, so nothing in it can be checked against code."
+        name = project.name if project is not None else "this entry"
+        return (
+            "%s has no repository, which this role profile allows. Its evidence is the resume "
+            "entry and the interview answers about it; nothing in it is checked against code." % name
+        )
     languages = repo.languages()
     language = ", ".join("%s (%d lines)" % pair for pair in languages[:3]) if languages else "no source files"
     entry = ""

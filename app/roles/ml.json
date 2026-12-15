@@ -1,0 +1,209 @@
+{
+  "version": 1,
+  "id": "ml",
+  "title": "Machine Learning Engineer",
+  "family": "data",
+  "evidence": {
+    "required": [
+      "code",
+      "commit"
+    ],
+    "preferred": [
+      "tests",
+      "build"
+    ],
+    "code_expected": true
+  },
+  "concepts": {
+    "modeling": [
+      "model",
+      "network",
+      "regression",
+      "classifier",
+      "transformer",
+      "embedding"
+    ],
+    "evaluation": [
+      "accuracy",
+      "precision",
+      "recall",
+      "f1",
+      "validation",
+      "cross-validation",
+      "auc"
+    ],
+    "data_preparation": [
+      "dataset",
+      "feature",
+      "cleaning",
+      "augmentation",
+      "split",
+      "label"
+    ],
+    "deployment": [
+      "inference",
+      "serving",
+      "deploy",
+      "batch",
+      "latency",
+      "onnx"
+    ],
+    "experiments": [
+      "experiment",
+      "baseline",
+      "ablation",
+      "hyperparameter",
+      "seed"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "step",
+        "first",
+        "then"
+      ],
+      [
+        "input",
+        "output",
+        "result"
+      ],
+      [
+        "test",
+        "tests",
+        "tested"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "built",
+        "implemented"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "changed",
+        "fixed",
+        "refactored"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "trade",
+        "cost",
+        "alternative"
+      ],
+      [
+        "scale",
+        "load",
+        "limit"
+      ]
+    ],
+    "job_fit": [
+      [
+        "code",
+        "project",
+        "built"
+      ],
+      [
+        "test",
+        "tests",
+        "testing"
+      ]
+    ]
+  },
+  "constraints": [
+    "the model has to run on a CPU in under 100 milliseconds",
+    "the training data doubles and half of it is mislabelled",
+    "the same model must work on a new language"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and which part of it is your own work?",
+        "reason": "Level 1: establish what the project is and where the candidate's part begins."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how {project} works, from the input it receives to the result it produces.",
+        "reason": "Level 2: a concrete mechanism, not a summary of the README."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you write yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the most consequential decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What breaks first in {project}, and what would you change?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "machine learning",
+        "weight": 5
+      },
+      {
+        "word": "ml engineer",
+        "weight": 5
+      },
+      {
+        "word": "deep learning",
+        "weight": 4
+      },
+      {
+        "word": "model",
+        "weight": 1
+      },
+      {
+        "word": "pytorch",
+        "weight": 3
+      },
+      {
+        "word": "tensorflow",
+        "weight": 3
+      },
+      {
+        "word": "scikit",
+        "weight": 3
+      },
+      {
+        "word": "nlp",
+        "weight": 3
+      },
+      {
+        "word": "computer vision",
+        "weight": 3
+      }
+    ]
+  }
+}

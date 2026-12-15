@@ -155,6 +155,59 @@ def test_one_contradiction_with_ownership_is_inconclusive_not_author():
     assert "contradicted" in report["reason"]
 
 
+def test_one_contradiction_without_a_level_three_ownership_answer_is_not_author():
+    from app.ingest import roles
+
+    verdicts = [verdict(CONTRADICTED), verdict(VERIFIED)]
+    weak = [turn(level=None)]
+    report = project_verdict(project(), None, verdicts, weak, [], role=roles.get_role("backend"))
+    assert report["verdict"] == "Not Author"
+
+
+def test_a_contradiction_is_decisive_even_with_no_scorable_answers():
+    from app.ingest import roles
+
+    verdicts = [verdict(CONTRADICTED), verdict(VERIFIED)]
+    report = project_verdict(project(), None, verdicts, [], [], role=roles.get_role("backend"))
+    assert report["verdict"] == "Not Author"
+
+
+def test_a_claim_only_role_is_authored_from_the_interview():
+    from app.ingest import roles
+
+    role = roles.get_role("design")
+    turns = [turn(1, level=3, area="ownership"), turn(2, level=2, area="understanding")]
+    report = project_verdict(project(), None, [], turns, [], role=role)
+    assert report["verdict"] == "Author"
+    assert report["evidence_basis"] == "interview"
+
+
+def test_a_claim_only_role_without_a_second_area_stays_inconclusive():
+    from app.ingest import roles
+
+    role = roles.get_role("design")
+    turns = [turn(1, level=3, area="ownership")]
+    report = project_verdict(project(), None, [], turns, [], role=role)
+    assert report["verdict"] == "Inconclusive"
+
+
+def test_a_small_rubric_needs_two_stated_points_to_pass():
+    target = probe(level=3, rubric=(("wrote", "built"), ("storage", "store")))
+    level, coverage, _hits, _specifics = score_answer(
+        target, "I built the parser quickly.", None, target.question
+    )
+    assert coverage == 0.5
+    assert level == 2
+
+
+def test_overall_verdict_does_not_hide_a_contradiction_behind_silence():
+    from app.engine.scoring import overall_verdict
+
+    reports = [{"name": "P", "verdict": "Not Author"}]
+    assert overall_verdict(reports, []) == "Not Author"
+
+
+
 def test_verified_claims_plus_ownership_and_identifiers_are_author():
     verdicts = [verdict(VERIFIED), verdict(VERIFIED)]
     report = project_verdict(project(), None, verdicts, [turn(specifics=("a", "b"))], [])

@@ -1,6 +1,6 @@
 # Latency and footprint
 
-Measured on 2026-12-10 with `python scripts/make_latency.py` on Windows, CPython
+Measured on 2026-12-15 with `python scripts/make_latency.py` on Windows, CPython
 3.12.13, a single process, no GPU. Every number below is measured, not estimated.
 
 ## Preparation, one `start` per candidate
@@ -12,15 +12,15 @@ repository and every build log.
 
 | candidate | start, in-process | start, harness | peak RSS | Python peak | VRAM |
 | --- | --- | --- | --- | --- | --- |
-| candidate_01 | 1.029 s | 1.031 s | 23.2 MB | 0.7 MB | 0.0 MB |
-| candidate_02 | 1.025 s | 1.109 s | 23.3 MB | 0.6 MB | 0.0 MB |
-| candidate_03 | 0.938 s | 1.125 s | 23.0 MB | 0.6 MB | 0.0 MB |
-| candidate_04 | 0.811 s | 1.156 s | 22.6 MB | 0.4 MB | 0.0 MB |
-| candidate_05 | 0.983 s | 1.109 s | 23.2 MB | 0.5 MB | 0.0 MB |
-| candidate_06 | 0.933 s | 0.984 s | 22.9 MB | 0.5 MB | 0.0 MB |
+| candidate_01 | 5.104 s | 5.937 s | 26.2 MB | 1.0 MB | 0.0 MB |
+| candidate_02 | 5.516 s | 4.844 s | 25.9 MB | 0.9 MB | 0.0 MB |
+| candidate_03 | 5.367 s | 6.547 s | 25.9 MB | 0.9 MB | 0.0 MB |
+| candidate_04 | 5.240 s | 6.391 s | 25.3 MB | 0.7 MB | 0.0 MB |
+| candidate_05 | 5.188 s | 7.250 s | 25.7 MB | 0.8 MB | 0.0 MB |
+| candidate_06 | 4.818 s | 4.672 s | 25.5 MB | 0.8 MB | 0.0 MB |
 
 The 10-minute preparation limit is 600 s. The slowest candidate uses about
-0.2 % of it. There is no GPU work: `torch`, `cupy`, `tensorrt` and
+0.9 % of it. There is no GPU work: `torch`, `cupy`, `tensorrt` and
 `onnxruntime` are never imported, so VRAM use is **0 MB**. If the optional
 local-model layer is configured, it runs one extraction call inside `start`
 and its output is cached; the model's own memory is the model's cost, not the
@@ -33,14 +33,14 @@ and serialising the reply. The harness limit for each of these is 20 s.
 
 | method | calls | mean | max | median |
 | --- | --- | --- | --- | --- |
-| suggest | 60 | 0.000007 s | 0.000016 s | 0.000006 s |
-| asked | 60 | 0.000065 s | 0.000245 s | 0.000055 s |
-| record | 60 | 0.002013 s | 0.003413 s | 0.002016 s |
-| notes | 60 | 0.000784 s | 0.001569 s | 0.000745 s |
-| report | 6 | 0.016907 s | 0.025603 s | 0.016119 s |
+| suggest | 60 | 0.000019 s | 0.000047 s | 0.000018 s |
+| asked | 60 | 0.000150 s | 0.000708 s | 0.000134 s |
+| record | 60 | 0.005568 s | 0.012172 s | 0.005284 s |
+| notes | 60 | 0.002339 s | 0.005357 s | 0.002117 s |
+| report | 6 | 0.108660 s | 0.154335 s | 0.102532 s |
 
 The slowest non-`start` reply the harness observed across the six recorded runs
-was **0.016 s**, about 0.08 % of the 20 s limit.
+was **0.094 s**, about 0.47 % of the 20 s limit.
 
 ## Why it is fast
 

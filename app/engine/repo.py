@@ -11,10 +11,15 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
+from ..ingest.lexicon import form_search
 from .util import normalize_ws, tokens, unique
 
 MAX_FILE_BYTES = 512 * 1024
 BINARY_SNIFF = 8192
+MAX_COMMITS = 4000
+MAX_FILES = 12000
+MAX_TOTAL_BYTES = 128 * 1024 * 1024
+
 
 SOURCE_EXT = {
     ".py": "python",
@@ -71,38 +76,8 @@ COMMON_IDENTIFIERS = frozenset(
     """.split()
 )
 
-# Technology names worth checking a claim against. Each maps to search forms.
-TECHNOLOGIES = {
-    "redis": ("redis", "jedis", "ioredis", "redis-py"),
-    "postgresql": ("postgres", "postgresql", "psycopg", "pg_", "jdbc:postgresql"),
-    "mysql": ("mysql", "mariadb"),
-    "mongodb": ("mongo", "pymongo", "mongoose"),
-    "sqlite": ("sqlite", "sqlite3"),
-    "kafka": ("kafka",),
-    "rabbitmq": ("rabbitmq", "amqp", "pika"),
-    "kubernetes": ("kubernetes", "k8s", "kubectl", "helm"),
-    "docker": ("dockerfile", "docker-compose", "docker "),
-    "jwt": ("jwt", "jsonwebtoken", "pyjwt", "jjwt"),
-    "graphql": ("graphql", "apollo"),
-    "react": ("react", "react-dom"),
-    "vue": ("vue",),
-    "angular": ("@angular",),
-    "flask": ("flask",),
-    "django": ("django",),
-    "fastapi": ("fastapi",),
-    "spring": ("springframework", "spring-boot"),
-    "hibernate": ("hibernate",),
-    "junit": ("junit",),
-    "pytest": ("pytest",),
-    "numpy": ("numpy",),
-    "pandas": ("pandas",),
-    "tensorflow": ("tensorflow",),
-    "pytorch": ("torch", "pytorch"),
-    "grpc": ("grpc", "protobuf"),
-    "websocket": ("websocket", "socket.io", "ws://"),
-    "oauth": ("oauth",),
-    "ci": ("github/workflows", ".gitlab-ci", "circleci", "jenkins"),
-}
+# Technology names worth checking a claim against live in app/ingest/lexicon.py,
+# shared with the resume parser so the two can never disagree.
 
 
 def git(repo_path: str, *args: str) -> bytes:
@@ -122,6 +97,41 @@ def git(repo_path: str, *args: str) -> bytes:
 
 def text_of(data: bytes) -> str:
     return data.decode("utf-8", "replace")
+
+
+def resolve_branch(path: str, preferred: str | None = "main") -> str:
+    """The ref to read, resolved without assuming the branch is called main.
+
+    The harness guarantees `main`; real remotes often use `master` or another
+    default. A missing preferred branch falls back to the repository's own
+    default rather than failing the whole interview.
+    """
+    candidates: list[str] = []
+    if preferred and preferred != "auto":
+        candidates.append(preferred)
+    candidates.extend(["main", "master", "HEAD"])
+    seen: set[str] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        try:
+            git(path, "rev-parse", "--verify", "%s^{commit}" % candidate)
+        except RuntimeError:
+            continue
+        return candidate
+    raise RuntimeError("no readable branch was found in %s" % path)
+
+
+def _clean_scope(scope: str | None) -> str | None:
+    if scope is None:
+        return None
+    cleaned = scope.replace("\\", "/").strip().strip("/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or cleaned == "." or ".." in cleaned.split("/"):
+        return None
+    return cleaned
 
 
 def split_lines(text: str) -> list[str]:
@@ -162,6 +172,9 @@ class RepoFacts:
     name: str
     path: str
     head: str = ""
+    branch: str = "main"
+    scope: str | None = None
+    truncated: bool = False
     commits: list[Commit] = field(default_factory=list)
     files: list[CodeFile] = field(default_factory=list)
     _by_path: dict[str, CodeFile] = field(default_factory=dict)
@@ -170,11 +183,22 @@ class RepoFacts:
 
     # ---------------------------------------------------------------- reading
     @classmethod
-    def load(cls, name: str, path: str) -> "RepoFacts":
-        facts = cls(name=name, path=path)
-        facts.head = text_of(git(path, "rev-parse", "main")).strip()
-        facts.commits = _read_commits(path)
-        facts.files = _read_files(path)
+    def load(
+        cls,
+        name: str,
+        path: str,
+        branch: str = "main",
+        scope: str | None = None,
+        max_commits: int = MAX_COMMITS,
+        max_files: int = MAX_FILES,
+    ) -> "RepoFacts":
+        branch = resolve_branch(path, branch)
+        scope = _clean_scope(scope)
+        facts = cls(name=name, path=path, branch=branch, scope=scope)
+        facts.head = text_of(git(path, "rev-parse", "%s^{commit}" % branch)).strip()
+        facts.commits, commit_cut = _read_commits(path, branch, scope, max_commits)
+        facts.files, files_cut = _read_files(path, branch, scope, max_files)
+        facts.truncated = commit_cut or files_cut
         facts._by_path = {item.path: item for item in facts.files}
         facts._source_terms = set()
         for item in facts.files:
@@ -294,15 +318,20 @@ class RepoFacts:
         return found
 
     def has_any(self, forms: tuple[str, ...], kind: str | None = None) -> tuple[bool, CodeFile | None, int]:
-        """Whether any form occurs in the given kinds of file, and where it first does."""
+        """Whether any form occurs in the given kinds of file, and where it first does.
+
+        The matcher is shared with the resume parser and the verifier, so the
+        files this method reports and the files the verifier accepts cannot
+        disagree on package names such as ``psycopg2``.
+        """
         for item in sorted(self.files, key=lambda entry: entry.path):
             if kind is not None and item.kind != kind:
                 continue
             lowered = item.text.lower()
             for form in forms:
-                index = lowered.find(form)
-                if index >= 0:
-                    number = lowered.count("\n", 0, index) + 1
+                match = form_search(form, lowered)
+                if match is not None:
+                    number = lowered.count("\n", 0, match.start()) + 1
                     return True, item, number
         return False, None, 0
 
@@ -420,11 +449,25 @@ def _kind(path: str) -> str:
     return "data"
 
 
-def _read_commits(path: str) -> list[Commit]:
-    raw = text_of(git(path, "log", "--format=%H%x1f%an%x1f%ae%x1f%ad%x1f%s", "--date=short", "main"))
+def _read_commits(
+    path: str, branch: str = "main", scope: str | None = None, limit: int = MAX_COMMITS
+) -> tuple[list[Commit], bool]:
+    raw = text_of(
+        git(
+            path,
+            "log",
+            "-n",
+            str(limit + 1),
+            "--format=%H%x1f%an%x1f%ae%x1f%ad%x1f%s",
+            "--date=short",
+            branch,
+        )
+    )
     records = [line for line in raw.split("\n") if line.strip()]
+    truncated = len(records) > limit
+    records = records[:limit]
     stats: dict[str, tuple[tuple[str, ...], int, int]] = {}
-    number_raw = text_of(git(path, "log", "--numstat", "--format=%x1e%H", "main"))
+    number_raw = text_of(git(path, "log", "--numstat", "-n", str(limit + 1), "--format=%x1e%H", branch))
     current = ""
     files: list[str] = []
     added = 0
@@ -442,6 +485,8 @@ def _read_commits(path: str) -> list[Commit]:
         if len(parts) != 3:
             continue
         first, second, name = parts
+        if scope is not None and not (name == scope or name.startswith(scope + "/")):
+            continue
         files.append(name)
         try:
             added += int(first)
@@ -470,7 +515,7 @@ def _read_commits(path: str) -> list[Commit]:
             )
         )
     commits.sort(key=lambda commit: (tuple(-part for part in _date_key(commit.date)), commit.sha))
-    return commits
+    return commits, truncated
 
 
 def _date_key(value: str) -> tuple[int, int, int]:
@@ -481,9 +526,15 @@ def _date_key(value: str) -> tuple[int, int, int]:
         return (0, 0, 0)
 
 
-def _read_files(path: str) -> list[CodeFile]:
+def _read_files(
+    path: str, branch: str = "main", scope: str | None = None, limit: int = MAX_FILES
+) -> tuple[list[CodeFile], bool]:
+    args = ["ls-tree", "-r", "-z", branch]
+    if scope is not None:
+        args += ["--", scope]
     names: list[str] = []
-    for entry in git(path, "ls-tree", "-r", "-z", "main").split(b"\0"):
+    truncated = False
+    for entry in git(path, *args).split(b"\0"):
         meta, _tab, name = entry.partition(b"\t")
         if not name:
             continue
@@ -494,10 +545,13 @@ def _read_files(path: str) -> list[CodeFile]:
             names.append(name.decode("utf-8"))
         except UnicodeDecodeError:
             continue  # cannot be written into a JSON reply, so it is never cited
+        if len(names) > limit:
+            truncated = True
+            break
     if not names:
-        return []
+        return [], truncated
     names = sorted(names)
-    request = "".join("main:%s\n" % name for name in names).encode("utf-8")
+    request = "".join("%s:%s\n" % (branch, name) for name in names).encode("utf-8")
     done = subprocess.run(
         ["git", "-c", "safe.directory=*", "-C", path, "cat-file", "--batch"],
         input=request,
@@ -508,6 +562,7 @@ def _read_files(path: str) -> list[CodeFile]:
     if done.returncode != 0:
         raise RuntimeError("git cat-file failed in %s" % path)
     files: list[CodeFile] = []
+    total = 0
     blob = done.stdout
     cursor = 0
     for name in names:
@@ -527,6 +582,10 @@ def _read_files(path: str) -> list[CodeFile]:
         cursor += size + 1  # skip the trailing newline after the body
         if size > MAX_FILE_BYTES:
             continue
+        if total + size > MAX_TOTAL_BYTES:
+            truncated = True
+            break
+        total += size
         if b"\0" in body[:BINARY_SNIFF]:
             continue
         text = body.decode("utf-8", "replace")
@@ -542,7 +601,7 @@ def _read_files(path: str) -> list[CodeFile]:
                 language=language,
             )
         )
-    return files
+    return files, truncated
 
 
 def _read_identifiers(files: list[CodeFile]) -> set[str]:

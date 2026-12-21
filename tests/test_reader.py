@@ -339,3 +339,30 @@ def test_with_a_model_the_same_interview_replays_identically(corpus, args_from_c
     # design, so it may be retried; the fallback keeps the result identical.
     assert calls(counter) - after_first <= 1
     assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+
+
+def test_contact_details_never_reach_the_model_cache(tmp_path):
+    answer = "Mail me at dev@example.com and I built the cache because lookups are slow."
+    result = llm.judge_answer("How?", answer, RUBRIC, config(tmp_path))
+    assert result.used, result.status
+    stored = "".join(path.read_text(encoding="utf-8") for path in (tmp_path / "cache").rglob("*.json"))
+    assert "dev@example.com" not in stored
+    assert "cache" in stored
+
+
+def test_follow_up_prompt_gives_the_model_explicit_anchors(tmp_path, monkeypatch):
+    log = tmp_path / "bodies.txt"
+    monkeypatch.setenv("FAKE_LOG_FILE", str(log))
+    result = llm.follow_up(
+        question="How does the cache work?",
+        answer="It is a dict.",
+        missing=("cache",),
+        rubric=RUBRIC,
+        identifiers=["CacheStore"],
+        asked=["What does it do?"],
+        config=config(tmp_path),
+    )
+    assert result.used, result.status
+    body = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert "cachestore" in body["anchors"]
+    assert "cache" in body["anchors"]

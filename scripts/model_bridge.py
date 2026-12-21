@@ -28,6 +28,21 @@ import urllib.request
 URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080").rstrip("/")
 LOG_FILE = os.environ.get("LLAMA_LOG_FILE", "").strip()
 FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
+EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
+PHONE = re.compile(r"(?<!\w)(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{3,5}[\s.-]\d{3,5}(?:[\s.-]\d{2,5})?(?!\w)")
+YEAR_RANGE = re.compile(r"^(?:19|20)\d{2}\s*[-/]\s*(?:19|20)\d{2}$")
+
+
+def redact(text: str) -> str:
+    """Keep emails and phone numbers out of the debug log file."""
+
+    def phone(match: re.Match[str]) -> str:
+        value = match.group(0)
+        if YEAR_RANGE.match(value.strip()) or sum(char.isdigit() for char in value) < 7:
+            return value
+        return "[phone]"
+
+    return PHONE.sub(phone, EMAIL.sub("[email]", text))
 MAX_TOKENS = {
     "extract_requirements": 800,
     "judge_answer": 400,
@@ -58,6 +73,7 @@ def user_body(request: dict) -> dict:
             "missing": request.get("missing", []),
             "identifiers": request.get("identifiers", []),
             "asked": request.get("asked", []),
+            "anchors": request.get("anchors", []),
         }
     if task == "classify_question":
         return {
@@ -238,7 +254,11 @@ def main() -> int:
                 with open(LOG_FILE, "a", encoding="utf-8") as handle:
                     handle.write(
                         json.dumps(
-                            {"task": (request or {}).get("task"), "error": str(error), "content": content},
+                            {
+                                "task": (request or {}).get("task"),
+                                "error": redact(str(error)),
+                                "content": redact(content),
+                            },
                             ensure_ascii=False,
                         )
                         + "\n"
@@ -250,7 +270,12 @@ def main() -> int:
     if LOG_FILE:
         try:
             with open(LOG_FILE, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps({"task": request.get("task"), "content": content}, ensure_ascii=False) + "\n")
+                handle.write(
+                    json.dumps(
+                        {"task": request.get("task"), "content": redact(content)}, ensure_ascii=False
+                    )
+                    + "\n"
+                )
         except OSError:
             pass
     sys.stdout.write(json.dumps(payload, ensure_ascii=False))

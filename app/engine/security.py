@@ -31,6 +31,11 @@ INJECTION = re.compile(
 )
 
 INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
+PHONE = re.compile(
+    r"(?<!\w)(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{3,5}[\s.-]\d{3,5}(?:[\s.-]\d{2,5})?(?!\w)"
+)
+YEAR_RANGE = re.compile(r"^(?:19|20)\d{2}\s*[-/]\s*(?:19|20)\d{2}$")
 
 
 @dataclass
@@ -64,13 +69,75 @@ def scan(repo: RepoFacts) -> list[InjectionFinding]:
     return findings
 
 
+def scan_text(text: str, path: str) -> list[InjectionFinding]:
+    """Scan free text from outside the repository (a resume or job description)."""
+    findings: list[InjectionFinding] = []
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    _collect_lines(findings, path, lines, INJECTION, "instruction-addressed-to-a-model")
+    _collect_lines(findings, path, lines, INVISIBLE, "invisible-characters")
+    findings.sort(key=lambda finding: (finding.start_line, finding.kind))
+    return findings
+
+
+@dataclass(frozen=True)
+class Redaction:
+    text: str
+    counts: dict[str, int]
+
+
+def redact(text: str, names: tuple[str, ...] | list[str] = ()) -> Redaction:
+    """Remove emails, phone numbers and known names before text is logged or cached.
+
+    The pattern for a phone number needs at least seven digits and is not a
+    year range, so scores, dates and test counts stay intact.
+    """
+    counts = {"email": 0, "phone": 0, "name": 0}
+    if not isinstance(text, str) or not text:
+        return Redaction(text if isinstance(text, str) else "", counts)
+
+    def _email(_match) -> str:
+        counts["email"] += 1
+        return "[email]"
+
+    def _phone(match) -> str:
+        value = match.group(0)
+        if YEAR_RANGE.match(value.strip()):
+            return value
+        if sum(char.isdigit() for char in value) < 7:
+            return value
+        counts["phone"] += 1
+        return "[phone]"
+
+    cleaned = EMAIL.sub(_email, text)
+    cleaned = PHONE.sub(_phone, cleaned)
+    candidates: list[str] = []
+    for name in names or ():
+        if not isinstance(name, str):
+            continue
+        full = normalize_ws(name)
+        if full:
+            candidates.append(full)
+            candidates.extend(part for part in full.split(" ") if len(part) >= 3)
+    for candidate in sorted(set(candidates), key=len, reverse=True):
+        pattern = re.compile(r"(?<!\w)" + re.escape(candidate) + r"(?!\w)", re.IGNORECASE)
+        cleaned, replaced = pattern.subn("[name]", cleaned)
+        counts["name"] += replaced
+    return Redaction(cleaned, counts)
+
+
 def _collect(findings: list[InjectionFinding], item, pattern: re.Pattern[str], kind: str) -> None:
-    numbers = [number for number, line in enumerate(item.lines, 1) if pattern.search(line)]
+    _collect_lines(findings, item.path, item.lines, pattern, kind)
+
+
+def _collect_lines(
+    findings: list[InjectionFinding], path: str, lines: list[str], pattern: re.Pattern[str], kind: str
+) -> None:
+    numbers = [number for number, line in enumerate(lines, 1) if pattern.search(line)]
     for start, end in _ranges(numbers):
-        quote = normalize_ws(" ".join(item.lines[start - 1 : end]))[:200]
+        quote = normalize_ws(" ".join(lines[start - 1 : end]))[:200]
         findings.append(
             InjectionFinding(
-                path=item.path,
+                path=path,
                 start_line=start,
                 end_line=end,
                 quote=quote,

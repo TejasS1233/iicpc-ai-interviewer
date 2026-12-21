@@ -20,6 +20,10 @@ import time
 request = json.load(sys.stdin)
 task = request.get("task", "extract_requirements")
 mode = os.environ.get("FAKE_MODE", "words")
+log = os.environ.get("FAKE_LOG_FILE")
+if log:
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(request, ensure_ascii=False) + "\n")
 
 count = 0
 counter = os.environ.get("FAKE_COUNTER")

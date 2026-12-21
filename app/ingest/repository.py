@@ -265,6 +265,13 @@ class RepositoryService:
                 return self._restore(source, metadata)
             shutil.rmtree(target, ignore_errors=True)
             self._clone(source, target)
+            total = _dir_bytes(target)
+            if total > self.limits.max_total_bytes:
+                shutil.rmtree(target, ignore_errors=True)
+                raise RepositoryError(
+                    "the clone is %.1f MB, above the %d MB limit for a repository"
+                    % (total / (1024 * 1024), self.limits.max_total_bytes // (1024 * 1024))
+                )
             branch = resolve_branch(target, source.ref or "main")
             commit = _git(target, "rev-parse", "%s^{commit}" % branch).strip()
             origin = source.url or ""
@@ -435,17 +442,31 @@ def _git_env() -> dict:
     return env
 
 
+def _dir_bytes(path: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                continue
+    return total
+
+
 def _run_git(args: list[str], env: dict | None = None, timeout: float = 300.0) -> str:
     command = ["git", "-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null", *args]
-    done = subprocess.run(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env or _git_env(),
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        done = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env or _git_env(),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise RepositoryError("git did not finish within %.0f s" % timeout)
     if done.returncode != 0:
         message = done.stderr.decode("utf-8", "replace").strip().replace("\n", " ")
         raise RepositoryError(redact_url(message)[:500] or "git exited %d" % done.returncode)

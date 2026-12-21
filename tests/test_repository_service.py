@@ -119,3 +119,42 @@ def test_missing_path_and_missing_name_fail_loudly(tmp_path):
         service.acquire(RepositorySource(name="app", path=str(tmp_path / "absent")))
     with pytest.raises(RepositoryError):
         service.acquire(RepositorySource(name="", path=str(make_repo(tmp_path))))
+
+
+def test_clone_size_helper_counts_files(tmp_path):
+    from app.ingest.repository import _dir_bytes
+
+    (tmp_path / "a.bin").write_bytes(b"x" * 10)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.bin").write_bytes(b"y" * 5)
+    assert _dir_bytes(str(tmp_path)) == 15
+
+
+def test_git_timeout_becomes_a_repository_error(monkeypatch):
+    import subprocess
+
+    from app.ingest import repository
+
+    def fake_run(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="git", timeout=kwargs.get("timeout", 1))
+
+    monkeypatch.setattr(repository.subprocess, "run", fake_run)
+    with pytest.raises(RepositoryError, match="did not finish"):
+        repository._run_git(["status"], timeout=1.0)
+
+
+@pytest.mark.skipif(
+    __import__("os").environ.get("INTERVIEW_NETWORK_TEST") != "1",
+    reason="set INTERVIEW_NETWORK_TEST=1 to fetch real public repositories",
+)
+def test_public_github_and_gitlab_clone_and_reuse_cache(tmp_path):
+    service = RepositoryService(cache_dir=str(tmp_path / "cache"), allow_network=True)
+    for name, url in (
+        ("hello", "https://github.com/octocat/Hello-World.git"),
+        ("gitlab-test", "https://gitlab.com/gitlab-org/gitlab-test.git"),
+    ):
+        first = service.acquire(RepositorySource(name=name, url=url))
+        second = service.acquire(RepositorySource(name=name, url=url))
+        assert len(first.commit) == 40
+        assert second.source_kind == "cache"
+        assert second.commit == first.commit

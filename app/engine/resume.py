@@ -43,10 +43,37 @@ __all__ = [
     "skills_text",
 ]
 
-BULLET = re.compile(r"^(?:[-*\u2022\u2013\u2014\u25aa\u25cf]|\(?\d{1,2}[.)])\s+(\S.*)")
-REQUIREMENT_HEADING = re.compile(r"^(?:#+[ \t]+)?(?:requirements?|qualifications?|what we (?:are )?look(?:ing)? for)\b", re.IGNORECASE)
-CATEGORY = re.compile(r"^(must[- ]have|required|nice[- ]to[- ]have|preferred|bonus|optional)\b[\s:]*$", re.IGNORECASE)
+BULLET = re.compile(r"^(?:[-*+\u2022\u2013\u2014\u25aa\u25cf\u25a0]|\(?\d{1,2}[.)]|\(?[a-zA-Z][.)])\s+(\S.*)")
+REQUIREMENT_HEADING = re.compile(
+    r"^(?:#+[ \t]+)?(?:requirements?|qualifications?|"
+    r"what (?:we(?:'re| are)?|you(?:'ll| will)?)\s*(?:look(?:ing)? for|need|bring|require)|"
+    r"who (?:you are|we(?:'re| are) looking for)|your profile|"
+    r"(?:minimum|basic|preferred|required)\s+qualifications|"
+    r"must[- ]haves?|requirements?\s*(?:and|&)\s*qualifications)"
+    r"\b",
+    re.IGNORECASE,
+)
+STOP_HEADING = re.compile(
+    r"^(?:#+[ \t]+)?(?:about(?:\s+(?:us|the\s+(?:role|team|company)))?|"
+    r"how to apply|benefits?|perks?|what we offer|why (?:join|work)|"
+    r"compensation|salary|equal opportunity|our (?:team|company|mission)|"
+    r"the role|responsibilities|what you(?:'ll| will) do|day to day)"
+    r"\b",
+    re.IGNORECASE,
+)
+CATEGORY = re.compile(
+    r"^(must[- ]have|required|minimum|basic|nice[- ]to[- ]have|preferred|good[- ]to[- ]have|bonus|optional|plus)\b[\s:]*",
+    re.IGNORECASE,
+)
 SECTION = re.compile(r"^(?:#+[ \t]+)?([A-Za-z][A-Za-z /&,-]{2,}):?[ \t]*$")
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
+REQUIREMENT_CUE = re.compile(
+    r"\b(?:must|should|need|needs|required|require|proficien\w*|experience\s+(?:with|in)|"
+    r"familiar\w*|knowledge\s+of|ability\s+to|able\s+to|strong|solid|skilled|comfortable|"
+    r"you (?:have|can|will|know)|we (?:need|want)|looking for|expertise|background in)\b",
+    re.IGNORECASE,
+)
+HEADER_CELL = re.compile(r"^(?:requirement|requirements|skill|skills|qualification|qualifications|detail|details)$", re.IGNORECASE)
 
 
 @dataclass
@@ -68,77 +95,242 @@ def skills_text(resume: ResumeDoc) -> str:
     return "\n".join(resume.sections.get("skills", []))
 
 
-def requirement_lines(path: str) -> list[Requirement]:
-    """The concrete requirements of a job description, with the line they came from.
+def _category_value(label: str) -> str:
+    key = re.sub(r"[^a-z]", "", label.lower())
+    if key in ("musthave", "required", "minimum", "basic"):
+        return "required"
+    if key in ("nicetohave", "preferred", "goodtohave", "bonus", "optional", "plus"):
+        return "preferred"
+    return "other"
 
-    It handles Markdown headings, plain upper-case headings, bullet styles and
-    the common "Must have" / "Nice to have" split. If no requirement section is
-    found, bulleted lines of the whole document are used, which is the safest
-    fallback for a short or unusually formatted description.
+
+def _is_stop_heading(stripped: str) -> bool:
+    return STOP_HEADING.match(stripped) is not None and len(stripped) <= 60
+
+
+def _clean_bullet(text: str) -> str:
+    match = BULLET.fullmatch(text.strip())
+    if match is None:
+        return ""
+    return normalize_ws(match.group(1))
+
+
+def _section_lines(lines: list[str]) -> tuple[list[tuple[str, str, bool]], bool]:
+    """Return (line, category) pairs from requirement sections.
+
+    The second value says whether a requirement heading was found at all.
+    A line may itself change the category ("Must have:" / "Nice to have:") and
+    the new category applies to the lines after it.
     """
-    raw = read_text(path)
-    lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    level: int | None = None
+    picked: list[tuple[str, str, bool]] = []
     has_section = False
-    section: list[str] = []
-    for line in lines:
-        stripped = line.strip()
-        heading = re.match(r"^(#+)[ \t]+(\S.*)$", stripped)
-        if heading is not None:
-            if level is not None and len(heading.group(1)) <= level:
-                level = None
-            if level is None and REQUIREMENT_HEADING.match(stripped):
-                level = len(heading.group(1))
-                has_section = True
-            section.append("")
-            continue
-        if level is not None:
-            section.append(line)
-    if not has_section:
-        for index, line in enumerate(lines):
-            if REQUIREMENT_HEADING.match(line.strip()) and not line.strip().startswith("#"):
-                block: list[str] = []
-                for following in lines[index + 1 :]:
-                    stripped_following = following.strip()
-                    if not stripped_following:
-                        block.append("")
-                        continue
-                    if SECTION.match(stripped_following) and SECTION.match(stripped_following).group(1).lower().startswith(("how to apply", "about", "benefits")):
-                        break
-                    block.append(following)
-                if any(BULLET.fullmatch(item.strip()) for item in block):
-                    section = block
-                    has_section = True
-                    break
-    chosen = section if has_section else lines
-    items: list[Requirement] = []
-    seen: set[str] = set()
+    in_section = False
+    level: int | None = None
     category = "other"
-    for line in chosen:
-        stripped = line.strip()
-        if not stripped:
+    for raw in lines:
+        stripped = raw.strip()
+        md = re.match(r"^(#+)[ \t]+(\S.*)$", stripped)
+        heading_text = stripped
+        heading_level = None
+        if md is not None:
+            heading_text = md.group(2).strip()
+            heading_level = len(md.group(1))
+        if BULLET.fullmatch(stripped) is None and len(stripped) <= 120:
+            category_match = CATEGORY.match(heading_text)
+            if category_match is not None:
+                label = category_match.group(1)
+                category = _category_value(label)
+                in_section = True
+                has_section = True
+                # "Nice to have: experience with Terraform" carries its first
+                # item on the same line.
+                rest = heading_text[category_match.end() :].strip(" :")
+                if rest:
+                    picked.append((rest, category, True))
+                continue
+        if md is not None or BULLET.fullmatch(stripped) is None and (len(stripped) <= 60 and not stripped.endswith((".", "!", "?", ";", ","))):
+            if REQUIREMENT_HEADING.match(stripped) and len(stripped) <= 80:
+                in_section = True
+                has_section = True
+                if heading_level is not None:
+                    level = heading_level
+                category = "required"
+                continue
+            if _is_stop_heading(stripped):
+                in_section = False
+                level = None
+                continue
+            if md is not None and in_section and level is not None and heading_level <= level:
+                in_section = False
+                level = None
+                continue
+            if md is not None and in_section:
+                # A subheading inside the requirement section, e.g. "### Backend".
+                picked.append(("", category, False))
+                continue
+        if in_section:
+            picked.append((raw, category, False))
+    return picked, has_section
+
+
+def _paragraph_items(text: str) -> list[str]:
+    """Split a paragraph into sentences that look like requirements."""
+    out: list[str] = []
+    for sentence in SENTENCE.split(normalize_ws(text)):
+        sentence = sentence.strip(" -\t")
+        if len(sentence.split()) < 4:
             continue
-        category_match = CATEGORY.match(stripped)
-        if category_match is not None and BULLET.fullmatch(stripped) is None:
-            label = category_match.group(1).lower().replace("-", " ").replace(" ", "")
-            category = "required" if label in ("musthave", "required") else "preferred"
+        if sentence.endswith("?"):
+            continue
+        if REQUIREMENT_CUE.search(sentence) is None:
+            continue
+        out.append(sentence)
+    return out
+
+
+def _items_from_lines(entries: list[tuple[str, str, bool]], allow_paragraphs: bool) -> list[tuple[str, str, str]]:
+    """Turn (line, category) entries into (text, quote, category).
+
+    Bullets can wrap across physical lines; the continuation is joined into the
+    requirement text. The quote stays on the first physical line so it is a
+    verbatim fragment of the document even when the text is wrapped.
+    """
+    items: list[tuple[str, str, str]] = []
+    index = 0
+    while index < len(entries):
+        raw, category, explicit = entries[index]
+        stripped = raw.strip()
+        if not stripped:
+            index += 1
+            continue
+        if explicit:
+            items.append((normalize_ws(stripped), normalize_ws(stripped), category))
+            index += 1
+            continue
+        inline = CATEGORY.match(stripped)
+        if inline is not None and BULLET.fullmatch(stripped) is None:
+            label = inline.group(1)
+            rest = stripped[inline.end() :].strip(" :")
+            new_category = _category_value(label)
+            if rest:
+                items.append((normalize_ws(rest), normalize_ws(stripped), new_category))
+            index += 1
+            continue
+        # A markdown table row: cells act as one requirement line.
+        if "|" in stripped and len(stripped) > 4:
+            cells = [normalize_ws(cell) for cell in stripped.strip("|").split("|")]
+            cells = [cell for cell in cells if cell and not re.fullmatch(r":?-{2,}:?", cell)]
+            if cells and not all(HEADER_CELL.match(cell) for cell in cells):
+                items.append((normalize_ws(" ".join(cells)), normalize_ws(stripped), category))
+            index += 1
             continue
         match = BULLET.fullmatch(stripped)
         if match is None:
+            if allow_paragraphs:
+                # A plain paragraph with no bullets: each sentence that states a
+                # requirement becomes an item, and its quote is the physical
+                # line the sentence sits on.
+                sentences = _paragraph_items(stripped)
+                for sentence in sentences:
+                    local_category = category
+                    text = sentence
+                    inline_in_sentence = CATEGORY.match(sentence)
+                    if inline_in_sentence is not None:
+                        local_category = _category_value(inline_in_sentence.group(1))
+                        category = local_category
+                        text = sentence[inline_in_sentence.end() :].strip(" :")
+                    if len(text.split()) < 3:
+                        continue
+                    # Each sentence is a verbatim fragment of the physical line.
+                    quote = normalize_ws(sentence)
+                    if normalize_ws(text) not in quote.lower() and text not in quote:
+                        quote = normalize_ws(stripped)
+                    items.append((text, quote, local_category))
+                index += 1
+            else:
+                index += 1
             continue
         text = normalize_ws(match.group(1))
-        if text in seen:
+        first_quote = normalize_ws(stripped)
+        index += 1
+        # Continuation lines: indented lines, or any non-bullet line directly
+        # after a bullet that does not start a new category or heading.
+        while index < len(entries):
+            following_raw, _following_category, _following_explicit = entries[index]
+            following = following_raw.strip()
+            if not following:
+                break
+            if BULLET.fullmatch(following) is not None:
+                break
+            if CATEGORY.match(following) is not None and len(following) <= 40:
+                break
+            if REQUIREMENT_HEADING.match(following) or _is_stop_heading(following):
+                break
+            if "|" in following:
+                break
+            indented = following_raw[:1] in (" ", "\t")
+            if indented or not following.endswith((".", "!", "?", ";")):
+                text = normalize_ws(text + " " + following)
+                index += 1
+                continue
+            break
+        if text:
+            items.append((text, first_quote, category))
+    return items
+
+
+def requirement_lines(path: str) -> list[Requirement]:
+    """The concrete requirements of a job description, with the line they came from.
+
+    Handles Markdown headings, plain headings, wrapped bullets, numbered and
+    lettered lists, "Must have" / "Nice to have" categories (including inline
+    ones), Markdown tables, and prose paragraphs under a requirement heading.
+    If no requirement section is found, bullets from the whole document are
+    used, and, if there are none, requirement-like sentences in prose.
+    """
+    raw = read_text(path)
+    lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    entries, has_section = _section_lines(lines)
+    if not has_section:
+        # Fallback 1: bulleted lines in the document, excluding offer/about text.
+        entries = [(line, "other", False) for line in lines]
+    has_bullets = any(BULLET.fullmatch(line.strip()) is not None for line, _category, _explicit in entries)
+    items = _items_from_lines(entries, allow_paragraphs=True)
+    if not has_section and not has_bullets:
+        # Fallback 2: prose with requirement cues. Skip "about" and "offer" parts.
+        prose: list[tuple[str, str]] = []
+        skip = False
+        for line in lines:
+            stripped = line.strip()
+            if _is_stop_heading(stripped):
+                skip = True
+                continue
+            if re.match(r"^#+\s", stripped) and not _is_stop_heading(stripped):
+                skip = False
+            if not skip:
+                prose.append((line, "other", False))
+        items = _items_from_lines(prose, allow_paragraphs=True)
+    # If the requirement section had only prose, bullets in the whole document
+    # are still valid concrete requirements only when no prose item was found.
+    requirements: list[Requirement] = []
+    seen: set[str] = set()
+    for text, quote, category in items:
+        text = normalize_ws(text)
+        if not text:
             continue
-        seen.add(text)
-        items.append(
+        key = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        requirements.append(
             Requirement(
                 text=text,
-                quote=normalize_ws(stripped),
-                id="r%d" % (len(items) + 1),
+                quote=quote or text,
+                id="r%d" % (len(requirements) + 1),
                 category=category,
             )
         )
-    return items
+    return requirements
 
 
 def resume_sections(resume: ResumeDoc) -> dict[str, list[str]]:

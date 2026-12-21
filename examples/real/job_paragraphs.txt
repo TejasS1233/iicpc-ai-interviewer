@@ -1,0 +1,14 @@
+Senior Platform Engineer
+Acme Cloud builds billing and reporting tools for small logistics companies.
+
+About the team
+We are a small platform team in Bengaluru. We own the nightly batch jobs and the API that customer dashboards read.
+
+What we need
+We are looking for an engineer who has strong experience with Python and SQL. You must be able to design REST APIs and write automated tests. Experience with Docker and Kubernetes is required. Nice to have: experience with Terraform and observability tools. You should be comfortable debugging a failed production job.
+
+What we offer
+Competitive salary, health insurance and a learning budget.
+
+How to apply
+Send your resume and a link to one project you are proud of.

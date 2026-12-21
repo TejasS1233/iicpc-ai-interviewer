@@ -1,0 +1,34 @@
+Arun Mehta
+Pune, India | arun.mehta@example.com | https://github.com/arun-mehta
+
+PROFILE
+Software developer focused on backend services and databases.
+
+EXPERIENCE
+LedgerLite - personal finance backend (2024-01 - 2024-06)
+https://github.com/arun-mehta/ledger-lite.git
+- Built a double-entry ledger API in Python with FastAPI, using PostgreSQL
+  for storage and a transaction wrapper around every transfer so a failed
+  write cannot leave a partial entry.
+- Added 31 integration tests with pytest and a seed script that loads
+  sample accounts into a fresh database.
+- Wrote a small command line importer that reads bank CSV files and rejects
+  duplicate rows.
+
+TaskQueue - background job runner (2023-08 - 2023-11)
+https://github.com/arun-mehta/taskqueue
+- Implemented a Redis-backed queue worker in Python that retries failed jobs
+  and moves poisoned jobs to a dead letter list.
+- Added a Docker Compose file with the worker and Redis for local runs.
+
+Projects
+Planner Notes - markdown note search tool (2023)
+https://github.com/arun-mehta/planner-notes
+- Wrote a Python CLI that indexes markdown notes in SQLite and supports full
+  text search with a simple ranking function.
+
+SKILLS
+Python, SQL, Redis, Docker, Git, Linux
+
+EDUCATION
+B.E. Computer Engineering, Pune Institute of Technology (2021 - 2025)

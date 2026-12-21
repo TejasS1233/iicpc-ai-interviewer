@@ -24,6 +24,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import zipfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
 from ..engine.util import normalize_ws
@@ -40,10 +42,13 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"(?:\+\d{1,3}[\s-]?)?(?:\(\d{2,4}\)[\s-]?)?\d{3,5}[\s-]?\d{3,5}(?:[\s-]?\d{3,5})?")
 DATE = re.compile(
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}\b"
+    r"|\b(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])\b"
+    r"|\b(?:0?[1-9]|1[0-2])[-/](?:19|20)\d{2}\b"
     r"|\b(?:19|20)\d{2}\b"
-    r"|\b(?:present|current|now)\b",
+    r"|\b(?:present|current|now|ongoing)\b",
     re.IGNORECASE,
 )
+RESUME_WORDS = {"resume", "curriculum vitae", "cv", "profile", "personal details"}
 TITLE_SEP = re.compile(r"\s+(?:[-|\u2013\u2014]|::)\s+")
 TEST_CLAIM = re.compile(
     r"(\d{1,4})\s+(?:[A-Za-z][A-Za-z-]*\s+){0,3}?(?:tests?|test cases?|test functions?|unit tests?)\b",
@@ -151,9 +156,13 @@ class ResumeDoc:
     experiences: list[ResumeProject] = field(default_factory=list)
 
     def project_for_url(self, url: str) -> ResumeProject | None:
-        wanted = url.rstrip("/").lower()
+        from .repository import normalize_repo_url
+
+        wanted = normalize_repo_url(url)
+        if not wanted:
+            return None
         for project in self.projects:
-            if project.url and project.url.rstrip("/").lower() == wanted:
+            if project.url and normalize_repo_url(project.url) == wanted:
                 return project
         return None
 
@@ -220,11 +229,75 @@ def _pdf_lines(path: str) -> tuple[list[SourceLine], list[str]]:
     return lines, list(extracted.warnings)
 
 
+def _docx_lines(path: str) -> tuple[list[SourceLine], list[str]]:
+    """Read paragraphs and table rows from a .docx file with the standard library."""
+    warnings: list[str] = []
+    try:
+        with zipfile.ZipFile(path) as archive:
+            try:
+                payload = archive.read("word/document.xml")
+            except KeyError as error:
+                raise ValueError("the DOCX has no word/document.xml") from error
+    except (OSError, zipfile.BadZipFile) as error:
+        raise ValueError("the DOCX could not be read: %s" % error) from error
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    try:
+        root = ET.fromstring(payload)
+    except ET.ParseError as error:
+        raise ValueError("the DOCX document.xml is malformed: %s" % error) from error
+
+    def paragraph_text(paragraph) -> tuple[str, bool]:
+        parts: list[str] = []
+        for node in paragraph.iter():
+            if node.tag == ns + "t" and node.text:
+                parts.append(node.text)
+            elif node.tag == ns + "tab":
+                parts.append(" ")
+            elif node.tag in (ns + "br", ns + "cr"):
+                parts.append(" ")
+        style = paragraph.find("./%spPr/%spStyle" % (ns, ns))
+        style_name = ""
+        if style is not None:
+            style_name = style.get(ns + "val", "")
+        heading = style_name.lower().startswith("heading") or style_name.lower() == "title"
+        return normalize_ws("".join(parts)), heading
+
+    lines: list[SourceLine] = []
+    body = root.find("./%sbody" % ns)
+    if body is None:
+        return lines, ["the DOCX has no body"]
+    for child in list(body):
+        if child.tag == ns + "p":
+            text, heading = paragraph_text(child)
+            if text:
+                lines.append(
+                    SourceLine(text=text, number=len(lines) + 1, bold=True if heading else None)
+                )
+        elif child.tag == ns + "tbl":
+            for row in child.findall("./%str" % ns):
+                cells: list[str] = []
+                for cell in row.findall("./%stc" % ns):
+                    cell_parts = [paragraph_text(item)[0] for item in cell.findall("./%sp" % ns)]
+                    value = normalize_ws(" ".join(part for part in cell_parts if part))
+                    if value:
+                        cells.append(value)
+                if cells:
+                    lines.append(SourceLine(text=" | ".join(cells), number=len(lines) + 1))
+    if not lines:
+        warnings.append("the DOCX contains no readable text")
+    return lines, warnings
+
+
 def parse(path, review_path=None) -> ResumeDoc:
     path = os.fspath(path)
-    if path.lower().endswith(".pdf"):
+    lower = path.lower()
+    if lower.endswith(".pdf"):
         lines, warnings = _pdf_lines(path)
         doc = _parse_lines(lines, source="pdf", warnings=warnings)
+    elif lower.endswith(".docx"):
+        lines, warnings = _docx_lines(path)
+        doc = _parse_lines(lines, source="docx", warnings=warnings)
+        doc.text = "\n".join(line.text for line in lines)
     else:
         raw = read_text(path)
         doc = _parse_lines(_text_lines(raw), source="text", warnings=[])
@@ -235,7 +308,7 @@ def parse(path, review_path=None) -> ResumeDoc:
     return doc
 
 
-def parse_with_fallback(text_path, pdf_path=None, review_path=None) -> ResumeDoc:
+def parse_with_fallback(text_path, pdf_path=None, review_path=None, docx_path=None) -> ResumeDoc:
     """Prefer the text the harness supplies, and fall back to the PDF.
 
     The two files describe the same document. When both are readable the text
@@ -264,8 +337,16 @@ def parse_with_fallback(text_path, pdf_path=None, review_path=None) -> ResumeDoc
                     )
         return text_doc
     if pdf_path and os.path.exists(pdf_path):
-        doc = parse(pdf_path, review_path=review_path)
-        doc.warnings.append("the plain-text resume was missing or empty; the PDF was used")
+        try:
+            doc = parse(pdf_path, review_path=review_path)
+        except ValueError:
+            doc = None
+        if doc is not None:
+            doc.warnings.append("the plain-text resume was missing or empty; the PDF was used")
+            return doc
+    if docx_path and os.path.exists(docx_path):
+        doc = parse(docx_path, review_path=review_path)
+        doc.warnings.append("the plain-text resume was missing or empty; the DOCX was used")
         return doc
     if text_doc is not None:
         return text_doc
@@ -292,6 +373,7 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
     projects = _projects(sections.get("projects", []), "projects")
     experiences = _projects(sections.get("experience", []), "experience")
     experiences.extend(_projects(sections.get("research", []), "research"))
+    experiences.extend(_projects(sections.get("writing", []), "writing"))
     _identify(projects, "p", 0)
     _identify(experiences, "e", 0)
     # Deduplicate by name, keeping the first. A resume sometimes repeats a heading.
@@ -351,6 +433,8 @@ def _identity(lines: list[SourceLine]) -> tuple[str, str]:
             if EMAIL.search(text) or URL.search(text) or _looks_like_phone(text):
                 continue
             if _heading_key(text) in SECTION_ALIASES:
+                continue
+            if text.lower().strip(".: ") in RESUME_WORDS:
                 continue
             if len(text.split()) <= 8:
                 name = text.strip("*_ ")
@@ -446,7 +530,16 @@ def _unknown_heading(
     words = stripped.split()
     # Unknown all-caps headings end the previous section, as they do in most
     # plain-text exports. Title-case lines are far more likely to be entries.
-    return upper >= 0.85 and len(words) <= 8
+    if upper >= 0.85 and len(words) <= 8:
+        return True
+    # A short Title Case line with no date/separator, standing alone between
+    # blank lines, is usually an unknown section heading (e.g. "Hobbies").
+    if len(words) <= 4 and not DATE.search(stripped) and not any(sep in stripped for sep in ("|", " - ", " \u2013 ", ":")):
+        if all(word[0].isupper() for word in words if word[0].isalpha()):
+            before = lines[index - 1].text.strip() if index > 0 else ""
+            after = lines[index + 1].text.strip() if index + 1 < len(lines) else ""
+            return before == "" and after == ""
+    return False
 
 
 def _heading_key(text: str) -> str:
@@ -471,7 +564,7 @@ def _projects(lines: list[SourceLine], section: str) -> list[ResumeProject]:
         if not _is_title(lines, index, base_x, section):
             index += 1
             continue
-        title = text
+        title = re.sub(r"^#{1,6}\s+", "", text).strip()
         url = None
         match = URL.search(title)
         if match is not None:
@@ -497,19 +590,46 @@ def _projects(lines: list[SourceLine], section: str) -> list[ResumeProject]:
             bullet = BULLET.fullmatch(stripped)
             if bullet is not None:
                 quote = stripped
+                quote_line = normalize_ws(stripped)
                 bullet_x = current.x
                 index += 1
                 quote, index = _continuation(lines, index, quote, bullet_x, base_x, section)
                 body = normalize_ws(quote.lstrip("-*\u2022\u2013\u2014\u25aa\u25cf ").strip())
                 body = re.sub(r"^\(?\d{1,2}[.)]\s*", "", body)
                 if body:
-                    claims.append(_claim(body, normalize_ws(quote), current, len(claims)))
+                    claims.append(_claim(body, quote_line, current, len(claims)))
             elif URL.fullmatch(stripped):
                 if url is None:
                     url = stripped
                 index += 1
             elif _is_continuation(current, lines[index - 1], base_x):
                 index += 1
+            elif (
+                not stripped.startswith("#")
+                and not _is_title(lines, index, base_x, section)
+                and (current.x is None or current.x <= base_x + 6)
+            ):
+                # A real resume often describes a project in a paragraph, not
+                # only in bullets. Keep the paragraph as one claim; its quote
+                # stays on the first physical line so it remains verbatim.
+                paragraph = normalized = normalize_ws(stripped)
+                quote_line = normalized
+                index += 1
+                while index < total:
+                    follow = lines[index]
+                    follow_text = follow.text.strip()
+                    if not follow_text:
+                        break
+                    if BULLET.fullmatch(follow_text) or URL.fullmatch(follow_text):
+                        break
+                    if _is_title(lines, index, base_x, section):
+                        break
+                    if follow.x is not None and follow.x > base_x + 6:
+                        break
+                    paragraph += " " + normalize_ws(follow_text)
+                    index += 1
+                if len(paragraph.split()) >= 3:
+                    claims.append(_claim(paragraph, quote_line, current, len(claims)))
             else:
                 break
         if not name:
@@ -587,11 +707,20 @@ def _is_title(lines: list[SourceLine], index: int, base_x: float, section: str) 
     text = line.text.strip()
     if not text or BULLET.fullmatch(text) or URL.fullmatch(text):
         return False
+    if _heading_alias(text) is not None or _heading_key(text) in SECTION_ALIASES:
+        return False
     if line.x is None and line.text[:1] in (" ", "\t"):
         return False
     if line.x is not None and line.x > base_x + 6:
         return False
+    words = text.split()
+    if len(words) == 0 or len(words) > 16:
+        return False
+    if text[-1] in _SENTENCE_END:
+        return False
     if URL.search(text):
+        return True
+    if re.match(r"^#{2,}\s+\S", text) and len(words) <= 14:
         return True
     look = index + 1
     while look < len(lines) and not lines[look].text.strip():
@@ -599,7 +728,19 @@ def _is_title(lines: list[SourceLine], index: int, base_x: float, section: str) 
     if look >= len(lines):
         return False
     following = lines[look]
-    return URL.search(following.text) is not None or BULLET.fullmatch(following.text.strip()) is not None
+    follow_text = following.text.strip()
+    if URL.search(follow_text) is not None or BULLET.fullmatch(follow_text) is not None:
+        return True
+    indented_next = (following.x is not None and line.x is not None and following.x > line.x + 6) or (
+        following.x is None and following.text[:1] in (" ", "\t")
+    )
+    dated = DATE.search(text) is not None and (" \u2013 " in text or " - " in text or "|" in text or "(" in text)
+    separated = any(sep in text for sep in ("|", " \u2013 ", " - ", ":"))
+    if dated or (separated and len(words) <= 12 and (line.bold or indented_next)):
+        return True
+    if line.bold and len(words) <= 12:
+        return True
+    return False
 
 
 def _split_title(line: str) -> tuple[str, str, str]:
@@ -769,6 +910,83 @@ def _locator(line: SourceLine) -> Locator:
         x=line.x,
         y=line.y,
     )
+
+
+def apply_extracted_projects(doc: ResumeDoc, payload: dict) -> ResumeDoc:
+    """Add projects that a validated model reader found in an unstructured resume.
+
+    The caller uses this only when the deterministic parser found no project.
+    Every claim already carries a verbatim quote checked by the model layer;
+    its confidence is lower than a deterministic parse, and the warning says so.
+    """
+    entries = payload.get("projects") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return doc
+    source_lines = doc.text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    added: list[ResumeProject] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        raw_name = normalize_ws(str(entry.get("name") or ""))
+        if not raw_name:
+            continue
+        name, descriptor, dates = _split_title(raw_name)
+        claims: list[Claim] = []
+        for item in entry.get("claims") or []:
+            if not isinstance(item, dict):
+                continue
+            text = normalize_ws(str(item.get("text") or ""))
+            quote = normalize_ws(str(item.get("quote") or ""))
+            if not text or not quote:
+                continue
+            line_number = next(
+                (number for number, line in enumerate(source_lines, 1) if quote in normalize_ws(line)),
+                1,
+            )
+            kind, technologies = _classify(text)
+            numbers = tuple(dict.fromkeys(NUMBER.findall(text)))
+            claims.append(
+                Claim(
+                    text=text,
+                    quote=quote,
+                    order=len(claims),
+                    kind=kind,
+                    technologies=technologies,
+                    numbers=tuple(int(value) for value in numbers),
+                    confidence=0.7,
+                    locator=Locator(source=doc.source, line=line_number),
+                )
+            )
+        technologies = _technologies(" ".join([name] + [claim.text for claim in claims]))
+        added.append(
+            ResumeProject(
+                name=name,
+                url=normalize_ws(str(entry.get("url") or "")) or None,
+                descriptor=descriptor,
+                dates=dates,
+                claims=claims,
+                section="projects",
+                confidence=0.7,
+                technologies=technologies,
+            )
+        )
+    if not added:
+        return doc
+    start = len(doc.projects)
+    doc.projects.extend(added)
+    for offset, project in enumerate(doc.projects[start:]):
+        project.order = start + offset
+        project.id = "p%d" % (project.order + 1)
+        for claim_order, claim in enumerate(project.claims):
+            claim.order = claim_order
+            claim.project = project.name
+            claim.id = "%sc%d" % (project.id, claim_order + 1)
+    doc.warnings.append(
+        "the deterministic resume parser found no project; %d project(s) were read by the local model with a verbatim quote per claim"
+        % len(added)
+    )
+    doc.confidence = min(doc.confidence, 0.7)
+    return doc
 
 
 # -------------------------------------------------------------------- review

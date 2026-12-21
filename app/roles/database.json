@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "database",
+  "title": "Database Engineer",
+  "family": "systems",
+  "evidence": {
+    "required": ["code", "commit"],
+    "preferred": ["tests", "build", "artifact"],
+    "code_expected": true
+  },
+  "concepts": {
+    "indexing": ["index", "b-tree", "btree", "hash index", "covering index", "query plan"],
+    "transactions": ["transaction", "acid", "commit", "rollback", "isolation", "mvcc"],
+    "replication": ["replication", "replica", "leader", "follower", "failover", "consensus"],
+    "storage": ["page", "buffer pool", "wal", "write-ahead", "checkpoint", "compaction", "lsm"],
+    "query_plan": ["optimizer", "query planner", "join", "scan", "statistics", "cost model"],
+    "concurrency": ["lock", "latch", "deadlock", "mvcc", "isolation", "concurrent"]
+  },
+  "rubrics": {
+    "understanding": [["step", "first", "then"], ["read", "write", "page"], ["check", "test", "verify"]],
+    "ownership": [["wrote", "built", "implemented"], ["first", "then", "later"], ["fixed", "changed", "refactored"]],
+    "design_reasoning": [["because", "reason", "chose"], ["memory", "disk", "trade"], ["limit", "latency", "cost"]],
+    "job_fit": [["query", "index", "database"], ["test", "benchmark", "measure"]]
+  },
+  "constraints": [
+    "the table grows to a billion rows",
+    "a node fails in the middle of a transaction",
+    "read traffic grows ten times while writes stay the same"
+  ],
+  "probes": {
+    "understanding": [
+      {"key": "db_what", "level": 1, "template": "In a few sentences, what does {project} store, and what part did you build?", "reason": "Level 1: establish the system and the candidate's part."},
+      {"key": "db_how", "level": 2, "template": "Walk me through what happens inside {project} from a query or write request to the result.", "reason": "Level 2: a concrete mechanism."}
+    ],
+    "ownership": [
+      {"key": "db_ownership", "level": 3, "template": "Which parts of {project} did you write yourself, and which did someone else contribute?", "reason": "Ownership: separate the candidate's work from the rest."}
+    ],
+    "design_reasoning": [
+      {"key": "db_why", "level": 3, "template": "What was the hardest storage or concurrency trade-off in {project}, and which alternative did you reject?", "reason": "Level 3: a trade-off with a real alternative."}
+    ],
+    "adapt": [
+      {"key": "db_adapt", "level": 4, "template": "Suppose {focus}. What breaks first in {project}, and what would you change?", "reason": "Level 4: extend the work under a new constraint."}
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {"word": "database engineer", "weight": 5},
+      {"word": "database administrator", "weight": 5},
+      {"word": "database internals", "weight": 5},
+      {"word": "dba", "weight": 4},
+      {"word": "query optimizer", "weight": 4},
+      {"word": "query planner", "weight": 4},
+      {"word": "replication", "weight": 3},
+      {"word": "sharding", "weight": 3},
+      {"word": "acid", "weight": 3},
+      {"word": "mvcc", "weight": 4}
+    ]
+  }
+}

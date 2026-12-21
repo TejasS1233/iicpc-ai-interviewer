@@ -14,27 +14,38 @@
     "code_expected": true
   },
   "concepts": {
-    "infrastructure_as_code": [
-      "terraform",
-      "cloudformation",
-      "ansible",
-      "iac",
-      "provision"
-    ],
     "ci_cd": [
       "ci",
       "cd",
       "pipeline",
       "github actions",
       "jenkins",
-      "deploy"
+      "deploy",
+      "gitlab ci",
+      "rollback"
     ],
     "containers": [
       "docker",
       "kubernetes",
       "container",
       "helm",
-      "pod"
+      "pod",
+      "deployment",
+      "service"
+    ],
+    "infra": [
+      "terraform",
+      "ansible",
+      "cloudformation",
+      "vpc",
+      "load balancer"
+    ],
+    "infrastructure_as_code": [
+      "terraform",
+      "cloudformation",
+      "ansible",
+      "iac",
+      "provision"
     ],
     "monitoring": [
       "monitor",
@@ -44,20 +55,35 @@
       "dashboard",
       "trace"
     ],
+    "observability": [
+      "prometheus",
+      "grafana",
+      "alert",
+      "slo",
+      "incident",
+      "on-call"
+    ],
     "reliability": [
       "slo",
       "sli",
       "uptime",
       "incident",
       "rollback",
-      "backup"
+      "backup",
+      "failover",
+      "runbook",
+      "postmortem",
+      "capacity"
     ],
     "security": [
       "secret",
       "iam",
       "permission",
       "tls",
-      "scan"
+      "scan",
+      "secrets",
+      "least privilege",
+      "vulnerability scan"
     ]
   },
   "rubrics": {

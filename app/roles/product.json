@@ -14,12 +14,37 @@
     "code_expected": false
   },
   "concepts": {
+    "delivery": [
+      "launch",
+      "release",
+      "deliver",
+      "rollout",
+      "milestone",
+      "roadmap",
+      "backlog",
+      "user story",
+      "acceptance criteria",
+      "metric"
+    ],
     "discovery": [
       "discovery",
       "interview",
       "problem",
       "user need",
-      "research"
+      "research",
+      "user interview",
+      "opportunity",
+      "hypothesis",
+      "experiment"
+    ],
+    "metrics": [
+      "metric",
+      "kpi",
+      "retention",
+      "conversion",
+      "north star",
+      "experiment",
+      "churn"
     ],
     "prioritisation": [
       "prioritise",
@@ -29,14 +54,6 @@
       "scope",
       "backlog"
     ],
-    "metrics": [
-      "metric",
-      "kpi",
-      "retention",
-      "conversion",
-      "north star",
-      "experiment"
-    ],
     "stakeholders": [
       "stakeholder",
       "engineering",
@@ -44,12 +61,12 @@
       "sales",
       "alignment"
     ],
-    "delivery": [
-      "launch",
-      "release",
-      "deliver",
-      "rollout",
-      "milestone"
+    "strategy": [
+      "market",
+      "competition",
+      "pricing",
+      "positioning",
+      "go-to-market"
     ]
   },
   "rubrics": {

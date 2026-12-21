@@ -23,7 +23,7 @@ EXPECTED_ROLES = {
 
 def test_every_role_config_loads_and_is_complete():
     loaded = roles.load_roles()
-    assert len(loaded) == 13
+    assert len(loaded) == 17
     for identifier, role in loaded.items():
         assert role.id == identifier
         assert role.title and role.family
@@ -42,7 +42,7 @@ def test_sample_job_descriptions_detect_their_role(corpus):
 
 def test_non_code_roles_declare_that_code_is_not_expected():
     loaded = roles.load_roles()
-    for identifier in ("design", "product", "writing", "research"):
+    for identifier in ("design", "product", "writing", "research", "qa"):
         assert loaded[identifier].code_expected is False
     assert loaded["backend"].code_expected is True
 

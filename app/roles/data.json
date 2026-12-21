@@ -15,14 +15,6 @@
     "code_expected": true
   },
   "concepts": {
-    "pipelines": [
-      "pipeline",
-      "etl",
-      "elt",
-      "ingest",
-      "extract",
-      "transform"
-    ],
     "data_modeling": [
       "schema",
       "model",
@@ -31,14 +23,46 @@
       "dimension",
       "table"
     ],
-    "sql": [
-      "sql",
-      "query",
-      "join",
-      "window",
-      "postgres",
-      "postgresql",
-      "warehouse"
+    "data_quality": [
+      "validation",
+      "missing values",
+      "duplicates",
+      "schema",
+      "great expectations"
+    ],
+    "etl": [
+      "extract",
+      "transform",
+      "load",
+      "pipeline",
+      "dag",
+      "idempotent"
+    ],
+    "orchestration": [
+      "airflow",
+      "dag",
+      "schedule",
+      "orchestrate",
+      "retry",
+      "dagster",
+      "prefect",
+      "cron",
+      "scheduler"
+    ],
+    "pipelines": [
+      "pipeline",
+      "etl",
+      "elt",
+      "ingest",
+      "extract",
+      "transform"
+    ],
+    "python_data": [
+      "pandas",
+      "numpy",
+      "polars",
+      "csv",
+      "json"
     ],
     "quality": [
       "quality",
@@ -48,12 +72,26 @@
       "reconcile",
       "test"
     ],
-    "orchestration": [
-      "airflow",
-      "dag",
-      "schedule",
-      "orchestrate",
-      "retry"
+    "sql": [
+      "sql",
+      "query",
+      "join",
+      "window",
+      "postgres",
+      "postgresql",
+      "warehouse",
+      "group by",
+      "window function",
+      "cte",
+      "subquery",
+      "index"
+    ],
+    "streaming": [
+      "kafka",
+      "spark",
+      "flink",
+      "batch",
+      "stream"
     ],
     "visualization": [
       "dashboard",
@@ -61,6 +99,14 @@
       "report",
       "visualisation",
       "tableau"
+    ],
+    "warehouse": [
+      "star schema",
+      "fact table",
+      "dimension",
+      "partition",
+      "bigquery",
+      "snowflake"
     ]
   },
   "rubrics": {

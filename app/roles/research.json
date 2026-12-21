@@ -14,25 +14,49 @@
     "code_expected": false
   },
   "concepts": {
-    "question": [
-      "question",
-      "hypothesis",
-      "gap",
-      "aim"
+    "analysis": [
+      "analysis",
+      "statistic",
+      "coding",
+      "model",
+      "result",
+      "statistics",
+      "significance",
+      "qualitative",
+      "quantitative",
+      "triangulation"
+    ],
+    "dissemination": [
+      "publication",
+      "paper",
+      "conference",
+      "talk",
+      "review"
+    ],
+    "ethics": [
+      "consent",
+      "privacy",
+      "irb",
+      "anonymity"
     ],
     "method": [
       "method",
       "design",
       "sample",
       "protocol",
-      "measure"
+      "measure",
+      "experiment",
+      "control group",
+      "survey",
+      "interview",
+      "dataset",
+      "baseline"
     ],
-    "analysis": [
-      "analysis",
-      "statistic",
-      "coding",
-      "model",
-      "result"
+    "question": [
+      "question",
+      "hypothesis",
+      "gap",
+      "aim"
     ],
     "validity": [
       "validity",
@@ -41,12 +65,12 @@
       "limitation",
       "reliability"
     ],
-    "dissemination": [
-      "publication",
+    "writing": [
       "paper",
-      "conference",
-      "talk",
-      "review"
+      "abstract",
+      "literature review",
+      "citation",
+      "peer review"
     ]
   },
   "rubrics": {

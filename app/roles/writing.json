@@ -14,19 +14,23 @@
     "code_expected": false
   },
   "concepts": {
-    "research": [
-      "research",
-      "source",
-      "interview",
-      "fact-check",
-      "reference"
+    "audience": [
+      "audience",
+      "reader",
+      "tone",
+      "voice",
+      "brief",
+      "persona",
+      "seo",
+      "distribution"
     ],
-    "structure": [
+    "craft": [
       "structure",
-      "outline",
-      "narrative",
-      "argument",
-      "section"
+      "clarity",
+      "tone",
+      "voice",
+      "revision",
+      "edit"
     ],
     "editing": [
       "edit",
@@ -35,12 +39,12 @@
       "proofread",
       "style guide"
     ],
-    "audience": [
-      "audience",
-      "reader",
-      "tone",
-      "voice",
-      "brief"
+    "process": [
+      "draft",
+      "outline",
+      "deadline",
+      "feedback",
+      "editor"
     ],
     "publishing": [
       "publish",
@@ -48,6 +52,23 @@
       "cms",
       "seo",
       "distribution"
+    ],
+    "research": [
+      "research",
+      "source",
+      "interview",
+      "fact-check",
+      "reference",
+      "fact check",
+      "citation",
+      "brief"
+    ],
+    "structure": [
+      "structure",
+      "outline",
+      "narrative",
+      "argument",
+      "section"
     ]
   },
   "rubrics": {

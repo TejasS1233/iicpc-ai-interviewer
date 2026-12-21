@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "id": "cloud",
+  "title": "Cloud Engineer",
+  "family": "infrastructure",
+  "evidence": {
+    "required": ["code", "artifact"],
+    "preferred": ["commit", "build", "tests"],
+    "code_expected": true
+  },
+  "concepts": {
+    "cloud_provider": ["aws", "azure", "gcp", "google cloud", "amazon web services", "cloud"],
+    "networking": ["vpc", "subnet", "load balancer", "dns", "route", "firewall", "nat"],
+    "iam": ["iam", "role", "policy", "permission", "least privilege", "service account"],
+    "containers": ["docker", "kubernetes", "container", "ecs", "eks", "gke"],
+    "infra_as_code": ["terraform", "cloudformation", "pulumi", "infrastructure as code"],
+    "observability": ["log", "metric", "monitor", "trace", "alert"],
+    "cost": ["cost", "billing", "budget", "rightsizing", "reserved instance"]
+  },
+  "rubrics": {
+    "understanding": [["step", "first", "then"], ["input", "output", "result"], ["test", "check", "monitor"]],
+    "ownership": [["wrote", "built", "deployed"], ["first", "then", "later"], ["fixed", "changed", "refactored"]],
+    "design_reasoning": [["because", "reason", "chose"], ["cost", "risk", "trade"], ["scale", "limit", "failure"]],
+    "job_fit": [["cloud", "aws", "azure"], ["deploy", "infrastructure", "monitor"]]
+  },
+  "constraints": [
+    "one region becomes unavailable for an hour",
+    "the monthly cloud bill must drop by half",
+    "traffic increases ten times during a single hour"
+  ],
+  "probes": {
+    "understanding": [
+      {"key": "cloud_what", "level": 1, "template": "In a few sentences, what does {project} run, and what did you build?", "reason": "Level 1: establish the system and the candidate's part."},
+      {"key": "cloud_how", "level": 2, "template": "Walk me through how {project} is deployed and how a request reaches it.", "reason": "Level 2: a concrete mechanism."}
+    ],
+    "ownership": [
+      {"key": "cloud_ownership", "level": 3, "template": "Which parts of {project} did you configure or write yourself, and which did someone else contribute?", "reason": "Ownership: separate the candidate's work from the rest."}
+    ],
+    "design_reasoning": [
+      {"key": "cloud_why", "level": 3, "template": "What was the most consequential infrastructure decision in {project}, and which alternative did you reject?", "reason": "Level 3: a trade-off with a real alternative."}
+    ],
+    "adapt": [
+      {"key": "cloud_adapt", "level": 4, "template": "Suppose {focus}. What breaks first in {project}, and what would you change?", "reason": "Level 4: extend the work under a new constraint."}
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {"word": "cloud engineer", "weight": 5},
+      {"word": "cloud architect", "weight": 5},
+      {"word": "cloud platform", "weight": 4},
+      {"word": "cloud infrastructure", "weight": 4},
+      {"word": "aws", "weight": 4},
+      {"word": "azure", "weight": 4},
+      {"word": "gcp", "weight": 4},
+      {"word": "google cloud", "weight": 4},
+      {"word": "serverless", "weight": 3},
+      {"word": "cloudformation", "weight": 3}
+    ]
+  }
+}

@@ -21,7 +21,83 @@
       "endpoint",
       "http",
       "graphql",
-      "grpc"
+      "grpc",
+      "openapi",
+      "swagger",
+      "request validation",
+      "pagination",
+      "idempotency",
+      "rate limit"
+    ],
+    "async_work": [
+      "queue",
+      "worker",
+      "job",
+      "async",
+      "kafka",
+      "rabbitmq",
+      "celery",
+      "message broker",
+      "event",
+      "pubsub",
+      "scheduler",
+      "background job"
+    ],
+    "auth": [
+      "authentication",
+      "authorization",
+      "oauth",
+      "jwt",
+      "session",
+      "rbac"
+    ],
+    "caching": [
+      "cache",
+      "redis",
+      "memcache",
+      "ttl",
+      "cdn",
+      "memcached",
+      "cache invalidation",
+      "stale"
+    ],
+    "concurrency": [
+      "thread",
+      "lock",
+      "mutex",
+      "concurrent",
+      "atomic",
+      "race",
+      "deadlock",
+      "race condition",
+      "thread pool",
+      "async"
+    ],
+    "deployment": [
+      "docker",
+      "kubernetes",
+      "deploy",
+      "ci",
+      "cd",
+      "terraform",
+      "dockerfile",
+      "ci/cd",
+      "github actions",
+      "helm",
+      "cloud"
+    ],
+    "observability": [
+      "log",
+      "logging",
+      "metric",
+      "monitor",
+      "trace",
+      "alert",
+      "structured log",
+      "prometheus",
+      "grafana",
+      "health check",
+      "error tracking"
     ],
     "persistence": [
       "database",
@@ -31,30 +107,27 @@
       "sqlite",
       "mysql",
       "storage",
-      "persistence"
+      "persistence",
+      "orm",
+      "migration",
+      "transaction",
+      "index",
+      "join",
+      "schema"
     ],
-    "caching": [
-      "cache",
-      "redis",
-      "memcache",
-      "ttl"
+    "scalability": [
+      "load balancer",
+      "horizontal scaling",
+      "replica",
+      "sharding",
+      "throughput"
     ],
-    "async_work": [
-      "queue",
-      "worker",
-      "job",
-      "async",
-      "kafka",
-      "rabbitmq",
-      "celery"
-    ],
-    "concurrency": [
-      "thread",
-      "lock",
-      "mutex",
-      "concurrent",
-      "atomic",
-      "race"
+    "security": [
+      "input validation",
+      "sql injection",
+      "cors",
+      "csrf",
+      "encryption"
     ],
     "testing": [
       "test",
@@ -62,23 +135,12 @@
       "pytest",
       "unittest",
       "junit",
-      "coverage"
-    ],
-    "deployment": [
-      "docker",
-      "kubernetes",
-      "deploy",
-      "ci",
-      "cd",
-      "terraform"
-    ],
-    "observability": [
-      "log",
-      "logging",
-      "metric",
-      "monitor",
-      "trace",
-      "alert"
+      "coverage",
+      "integration test",
+      "unit test",
+      "mock",
+      "fixture",
+      "end-to-end"
     ]
   },
   "rubrics": {

@@ -14,12 +14,25 @@
     "code_expected": false
   },
   "concepts": {
-    "user_research": [
-      "research",
-      "interview",
-      "usability",
-      "user testing",
-      "survey"
+    "accessibility": [
+      "accessibility",
+      "a11y",
+      "contrast",
+      "keyboard",
+      "screen reader"
+    ],
+    "collaboration": [
+      "handoff",
+      "critique",
+      "stakeholder",
+      "developer",
+      "workshop"
+    ],
+    "design_systems": [
+      "design system",
+      "component library",
+      "token",
+      "pattern"
     ],
     "interaction_design": [
       "flow",
@@ -28,12 +41,13 @@
       "prototype",
       "journey"
     ],
-    "visual_design": [
-      "visual",
-      "typography",
-      "colour",
-      "layout",
-      "hierarchy"
+    "process": [
+      "discovery",
+      "wireframe",
+      "prototype",
+      "usability test",
+      "iterate",
+      "persona"
     ],
     "prototyping": [
       "prototype",
@@ -42,18 +56,34 @@
       "framer",
       "mockup"
     ],
-    "design_systems": [
-      "design system",
-      "component library",
-      "token",
-      "pattern"
+    "research": [
+      "interview",
+      "survey",
+      "affinity",
+      "insight",
+      "user need"
     ],
-    "accessibility": [
+    "system": [
+      "design system",
+      "component",
+      "typography",
+      "spacing",
       "accessibility",
-      "a11y",
-      "contrast",
-      "keyboard",
-      "screen reader"
+      "contrast"
+    ],
+    "user_research": [
+      "research",
+      "interview",
+      "usability",
+      "user testing",
+      "survey"
+    ],
+    "visual_design": [
+      "visual",
+      "typography",
+      "colour",
+      "layout",
+      "hierarchy"
     ]
   },
   "rubrics": {

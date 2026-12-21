@@ -15,22 +15,12 @@
     "code_expected": true
   },
   "concepts": {
-    "modeling": [
-      "model",
-      "network",
-      "regression",
-      "classifier",
-      "transformer",
-      "embedding"
-    ],
-    "evaluation": [
-      "accuracy",
-      "precision",
-      "recall",
-      "f1",
-      "validation",
-      "cross-validation",
-      "auc"
+    "data": [
+      "feature engineering",
+      "dataset",
+      "label",
+      "split",
+      "augmentation"
     ],
     "data_preparation": [
       "dataset",
@@ -46,7 +36,26 @@
       "deploy",
       "batch",
       "latency",
-      "onnx"
+      "onnx",
+      "model serving",
+      "batch prediction"
+    ],
+    "ethics": [
+      "bias",
+      "fairness",
+      "privacy",
+      "consent"
+    ],
+    "evaluation": [
+      "accuracy",
+      "precision",
+      "recall",
+      "f1",
+      "validation",
+      "cross-validation",
+      "auc",
+      "confusion matrix",
+      "baseline"
     ],
     "experiments": [
       "experiment",
@@ -54,6 +63,25 @@
       "ablation",
       "hyperparameter",
       "seed"
+    ],
+    "modeling": [
+      "model",
+      "network",
+      "regression",
+      "classifier",
+      "transformer",
+      "embedding",
+      "classification",
+      "clustering",
+      "cnn",
+      "loss"
+    ],
+    "training": [
+      "gradient descent",
+      "overfitting",
+      "regularization",
+      "learning rate",
+      "epoch"
     ]
   },
   "rubrics": {

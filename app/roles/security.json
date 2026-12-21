@@ -14,12 +14,21 @@
     "code_expected": true
   },
   "concepts": {
-    "threat_modeling": [
-      "threat",
-      "attack",
-      "surface",
-      "abuse",
-      "risk"
+    "appsec": [
+      "owasp",
+      "injection",
+      "xss",
+      "csrf",
+      "ssrf",
+      "input validation"
+    ],
+    "auth": [
+      "authentication",
+      "authorization",
+      "oauth",
+      "jwt",
+      "mfa",
+      "session"
     ],
     "authentication": [
       "auth",
@@ -28,6 +37,13 @@
       "session",
       "password",
       "mfa"
+    ],
+    "crypto": [
+      "encryption",
+      "hashing",
+      "tls",
+      "certificate",
+      "key management"
     ],
     "cryptography": [
       "encrypt",
@@ -42,7 +58,19 @@
       "log",
       "alert",
       "detect",
-      "audit"
+      "audit",
+      "siem",
+      "log analysis",
+      "intrusion detection",
+      "alert triage"
+    ],
+    "pentest": [
+      "burp",
+      "nmap",
+      "exploit",
+      "payload",
+      "privilege escalation",
+      "ctf"
     ],
     "secure_sdlc": [
       "review",
@@ -57,6 +85,20 @@
       "scanner",
       "pentest",
       "regression"
+    ],
+    "threat_model": [
+      "threat model",
+      "attack surface",
+      "risk",
+      "mitigation",
+      "least privilege"
+    ],
+    "threat_modeling": [
+      "threat",
+      "attack",
+      "surface",
+      "abuse",
+      "risk"
     ]
   },
   "rubrics": {

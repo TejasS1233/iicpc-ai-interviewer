@@ -227,13 +227,80 @@ def get_role(identifier: str, directory: str | os.PathLike | None = None) -> Rol
     return roles[identifier]
 
 
+SENIORITY = (
+    ("intern", re.compile(r"\b(?:intern|internship|trainee|placement student|graduate)\b", re.IGNORECASE)),
+    ("junior", re.compile(r"\b(?:junior|jr\.?|entry[- ]level|associate)\b", re.IGNORECASE)),
+    ("senior", re.compile(r"\b(?:senior|sr\.?|experienced|specialist)\b", re.IGNORECASE)),
+    ("lead", re.compile(r"\b(?:lead|staff|principal|architect|head of)\b", re.IGNORECASE)),
+    ("manager", re.compile(r"\b(?:manager|director|vp|chief)\b", re.IGNORECASE)),
+    ("mid", re.compile(r"\b(?:mid[- ]level|mid|intermediate)\b", re.IGNORECASE)),
+)
+
+
+def title_line(text: str) -> str:
+    """The first non-empty line, which is the job title in most descriptions."""
+    for line in text.splitlines():
+        cleaned = line.strip().lstrip("#").strip()
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def detect_seniority(text: str) -> str:
+    """Read seniority from the title first, then from the description."""
+    title = title_line(text)
+    for label, pattern in SENIORITY:
+        if pattern.search(title):
+            return label
+    for label, pattern in SENIORITY:
+        if pattern.search(text):
+            return label
+    return "unspecified"
+
+
 def score_role(text: str, role: RoleConfig) -> int:
+    """Keyword score, with extra weight when a keyword is in the job title."""
     lowered = text.lower()
+    title = title_line(text).lower()
     score = 0
     for word, weight in role.keywords:
-        if any(form_in(variant, lowered) for variant in form_variants(word)):
+        variants = form_variants(word)
+        if any(form_in(variant, lowered) for variant in variants):
             score += weight
+            if any(form_in(variant, title) for variant in variants):
+                # A keyword in the title describes the job itself, not an
+                # incidental mention in the body.
+                score += weight + 2
     return score
+
+
+def detect_roles(
+    text: str, directory: str | os.PathLike | None = None, max_roles: int = 2
+) -> list[tuple[RoleConfig, int]]:
+    """All roles with evidence, strongest first. Ties break by config id."""
+    roles = load_roles(directory)
+    scored = sorted(
+        ((role, score_role(text, role)) for role in roles.values()),
+        key=lambda item: (-item[1], item[0].id),
+    )
+    positive = [(role, score) for role, score in scored if score > 0]
+    if not positive:
+        if "general" in roles:
+            return [(roles["general"], 0)]
+        return [(sorted(roles.values(), key=lambda role: role.id)[0], 0)]
+    primary = positive[0]
+    selected = [primary]
+    # C3: a mixed job description can legitimately need two roles. Add a
+    # second role only when its score is close to the strongest one.
+    if max_roles > 1 and len(positive) > 1 and primary[0].id != "general":
+        threshold = max(5, int(primary[1] * 0.65))
+        for role, score in positive[1:]:
+            if role.id == "general":
+                continue
+            if score >= threshold and role.id != primary[0].id:
+                selected.append((role, score))
+                break
+    return selected
 
 
 def detect_role(text: str, directory: str | os.PathLike | None = None) -> RoleConfig:
@@ -242,19 +309,118 @@ def detect_role(text: str, directory: str | os.PathLike | None = None) -> RoleCo
     `general` is a real fallback, not a failure: a vague job description still
     gets a defensible, auditable question plan.
     """
-    roles = load_roles(directory)
-    scored = [(score_role(text, role), role.id, role) for role in roles.values()]
-    best_score = max(score for score, _id, _role in scored)
-    if best_score <= 0:
-        if "general" in roles:
-            return roles["general"]
-        return sorted(roles.values(), key=lambda role: role.id)[0]
-    winners = sorted((item for item in scored if item[0] == best_score), key=lambda item: item[1])
-    return winners[0][2]
+    return detect_roles(text, directory, max_roles=1)[0][0]
 
 
-def role_payload(role: RoleConfig) -> dict:
+@dataclass(frozen=True)
+class RoleSet:
+    """The primary role plus an optional secondary role for a mixed job description."""
+
+    primary: RoleConfig
+    secondary: tuple[RoleConfig, ...] = ()
+    seniority: str = "unspecified"
+    scores: tuple[tuple[str, int], ...] = ()
+
+    @property
+    def roles(self) -> tuple[RoleConfig, ...]:
+        return (self.primary, *self.secondary)
+
+    @property
+    def id(self) -> str:
+        return self.primary.id
+
+    @property
+    def title(self) -> str:
+        return self.primary.title
+
+    @property
+    def family(self) -> str:
+        return self.primary.family
+
+    @property
+    def required_evidence(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(kind for role in self.roles for kind in role.required_evidence))
+
+    @property
+    def preferred_evidence(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(kind for role in self.roles for kind in role.preferred_evidence))
+
+    @property
+    def code_expected(self) -> bool:
+        return any(role.code_expected for role in self.roles)
+
+    @property
+    def concepts(self) -> dict[str, tuple[str, ...]]:
+        merged: dict[str, tuple[str, ...]] = {}
+        for role in self.roles:
+            for name, forms in role.concepts.items():
+                if name not in merged:
+                    merged[name] = forms
+                else:
+                    merged[name] = tuple(dict.fromkeys((*merged[name], *forms)))
+        return merged
+
+    @property
+    def constraints(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(item for role in self.roles for item in role.constraints))
+
+    def concept_for(self, text: str) -> tuple[str, ...]:
+        found: list[str] = []
+        for name, forms in self.concepts.items():
+            if any(form_in(variant, text.lower()) for form in forms for variant in form_variants(form)):
+                found.append(name)
+        return tuple(found)
+
+    def expand(self, concepts) -> tuple[str, ...]:
+        merged = self.concepts
+        out: list[str] = []
+        for concept in concepts:
+            out.extend(merged.get(concept, (concept.replace("_", " "),)))
+        return tuple(dict.fromkeys(out))
+
+    def templates_for(self, area: str) -> tuple[RoleProbeTemplate, ...]:
+        return self.primary.templates_for(area)
+
+    def rubric(self, area: str) -> tuple[tuple[str, ...], ...]:
+        groups: list[tuple[str, ...]] = []
+        seen: set[str] = set()
+        for role in self.roles:
+            for group in role.rubric(area):
+                label = group[0] if group else ""
+                if label and label not in seen:
+                    seen.add(label)
+                    groups.append(group)
+        return tuple(groups)
+
+
+def detect_profile(text: str, directory: str | os.PathLike | None = None) -> RoleSet:
+    selected = detect_roles(text, directory)
+    primary = selected[0][0]
+    secondary = tuple(role for role, _score in selected[1:])
+    scores = tuple((role.id, score) for role, score in selected)
+    return RoleSet(
+        primary=primary,
+        secondary=secondary,
+        seniority=detect_seniority(text),
+        scores=scores,
+    )
+
+
+def role_payload(role: RoleConfig | RoleSet) -> dict:
     """A compact, auditable description of the role used for one interview."""
+    if isinstance(role, RoleSet):
+        return {
+            "id": role.id,
+            "title": role.title,
+            "family": role.family,
+            "required_evidence": list(role.required_evidence),
+            "preferred_evidence": list(role.preferred_evidence),
+            "code_expected": role.code_expected,
+            "concepts": sorted(role.concepts),
+            "seniority": role.seniority,
+            "secondary": [item.id for item in role.secondary],
+            "scores": [{"role": identifier, "score": score} for identifier, score in role.scores],
+        }
     return {
         "id": role.id,
         "title": role.title,
@@ -263,4 +429,6 @@ def role_payload(role: RoleConfig) -> dict:
         "preferred_evidence": list(role.preferred_evidence),
         "code_expected": role.code_expected,
         "concepts": sorted(role.concepts),
+        "seniority": "unspecified",
+        "secondary": [],
     }

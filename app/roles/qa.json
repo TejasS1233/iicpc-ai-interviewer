@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "id": "qa",
+  "title": "Quality Assurance Engineer",
+  "family": "software",
+  "evidence": {
+    "required": ["resume"],
+    "preferred": ["artifact", "tests", "code", "build"],
+    "code_expected": false
+  },
+  "concepts": {
+    "test_design": ["test case", "test plan", "equivalence", "boundary", "scenario", "acceptance criteria"],
+    "automation": ["selenium", "cypress", "playwright", "automation", "pytest", "junit", "test script"],
+    "defect": ["bug", "defect", "regression", "reproduce", "triage", "root cause"],
+    "api_testing": ["api test", "postman", "http status", "endpoint", "contract test"],
+    "performance": ["load test", "stress test", "latency", "throughput", "benchmark"],
+    "ci": ["ci", "pipeline", "github actions", "jenkins", "test report"]
+  },
+  "rubrics": {
+    "understanding": [["scenario", "case", "step"], ["expected", "actual", "result"], ["bug", "defect", "fail"]],
+    "ownership": [["wrote", "designed", "automated"], ["first", "then", "later"], ["fixed", "changed", "improved"]],
+    "design_reasoning": [["because", "reason", "chose"], ["risk", "coverage", "trade"], ["cost", "time", "effort"]],
+    "job_fit": [["test", "tests", "testing"], ["quality", "bug", "defect"]]
+  },
+  "constraints": [
+    "the release date moves forward by one week",
+    "a critical bug appears only in production",
+    "the test suite must run on every pull request in ten minutes"
+  ],
+  "probes": {
+    "understanding": [
+      {"key": "qa_what", "level": 1, "template": "In a few sentences, what is {project}, and what did you test or build in it?", "reason": "Level 1: establish the artifact and the candidate's part."},
+      {"key": "qa_how", "level": 2, "template": "Walk me through how you designed and ran the checks for {project}.", "reason": "Level 2: a concrete test process."}
+    ],
+    "ownership": [
+      {"key": "qa_ownership", "level": 3, "template": "Which tests or fixes in {project} did you write yourself, and which did someone else contribute?", "reason": "Ownership: separate the candidate's work from the rest."}
+    ],
+    "design_reasoning": [
+      {"key": "qa_why", "level": 3, "template": "What was the hardest testing trade-off in {project}, and which alternative did you reject?", "reason": "Level 3: a trade-off with a real alternative."}
+    ],
+    "adapt": [
+      {"key": "qa_adapt", "level": 4, "template": "Suppose {focus}. What would you change first in {project}, and why?", "reason": "Level 4: extend the work under a new constraint."}
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {"word": "qa engineer", "weight": 5},
+      {"word": "quality assurance", "weight": 4},
+      {"word": "test engineer", "weight": 5},
+      {"word": "software tester", "weight": 4},
+      {"word": "test automation", "weight": 4},
+      {"word": "selenium", "weight": 3},
+      {"word": "cypress", "weight": 3},
+      {"word": "playwright", "weight": 3},
+      {"word": "manual testing", "weight": 3},
+      {"word": "test cases", "weight": 2},
+      {"word": "regression testing", "weight": 3}
+    ]
+  }
+}

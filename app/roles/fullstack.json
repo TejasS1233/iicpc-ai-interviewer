@@ -22,14 +22,12 @@
       "http",
       "graphql"
     ],
-    "persistence": [
+    "backend_stack": [
+      "api",
+      "server",
       "database",
-      "sql",
-      "postgres",
-      "postgresql",
-      "sqlite",
-      "storage",
-      "orm"
+      "auth",
+      "rest"
     ],
     "components": [
       "component",
@@ -37,6 +35,34 @@
       "vue",
       "template",
       "ui"
+    ],
+    "deployment": [
+      "docker",
+      "deploy",
+      "ci",
+      "cd",
+      "hosting",
+      "vercel",
+      "ci/cd",
+      "cloud",
+      "render"
+    ],
+    "frontend_stack": [
+      "react",
+      "vue",
+      "html",
+      "css",
+      "typescript"
+    ],
+    "persistence": [
+      "database",
+      "sql",
+      "postgres",
+      "postgresql",
+      "sqlite",
+      "storage",
+      "orm",
+      "migration"
     ],
     "state_management": [
       "state",
@@ -51,15 +77,11 @@
       "pytest",
       "jest",
       "e2e",
-      "coverage"
-    ],
-    "deployment": [
-      "docker",
-      "deploy",
-      "ci",
-      "cd",
-      "hosting",
-      "vercel"
+      "coverage",
+      "unit test",
+      "integration test",
+      "end-to-end",
+      "playwright"
     ]
   },
   "rubrics": {

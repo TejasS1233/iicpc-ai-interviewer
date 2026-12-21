@@ -15,45 +15,22 @@
     "code_expected": true
   },
   "concepts": {
-    "components": [
-      "component",
-      "react",
-      "vue",
-      "angular",
-      "jsx",
-      "template"
-    ],
-    "state_management": [
-      "state",
-      "store",
-      "redux",
-      "context",
-      "signal",
-      "reducer"
-    ],
     "accessibility": [
       "accessibility",
       "a11y",
       "aria",
       "keyboard",
       "screen reader",
-      "contrast"
+      "contrast",
+      "keyboard navigation",
+      "wcag"
     ],
-    "performance": [
-      "performance",
-      "render",
-      "bundle",
-      "lazy",
-      "paint",
-      "layout shift"
-    ],
-    "styling": [
-      "css",
-      "style",
-      "layout",
-      "responsive",
-      "flexbox",
-      "grid"
+    "api_integration": [
+      "fetch",
+      "rest",
+      "graphql",
+      "websocket",
+      "error state"
     ],
     "build_tooling": [
       "webpack",
@@ -63,13 +40,71 @@
       "npm",
       "eslint"
     ],
+    "components": [
+      "component",
+      "react",
+      "vue",
+      "angular",
+      "jsx",
+      "template"
+    ],
+    "performance": [
+      "performance",
+      "render",
+      "bundle",
+      "lazy",
+      "paint",
+      "layout shift",
+      "bundle size",
+      "lazy load",
+      "lighthouse",
+      "core web vitals",
+      "memo"
+    ],
+    "state_management": [
+      "state",
+      "store",
+      "redux",
+      "context",
+      "signal",
+      "reducer"
+    ],
+    "styling": [
+      "css",
+      "style",
+      "layout",
+      "responsive",
+      "flexbox",
+      "grid",
+      "tailwind",
+      "scss",
+      "design system"
+    ],
     "testing": [
       "test",
       "tests",
       "jest",
       "vitest",
       "playwright",
-      "testing library"
+      "testing library",
+      "unit test",
+      "component test",
+      "cypress"
+    ],
+    "tooling": [
+      "webpack",
+      "vite",
+      "npm",
+      "eslint",
+      "typescript"
+    ],
+    "ui": [
+      "component",
+      "state",
+      "props",
+      "hook",
+      "dom",
+      "layout"
     ]
   },
   "rubrics": {

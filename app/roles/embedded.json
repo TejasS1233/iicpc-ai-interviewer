@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "id": "embedded",
+  "title": "Embedded Systems Engineer",
+  "family": "systems",
+  "evidence": {
+    "required": ["code", "artifact"],
+    "preferred": ["commit", "tests", "build"],
+    "code_expected": true
+  },
+  "concepts": {
+    "memory": ["memory", "buffer", "stack", "heap", "dma", "flash", "ram"],
+    "interrupts": ["interrupt", "isr", "timer", "signal", "event"],
+    "rtos": ["rtos", "freertos", "task", "scheduler", "mutex", "semaphore"],
+    "drivers": ["i2c", "spi", "uart", "gpio", "driver", "peripheral", "sensor"],
+    "debugging": ["debugger", "gdb", "oscilloscope", "logic analyzer", "trace", "probe"],
+    "power": ["power", "battery", "sleep", "low-power", "current draw"]
+  },
+  "rubrics": {
+    "understanding": [["step", "first", "then"], ["register", "signal", "data"], ["test", "check", "measure"]],
+    "ownership": [["wrote", "built", "implemented"], ["first", "then", "later"], ["fixed", "changed", "refactored"]],
+    "design_reasoning": [["because", "reason", "chose"], ["memory", "latency", "power"], ["limit", "constraint", "cost"]],
+    "job_fit": [["hardware", "device", "board"], ["test", "measure", "debug"]]
+  },
+  "constraints": [
+    "the battery must last six months instead of six weeks",
+    "the sensor must keep working when the main loop misses a deadline",
+    "the device must run the same firmware on half the RAM"
+  ],
+  "probes": {
+    "understanding": [
+      {"key": "emb_what", "level": 1, "template": "In a few sentences, what does {project} do, and what part did you build?", "reason": "Level 1: establish the device and the candidate's part."},
+      {"key": "emb_how", "level": 2, "template": "Walk me through how {project} moves data from the hardware to the result it produces.", "reason": "Level 2: a concrete mechanism."}
+    ],
+    "ownership": [
+      {"key": "emb_ownership", "level": 3, "template": "Which drivers, tasks or tests in {project} did you write yourself, and which did someone else contribute?", "reason": "Ownership: separate the candidate's work from the rest."}
+    ],
+    "design_reasoning": [
+      {"key": "emb_why", "level": 3, "template": "What was the hardest hardware trade-off in {project}, and which alternative did you reject?", "reason": "Level 3: a trade-off with a real alternative."}
+    ],
+    "adapt": [
+      {"key": "emb_adapt", "level": 4, "template": "Suppose {focus}. What breaks first in {project}, and what would you change?", "reason": "Level 4: extend the work under a new constraint."}
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {"word": "embedded systems", "weight": 5},
+      {"word": "embedded engineer", "weight": 5},
+      {"word": "firmware engineer", "weight": 5},
+      {"word": "rtos", "weight": 4},
+      {"word": "microcontroller", "weight": 4},
+      {"word": "bare metal", "weight": 4},
+      {"word": "freertos", "weight": 4},
+      {"word": "i2c", "weight": 3},
+      {"word": "spi", "weight": 3},
+      {"word": "device driver", "weight": 3},
+      {"word": "embedded c", "weight": 4}
+    ]
+  }
+}

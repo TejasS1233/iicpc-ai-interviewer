@@ -15,13 +15,12 @@
     "code_expected": true
   },
   "concepts": {
-    "platform": [
-      "android",
-      "ios",
-      "swift",
-      "kotlin",
-      "flutter",
-      "react native"
+    "networking": [
+      "rest",
+      "retrofit",
+      "alamofire",
+      "websocket",
+      "push notification"
     ],
     "offline_storage": [
       "offline",
@@ -31,20 +30,6 @@
       "cache",
       "sync"
     ],
-    "ui": [
-      "screen",
-      "layout",
-      "navigation",
-      "animation",
-      "responsive"
-    ],
-    "release": [
-      "release",
-      "app store",
-      "play store",
-      "version",
-      "signing"
-    ],
     "performance": [
       "performance",
       "memory",
@@ -52,12 +37,53 @@
       "frame",
       "startup"
     ],
+    "platform": [
+      "android",
+      "ios",
+      "swift",
+      "kotlin",
+      "flutter",
+      "react native",
+      "activity",
+      "intent",
+      "uikit",
+      "swiftui",
+      "jetpack compose"
+    ],
+    "release": [
+      "release",
+      "app store",
+      "play store",
+      "version",
+      "signing",
+      "proguard",
+      "beta track"
+    ],
+    "storage": [
+      "sqlite",
+      "room",
+      "core data",
+      "shared preferences",
+      "offline cache"
+    ],
     "testing": [
       "test",
       "tests",
       "espresso",
       "xctest",
-      "widget test"
+      "widget test",
+      "unit test",
+      "ui test",
+      "emulator"
+    ],
+    "ui": [
+      "screen",
+      "layout",
+      "navigation",
+      "animation",
+      "responsive",
+      "state",
+      "widget"
     ]
   },
   "rubrics": {

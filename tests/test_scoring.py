@@ -286,3 +286,12 @@ def test_ranking_reason_is_one_line():
         )
         assert "\n" not in reason and "\r" not in reason
         assert reason
+
+
+def test_inconclusive_reports_always_carry_a_short_reason():
+    report = project_verdict(project(), None, [], [], [])
+    assert report["verdict"] == "Inconclusive"
+    assert report["reason"]
+    report = project_verdict(project(), None, [verdict(CONTRADICTED), verdict(CONTRADICTED)], [], [])
+    assert report["verdict"] == "Not Author"
+    assert "contradicted" in report["reason"]

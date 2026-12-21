@@ -19,6 +19,7 @@ from pathlib import Path
 
 from app import copilot
 from app.engine import resume as resume_mod
+from app.engine import security
 from app.ingest import roles
 from app.ingest.resume import ReviewError
 
@@ -58,10 +59,19 @@ def cmd_job(args) -> int:
     text = resume_mod.read_text(args.path)
     requirements = resume_mod.requirement_lines(args.path)
     profile = roles.detect_profile(" ".join([text] + [item.text for item in requirements]))
+    findings = security.scan_text(text, "job_description")
     _emit(
         {
             "role": roles.role_payload(profile),
             "requirements": [item.to_dict() for item in requirements],
+            "injection": [
+                {
+                    "line": finding.start_line,
+                    "kind": finding.kind,
+                    "quote": finding.quote,
+                }
+                for finding in findings
+            ],
         }
     )
     return 0

@@ -311,11 +311,16 @@ def project_verdict(
     evidence = _dedupe(answer_evidence + code_evidence)[:12]
 
     if not answered and not contradicted:
+        if repo is None:
+            why = "No repository matched this project and no answer was recorded, so authorship cannot be checked."
+        else:
+            why = "No answer was recorded for this project, so authorship is not established."
         return {
             "name": project.name,
             "repo": repo.name if repo is not None else None,
             "verdict": "Inconclusive",
             "evidence": evidence,
+            "reason": why,
         }
 
     # A role that does not expect code (design, product, writing, research)
@@ -364,11 +369,22 @@ def project_verdict(
     if len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS or (
         contradicted and ownership_level < 3 and serious
     ):
+        details = "; ".join(verdict.explanation for verdict in contradicted[:3] if verdict.explanation)
+        if len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS:
+            why = "%d claims are contradicted by the code (needs fewer than %d)." % (
+                len(contradicted),
+                NOT_AUTHOR_CONTRADICTIONS,
+            )
+        else:
+            why = "A material claim is contradicted by the code and ownership was not established (ownership level %d, needs 3)." % ownership_level
+        if details:
+            why = "%s %s" % (why, details)
         return {
             "name": project.name,
             "repo": repo.name if repo is not None else None,
             "verdict": "Not Author",
             "evidence": evidence,
+            "reason": why,
         }
 
     # One contradicted claim with ownership corroboration is not fraud, but the
@@ -399,12 +415,20 @@ def project_verdict(
     if ownership and ownership_level < 3:
         why = "The ownership answer reached level %d, below the level 3 the question asked for." % ownership_level
     if not owned_claims_exist(verdicts):
-        why = "No claim could be verified from the code."
+        why = (
+            "No repository was matched, so claims cannot be verified from code."
+            if repo is None
+            else "No claim could be verified from the code."
+        )
     elif len(verified) < AUTHOR_MIN_VERIFIED:
         why = "Only %d claim(s) were verified from the code; Author needs %d." % (
             len(verified),
             AUTHOR_MIN_VERIFIED,
         )
+    if repo is None and not ownership:
+        why = "No repository was matched and ownership was not probed, so authorship cannot be verified."
+    elif repo is None and ownership and ownership_level < 3:
+        why = "No repository was matched and the ownership answer reached level %d, below level 3." % ownership_level
     return {
         "name": project.name,
         "repo": repo.name if repo is not None else None,

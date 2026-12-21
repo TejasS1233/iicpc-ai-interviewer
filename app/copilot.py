@@ -85,7 +85,11 @@ class Interviewer:
             # A4: only when the deterministic parser found nothing, the local
             # model may read the layout. Every project and claim is grounded
             # in a verbatim resume line; otherwise this is discarded.
-            structured = llm.resume_structure(self.resume.text, self.resume.source)
+            structured = llm.resume_structure(
+                self.resume.text,
+                self.resume.source,
+                names=(self.resume.name,) if self.resume.name else (),
+            )
             self._note_model("resume_structure", structured.status)
             if structured.used:
                 self.resume = resume_mod.apply_extracted_projects(self.resume, structured.payload)
@@ -100,6 +104,14 @@ class Interviewer:
         }
         self.ingest_warnings.extend(self.resume.warnings)
         job_text = resume_mod.read_text(job_description["path"])
+        # The job description is also untrusted text. Record any text that
+        # addresses a model or hides invisible characters, never obey it.
+        job_findings = security.scan_text(job_text, "job_description")
+        for finding in job_findings:
+            self.ingest_warnings.append(
+                "prompt-injection text was found in the job description at line %d (%s): %s"
+                % (finding.start_line, finding.kind, finding.quote[:80])
+            )
         self.requirements = resume_mod.requirement_lines(job_description["path"])
         if not self.requirements:
             # C5: prose job descriptions with no heading or bullets may be

@@ -24,8 +24,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
 
 from ..engine.util import normalize_ws
@@ -381,6 +381,15 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
     experiences = _dedupe(experiences, warnings)
     skills = _skills(sections.get("skills", []))
     links = tuple(_unique(match.group(0).rstrip(".,;") for line in lines for match in [URL.search(line.text)] if match))
+    # A resume is untrusted text. Text addressed to a model is recorded in the
+    # warnings, never obeyed, and invisible characters are flagged too.
+    from ..engine import security
+
+    for finding in security.scan_text(raw_text, "resume"):
+        warnings.append(
+            "prompt-injection text was found in the resume at line %d (%s): %s"
+            % (finding.start_line, finding.kind, finding.quote[:80])
+        )
     confidence, needs = _confidence(projects + experiences, lines, source, warnings)
     doc = ResumeDoc(
         name=name,

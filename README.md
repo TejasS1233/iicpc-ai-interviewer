@@ -16,11 +16,14 @@ Interviewers cannot study every candidate's projects in depth, so resume project
 as weak signal. The usual "AI interviewer" makes this worse: an LLM reads the resume and
 the conversation and produces a confident opinion with nothing behind it.
 
-This system splits the job in two. **Verification and judgement are code.** A model, if one
-is configured at all, is a constrained reader that runs once at preparation time and cannot
-influence a score unless its output survives strict validation and has already been cached.
+This system splits the job in two. **Verification, thresholds and verdicts are code.** A
+local model, if one is configured, is a constrained reader: it may restate a job
+requirement, read which rubric concepts an answer states (with a quote from the answer for
+each), write a follow-up from the missing concept, and read an interviewer's own question.
+Every reply is checked against its input, cached by content, and discarded in full on any
+doubt; the deterministic path is the fallback.
 
-> **A model may read. A model may not judge.**
+> **A model may read. The thresholds, verdicts and ranking stay in code.**
 
 ## How a run flows
 
@@ -32,7 +35,7 @@ resume + job description + repositories + build logs
         ──► plan up to 10 questions from the code ──► brief
                         │
                         ▼
-  suggest ⇄ asked ⇄ record ⇄ notes        deterministic, no model call
+  suggest ⇄ asked ⇄ record ⇄ notes        code + optional validated model reader
                         │
                         ▼
   report ──► project verdicts, skill levels, job fit, declared heuristics
@@ -41,17 +44,18 @@ resume + job description + repositories + build logs
   rank ──► candidates ordered by verified authorship and job fit
 ```
 
-Nothing in the per-turn path reads from the network, and nothing calls a model. The engine
-works on an in-memory view of each repository that `start` builds once.
+Nothing in the per-turn path reads from the network. With no model configured, nothing
+calls a model either. The engine works on an in-memory view of each repository that `start`
+builds once.
 
 ## The seven harness methods
 
 | method | what this system does |
 | --- | --- |
 | `start` | Parses the resume from text, Markdown or PDF, detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. |
-| `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. |
-| `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. |
-| `record` | Scores the answer by rubric coverage, never by fluency or length. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
+| `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. With a model configured, the follow-up is written from the missing concept and the code identifiers. |
+| `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. With a model configured, its area, level and rubric terms are read from the question's own content words. |
+| `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
 | `notes` | Live `verified` / `contradicted` / `unclear` notes, each citing code or a conversation turn. |
 | `report` | Per-project verdict, skill levels for ownership, understanding and design reasoning, one job-fit entry per requirement line, and every heuristic declared with its value, threshold and source. |
 | `rank` | Orders candidates by verified authorship and job fit, with the candidate id as the final tie-break. A longer resume or more projects cannot move anyone up. |
@@ -74,9 +78,11 @@ roles and repository types.
   works. It records the exact commit, supports a monorepo `scope`, detects a fork when the
   remote owner is not the candidate, redacts credentials from reported origins, and caches
   remote clones with a lock. Network access is off by default.
-- **Role configuration** is data, not code branches. Thirteen validated JSON configs cover
+- **Role configuration** is data, not code branches. Seventeen validated JSON configs cover
   backend, frontend, fullstack, data, ML, devops, mobile, security, design, product,
-  writing, research and general. Each declares detection keywords, required evidence,
+  writing, research, general, QA, embedded, cloud and database. Role detection also
+  reads seniority from the title, gives title keywords extra weight, and can combine a
+  secondary role for a mixed job description. Each declares detection keywords, required evidence,
   concepts, rubrics, constraints and question templates. Claim-only roles can reach
   `Author` from interview evidence without a repository.
 - **Calibration** is construction-labelled: 40 specifications, each answered strongly,
@@ -157,11 +163,24 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 150 passing tests |
+| test suite | 200 passing tests |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | preparation time | about 5.5 s per candidate in-process (limit 600 s) |
 | slowest other reply | 0.094 s (limit 20 s) |
 | memory | about 26 MB peak RSS; 0 MB VRAM |
+
+## Real-use command line
+
+```bash
+python -m app.cli resume resume.pdf --write-review resume.pdf.review.json
+python -m app.cli job job_description.md
+python -m app.cli interview --resume resume.pdf --job job_description.md \n  --repo myproject=/path/to/clone --out runs/my-run
+```
+
+`--repo` accepts a local clone (or `NAME=URL` with `--fetch`). Without a repository a
+project is still interviewed from its claims, but a code role stays `Inconclusive`.
+Known limits: OCR is not implemented, so scanned PDFs only warn. The local model is
+strictly checked and falls back to the deterministic path on any doubt.
 
 ## Quickstart
 
@@ -206,7 +225,7 @@ The viewer reads only the files the harness wrote, so it cannot change a score.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 150 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 200 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py
@@ -228,25 +247,34 @@ candidate data read-only at `/data`.
 
 ## Optional local model layer
 
-`app/engine/llm.py` is the only module that talks to a model, and only `start` can call it.
-Its one job is to restate each job-description requirement line as a single checkable
-sentence. The reply is accepted only if it has exactly one entry per line, in order, each
-entry quotes a verbatim fragment of the line it replaces, and it introduces no new
-vocabulary beyond a small budget. Any other reply is discarded in full and the deterministic
-parser is used.
+`app/engine/llm.py` is the only module that talks to a model. It has six tasks, each with
+its own strict check:
 
-Accepted output is used **only after it is in the content-addressed cache**, so a replay
-never depends on a fresh model call. No model is configured by default.
+| task | called from | accepted only if |
+| --- | --- | --- |
+| `extract_requirements` | `start` | one restatement per requirement line, in order, each quoting a verbatim fragment of the line it replaces and adding no new vocabulary |
+| `judge_answer` | `record` | every concept is one from the rubric, and each carries a verbatim quote from the answer |
+| `follow_up` | `suggest` | one line, ends with `?`, at most 40 words, names a code identifier or the missing concept, repeats no earlier question, asks nothing personal or protected |
+| `classify_question` | `asked` | area in the four allowed areas, integer level 1–4, rubric terms drawn only from the question's own content terms |
+| `resume_structure` | `start` (only if the deterministic parser found no project) | every project name and link occurs in the resume; every claim quotes one verbatim resume line and is grounded in it |
+| `paragraph_requirements` | `start` (only if the deterministic parser found no requirement) | every requirement quotes one verbatim job line with a requirement cue, shares a term with it, adds at most three new terms, and has an allowed category |
+
+Any other reply is discarded in full and the deterministic path is used. Accepted output is
+used **only after it is in the content-addressed cache**, so a replay never depends on a
+fresh model call. The report declares each task's use as a heuristic with raw counts,
+threshold and source. No model is configured by default.
 
 | variable | meaning |
 | --- | --- |
 | `INTERVIEW_MODEL_CMD` | a local command that reads one JSON object on stdin and writes one on stdout; unset means no model |
-| `INTERVIEW_MODEL_TIMEOUT` | seconds, default 60 |
+| `INTERVIEW_MODEL_TIMEOUT` | seconds for the extractor, default 60 |
+| `INTERVIEW_TURN_MODEL_TIMEOUT` | seconds per reader call, default 10, capped at 15 to stay inside the 20 s method limit |
 | `INTERVIEW_CACHE_DIR` | cache location, default `.cache/llm` |
 
-The contract is documented in `app/engine/llm.py`. `tests/test_llm.py` covers the accepted
-and rejected paths, including a fake model that answers differently on every call and still
-cannot make two harness runs differ.
+The contract is documented in `app/engine/llm.py`. `tests/test_llm.py` and
+`tests/test_reader.py` cover the accepted and rejected paths, the cache, the timeout and a
+fake model that answers differently on every call and still cannot make two harness runs
+differ.
 
 ## Footprint
 
@@ -271,7 +299,9 @@ Measured, not estimated (`docs/LATENCY.md`):
 - It does not prove scale. Fork detection, branch fallback and monorepo scoping are
   implemented and tested, but the sample repositories are small.
 - It does not call hosted APIs and does not require a model. Every result above was produced
-  with the model layer switched off.
+  with the model layer switched off. With a model configured, only the reader tasks above
+  run; the thresholds, verdicts and ranking are unchanged code. Real-model latency on a GPU
+  was not measured in this repository; the reader was tested with a fake local command.
 - It does not re-score in the viewer. The viewer displays what the run recorded.
 
 ## Layout
@@ -284,10 +314,11 @@ app/
   ingest/
     pdf.py            dependency-free, layout-preserving PDF text extraction
     lexicon.py        shared technologies, section aliases, claim types and matcher
-    resume.py         structured resume, confidence, review payload, text/PDF fallback
+    resume.py         structured resume, confidence, review payload, text/PDF/DOCX fallback
+  cli.py              real-use command line: resume, job, interview, rank, serve
     repository.py     local/remote acquisition, branch fallback, scope, fork, cache
     roles.py          strict role-config loader, detection and concept expansion
-  roles/              13 validated JSON role definitions
+  roles/              17 validated JSON role definitions
   engine/
     repo.py           repository facts: files, commits, authorship, tests, manifests
     resume.py         resume and job-description parsing
@@ -297,9 +328,9 @@ app/
     planner.py        relevance ordering, 10-question plan, brief plan
     scoring.py        rubric scoring, verdicts, notes, job fit, ranking
     security.py       injection and invisible-character scanning
-    llm.py            the optional, validated, cached extractor
+    llm.py            the optional, validated, cached model reader (six tasks)
 calibration/          manifest, results and generated report for the labelled set
-tests/                150 unit and harness-integration tests
+tests/                179 unit and harness-integration tests, including reader and persona tests
 scripts/             run drivers, calibration builder, calibration runner and report generators
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/LATENCY.md       measured preparation, per-method time, memory and VRAM

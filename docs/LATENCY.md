@@ -45,15 +45,18 @@ was **0.094 s**, about 0.47 % of the 20 s limit.
 ## Why it is fast
 
 - `start` reads each repository once into an in-memory `RepoFacts` and never
-  re-reads it. There is no index, no embedding store and no model call on any
-  hot path.
+  re-reads it. There is no index and no embedding store.
 - `suggest`, `asked`, `record`, `notes` and `report` work on that structure and
-  on the transcript. They are pure functions of facts already in memory.
+  on the transcript. With no model configured they are pure functions of facts
+  already in memory.
 - Every regex and sort is bounded and deterministic. Nothing streams, nothing
   retries and nothing sleeps.
-- The only optional model call happens in `start`, is validated, and is stored
-  in a content-addressed cache before it is used. `suggest`, `asked`, `record`,
-  `notes`, `report` and `rank` never call it.
+- All numbers in this file were measured with no model configured. When a local
+  model is configured (`INTERVIEW_MODEL_CMD`), each reader call has its own
+  timeout (default 10 s, capped at 15 s), is validated, and is stored in a
+  content-addressed cache before it is used. A replay reads the cache. Real-model
+  latency on a GPU is not measured in this repository; the reader paths were
+  tested with a fake local command only.
 
 ## Reproduce
 

@@ -24,7 +24,13 @@ from app.engine.repo import RepoFacts
 from app.engine.util import content_terms, normalize_ws, tokens
 from app.engine.verify import CONTRADICTED, VERIFIED, code_evidence, commit_evidence
 from app.ingest import roles
-from app.ingest.repository import RepositoryError, RepositoryService, RepositorySource
+from app.ingest.repository import (
+    RepositoryError,
+    RepositoryService,
+    RepositorySource,
+    normalize_repo_url,
+    repo_slug,
+)
 
 MAX_QUESTIONS = 10
 
@@ -55,6 +61,15 @@ class Interviewer:
         self.ingest_warnings: list[str] = []
         # (project, key), because two projects can share a probe key.
         self.follow_used: set[tuple[str, str]] = set()
+        # Per-task counts of model reader use, for the declared heuristics.
+        self.model_usage: dict[str, dict] = {}
+
+    def _note_model(self, task: str, status: str) -> None:
+        entry = self.model_usage.setdefault(task, {"used": 0, "total": 0, "states": {}})
+        entry["total"] += 1
+        entry["states"][status] = entry["states"].get(status, 0) + 1
+        if not status.startswith("deterministic") and status != "disabled (no model configured)":
+            entry["used"] += 1
 
     # ------------------------------------------------------------------ start
     def start(self, resume, repos, job_description, build_results, mode):
@@ -64,8 +79,16 @@ class Interviewer:
         # when both are readable because the harness checks quote evidence
         # against it; the PDF is the fallback and a disagreement is reported.
         self.resume = resume_mod.parse_with_fallback(
-            resume.get("text_path", ""), resume.get("pdf_path")
+            resume.get("text_path", ""), resume.get("pdf_path"), docx_path=resume.get("docx_path")
         )
+        if not self.resume.projects:
+            # A4: only when the deterministic parser found nothing, the local
+            # model may read the layout. Every project and claim is grounded
+            # in a verbatim resume line; otherwise this is discarded.
+            structured = llm.resume_structure(self.resume.text, self.resume.source)
+            self._note_model("resume_structure", structured.status)
+            if structured.used:
+                self.resume = resume_mod.apply_extracted_projects(self.resume, structured.payload)
         self.ingest = {
             "resume": {
                 "source": self.resume.source,
@@ -78,13 +101,34 @@ class Interviewer:
         self.ingest_warnings.extend(self.resume.warnings)
         job_text = resume_mod.read_text(job_description["path"])
         self.requirements = resume_mod.requirement_lines(job_description["path"])
-        # The only model call in the system, and it is an extractor: it may
-        # restate requirement lines, never judge an answer. See engine/llm.py.
-        refinement = llm.refine(self.requirements, job_text)
-        self.requirements = refinement.requirements
-        self.requirement_source = refinement.source
+        if not self.requirements:
+            # C5: prose job descriptions with no heading or bullets may be
+            # read by the local model; each requirement must quote one line.
+            prose = llm.paragraph_requirements(job_text)
+            self._note_model("paragraph_requirements", prose.status)
+            if prose.used:
+                self.requirements = [
+                    resume_mod.Requirement(
+                        text=item["text"],
+                        quote=item["quote"],
+                        id="r%d" % (index + 1),
+                        category=item["category"],
+                    )
+                    for index, item in enumerate(prose.payload["requirements"])
+                ]
+                self.requirement_source = (
+                    "model (paragraph requirements validated against the job description)"
+                )
+            else:
+                self.requirement_source = "deterministic (the job description has no requirement lines)"
+        else:
+            # The only start-time extractor on the deterministic path: it may
+            # restate requirement lines, never judge an answer. See engine/llm.py.
+            refinement = llm.refine(self.requirements, job_text)
+            self.requirements = refinement.requirements
+            self.requirement_source = refinement.source
         role_text = " ".join([job_text] + [requirement.text for requirement in self.requirements])
-        self.role = roles.detect_role(role_text)
+        self.role = roles.detect_profile(role_text)
         requirement_terms: set[str] = set()
         for requirement in self.requirements:
             requirement_terms |= content_terms(requirement.text)
@@ -138,7 +182,14 @@ class Interviewer:
             entries.extend(self.resume.experiences)
         for project in entries:
             original = project.name
-            facts = _match_repo(original, project.url, repos, facts_by_name)
+            facts, match_note = _match_repo(original, project.url, repos, facts_by_name, project.text())
+            if facts is None and project.url:
+                self.ingest_warnings.append(
+                    "project %s cites %s, but no supplied repository matched that link or name"
+                    % (original, project.url)
+                )
+            elif match_note:
+                self.ingest_warnings.append("project %s matched repository %s by %s" % (original, facts.name, match_note))
             project.repo = facts.name if facts is not None else None
             name = original
             while name.lower() in seen:
@@ -160,12 +211,14 @@ class Interviewer:
                 probes = probe_mod.build_probes(
                     facts, project, self.requirements, self.resume.name, self.role
                 )
-            elif not self.role.code_expected:
+            else:
+                # A project with no attached repository can still be
+                # interviewed from its resume claims. For a code role the
+                # verdict stays Inconclusive, because authorship is never
+                # inferred from the resume or the interview alone.
                 probes = probe_mod.build_claim_probes(
                     project, self.requirements, self.role, self.resume.name
                 )
-            else:
-                probes = []
             self.contexts.append(planner.ProjectContext(project=project, repo=facts, probes=probes))
             self.verdicts[project.name] = verify.verify_project(
                 facts,
@@ -238,19 +291,41 @@ class Interviewer:
             return None
         last = self.turns[-1]
         ident = (last.project, last.probe_key)
+        if last.probe_key.endswith("_follow"):
+            # One follow-up per probe: a weak follow-up moves the plan on.
+            return None
         if last.level is not None or not last.follow_up or ident in self.follow_used:
             return None
         parent = _find_probe(self.queue, last.probe_key, last.project)
         if parent is None:
             return None
         self.follow_used.add(ident)
+        # The local model may write a follow-up from the gap in this answer.
+        # Its reply is validated, cached and discarded on any doubt; the
+        # static follow-up on the probe is the fallback.
+        repo = self.facts_by_project.get(parent.project)
+        result = llm.follow_up(
+            question=parent.question,
+            answer=last.answer,
+            missing=last.missing,
+            rubric=parent.rubric,
+            identifiers=sorted(repo.distinctive_identifiers())[:20] if repo is not None else [],
+            asked=[turn.question for turn in self.turns],
+        )
+        self._note_model("follow_up", result.status)
+        if result.used:
+            question = result.payload["question"]
+            reason = "Follow-up: %s" % result.payload["reason"]
+        else:
+            question = last.follow_up
+            reason = "Follow-up: the previous answer did not reach the level this question asks for."
         return probe_mod.Probe(
             key=parent.key + "_follow",
             area=parent.area,
             level=parent.level,
             project=parent.project,
-            question=last.follow_up,
-            reason="Follow-up: the previous answer did not reach the level this question asks for.",
+            question=question,
+            reason=reason,
             evidence=parent.evidence,
             rubric=parent.rubric,
             follow_up=None,
@@ -273,21 +348,37 @@ class Interviewer:
     def _adhoc_probe(self, question: str) -> probe_mod.Probe:
         """The interviewer asked their own question; grade it against its own terms.
 
-        The default level is 2, not the level of whatever was suggested last:
-        an off-plan question must not be able to earn a level 4 answer credit.
-        The previous artifact is kept as provenance so the note stays checkable.
+        The deterministic default is level 2, not the level of whatever was
+        suggested last: an off-plan question must not be able to earn a level 4
+        answer credit. The local model may read the question's area, level and
+        key terms; its reply is validated against the question's own content
+        terms and discarded on any doubt. The previous artifact is kept as
+        provenance so the note stays checkable.
         """
         parent = self.last_suggested
         area = parent.area if parent is not None else "understanding"
         project = parent.project if parent is not None else (self.contexts[0].project.name if self.contexts else "")
+        level = 2
         terms = sorted(content_terms(question))[:8]
+        reason = "Question asked by the interviewer, judged against the terms it contains."
+        result = llm.classify_question(
+            question,
+            terms=terms,
+            projects=[context.project.name for context in self.contexts],
+        )
+        self._note_model("classify_question", result.status)
+        if result.used:
+            area = result.payload["area"]
+            level = result.payload["level"]
+            terms = list(result.payload["concepts"])
+            reason = "Question asked by the interviewer; the local model read its area, level and rubric terms from the question."
         return probe_mod.Probe(
             key="adhoc",
             area=area,
-            level=2,
+            level=level,
             project=project,
             question=question,
-            reason="Question asked by the interviewer, judged against the terms it contains.",
+            reason=reason,
             evidence=parent.evidence if parent is not None else (),
             rubric=tuple((term,) for term in terms),
             follow_up=None,
@@ -310,7 +401,14 @@ class Interviewer:
                 rubric=(),
             )
         repo = self.facts_by_project.get(probe.project)
-        turn = scoring.assess(probe, candidate_answer or "", repo, probe.question, number)
+        answer_text = candidate_answer or ""
+        # The local model may read which rubric concepts the answer states in
+        # its own words. Each concept needs a quote from the answer; any bad
+        # reply is discarded and the keyword matcher below is used instead.
+        result = llm.judge_answer(probe.question, answer_text, probe.rubric)
+        self._note_model("judge_answer", result.status)
+        stated = result.payload["stated"] if result.used else None
+        turn = scoring.assess(probe, answer_text, repo, probe.question, number, stated=stated)
         self.turns.append(turn)
         self.pending = None
         return {"assessment": turn.assessment, "follow_up": turn.follow_up, "evidence": turn.evidence}
@@ -369,6 +467,7 @@ class Interviewer:
         ]
         entries = scoring.heuristics_for(facts_pairs, self.resume.name)
         entries.append(llm.heuristic(self.requirement_source, len(self.requirements)))
+        entries.extend(llm.reader_heuristics(self.model_usage))
 
         evidence = _report_evidence(self.turns, self.contexts, self.facts_by_project)
         summary = self._summary(verdict, project_reports, skills, job_fit)
@@ -532,16 +631,17 @@ class Interviewer:
                             "evidence": [{"type": "resume", "quote": claim.quote}],
                         }
                     )
-            statements.append(
-                {
-                    "text": (
-                        "No repository is cited for this entry, which the %s role profile allows. "
-                        "Authorship is judged from the interview, not from code."
-                    )
-                    % self.role.title,
-                    "evidence": _resume_quote_evidence(project),
-                }
-            )
+            if self.role.code_expected:
+                text = (
+                    "No repository is attached for this entry. Its claims were not checked against code, "
+                    "and authorship cannot be called verified for it from this interview alone."
+                )
+            else:
+                text = (
+                    "No repository is cited for this entry, which the %s role profile allows. "
+                    "Authorship is judged from the interview, not from code."
+                ) % self.role.title
+            statements.append({"text": text, "evidence": _resume_quote_evidence(project)})
 
         overview = _overview(repo, build, project)
         relevance = _relevance(project, self.requirements, self.verdicts.get(project.name, []))
@@ -583,18 +683,67 @@ def _resume_quote_evidence(project) -> list[dict]:
     ]
 
 
-def _match_repo(project_name, project_url, repos, facts_by_name):
-    if project_url:
-        wanted = project_url.rstrip("/").lower()
-        for repo in repos:
-            if repo.get("url", "").rstrip("/").lower() == wanted:
-                return facts_by_name.get(repo["name"])
+def _name_tokens(text: str) -> set[str]:
+    return {token for token in tokens(normalize_ws(text).lower().replace("-", " ").replace("_", " ")) if len(token) >= 3}
+
+
+def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""):
+    """Match a resume entry to a supplied repository, or return (None, "").
+
+    URL comparison uses a normalised key, so a trailing slash, ``.git`` or an
+    SSH form does not hide a match. Name matching is a small, deterministic
+    score; a tie is not guessed, because a wrong repository would corrupt every
+    later check. The returned note says which rule matched, for the warnings.
+    """
+    available = [(repo, facts_by_name.get(repo["name"])) for repo in repos if facts_by_name.get(repo["name"]) is not None]
+    if not available:
+        return None, ""
+    wanted_url = normalize_repo_url(project_url)
+    if wanted_url:
+        for repo, facts in available:
+            if normalize_repo_url(repo.get("url")) == wanted_url:
+                return facts, "normalised URL"
+        wanted_slug = repo_slug(project_url)
+        for repo, facts in available:
+            slug = repo_slug(repo.get("url"))
+            if wanted_slug and slug and (slug == wanted_slug or slug.endswith("/" + wanted_slug.split("/")[-1]) or wanted_slug.endswith("/" + slug.split("/")[-1])):
+                return facts, "repository slug"
     wanted_name = normalize_ws(project_name).lower().replace("-", " ").replace("_", " ")
-    for repo in repos:
-        name = repo["name"].lower().replace("-", " ").replace("_", " ")
-        if name and (name in wanted_name or wanted_name in name):
-            return facts_by_name.get(repo["name"])
-    return None
+    wanted_tokens = _name_tokens(project_name)
+    project_tokens = _name_tokens(project_text)
+    scored: list[tuple[int, str, object]] = []
+    for repo, facts in available:
+        repo_name = normalize_ws(repo["name"]).lower().replace("-", " ").replace("_", " ")
+        repo_tokens = _name_tokens(repo_name)
+        score = 0
+        note = ""
+        if wanted_name and repo_name == wanted_name:
+            score, note = 100, "exact name"
+        elif repo_tokens and wanted_tokens and repo_tokens == wanted_tokens:
+            score, note = 90, "name tokens"
+        elif repo_tokens and wanted_tokens and (repo_tokens <= wanted_tokens or wanted_tokens <= repo_tokens):
+            score, note = 70, "name tokens"
+        elif repo_tokens and wanted_tokens:
+            shared = repo_tokens & wanted_tokens
+            if shared:
+                ratio = len(shared) / len(repo_tokens | wanted_tokens)
+                if ratio >= 0.5:
+                    score, note = int(40 + ratio * 30), "name tokens"
+        if score == 0 and repo_tokens and project_tokens:
+            shared = repo_tokens & project_tokens
+            if shared and len(shared) >= 1 and len(shared) / len(repo_tokens) >= 0.6:
+                score, note = int(25 + 5 * len(shared)), "project description tokens"
+        if score > 0:
+            scored.append((score, note, facts))
+    if not scored:
+        return None, ""
+    scored.sort(key=lambda item: (-item[0], item[2].name))
+    best = scored[0]
+    if len(scored) > 1 and scored[1][0] == best[0]:
+        return None, ""
+    if best[0] < 40:
+        return None, ""
+    return best[2], best[1]
 
 
 def _find_probe(queue, key, project=None):
@@ -638,8 +787,8 @@ def _overview(repo: RepoFacts | None, build: dict | None, project=None) -> str:
     if repo is None:
         name = project.name if project is not None else "this entry"
         return (
-            "%s has no repository, which this role profile allows. Its evidence is the resume "
-            "entry and the interview answers about it; nothing in it is checked against code." % name
+            "%s has no attached repository. Its evidence is the resume entry and the interview "
+            "answers about it; its claims are not checked against code." % name
         )
     languages = repo.languages()
     language = ", ".join("%s (%d lines)" % pair for pair in languages[:3]) if languages else "no source files"

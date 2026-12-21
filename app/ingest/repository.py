@@ -112,6 +112,47 @@ def validate_url(url: str) -> None:
         raise RepositoryError("the repository URL must be https, ssh or git")
 
 
+def normalize_repo_url(url: str | None) -> str:
+    """A stable key for comparing project links with repository remotes.
+
+    Scheme and host are lower-cased, a missing scheme is treated as https,
+    a trailing ``.git`` and a trailing slash are removed, and ``git@host:owner/repo``
+    becomes ``https://host/owner/repo``. Only URLs are normalised; an empty or
+    non-link value returns an empty string.
+    """
+    if not url:
+        return ""
+    cleaned = url.strip().strip("<>()[],.;")
+    if not cleaned:
+        return ""
+    cleaned = re.sub(r"[?#].*$", "", cleaned)
+    ssh = re.match(r"^(?:[\w.-]+@)?([\w.-]+):(.+)$", cleaned)
+    if ssh is not None and "://" not in cleaned:
+        cleaned = "https://%s/%s" % (ssh.group(1), ssh.group(2).lstrip("/"))
+    if "://" not in cleaned:
+        cleaned = "https://" + cleaned
+    parts = urlsplit(cleaned)
+    if not parts.hostname:
+        return ""
+    path = re.sub(r"/+", "/", parts.path).strip("/")
+    path = re.sub(r"\.git$", "", path, flags=re.IGNORECASE)
+    if not path:
+        return ""
+    host = parts.hostname.lower()
+    if parts.port:
+        host += ":%d" % parts.port
+    return "%s://%s/%s" % (parts.scheme.lower(), host, path.lower())
+
+
+def repo_slug(url: str | None) -> str:
+    """The lower-cased ``owner/repo`` or ``repo`` tail of a repository link."""
+    normalized = normalize_repo_url(url)
+    if not normalized:
+        return ""
+    path = urlsplit(normalized).path.strip("/")
+    return path.lower()
+
+
 def split_remote(url: str) -> tuple[str, str, str] | None:
     """Return (host, owner, repo) for the remote URL forms git accepts."""
     cleaned = url.strip()

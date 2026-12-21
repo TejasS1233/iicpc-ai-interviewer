@@ -18,7 +18,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from ..ingest.lexicon import TECHNOLOGIES, form_in
+from ..ingest.lexicon import LANGUAGES, TECHNOLOGIES, UNVERIFIABLE_KINDS, form_in
 from .build import BuildFacts
 from .repo import RepoFacts
 from .resume import Claim
@@ -272,6 +272,128 @@ def _technology_negated(text: str, tech: str) -> bool:
         if any(re.search(pattern, lowered) for pattern in patterns):
             return True
     return False
+
+
+_CONTEXT_LANGUAGES = {
+    "go": (
+        r"\b(?:in|using|with|via|built\s+in|written\s+in|written\s+with|implemented\s+in|plain)\s+go\b",
+        r"\bgo\s+(?:language|service|server|program|module|backend|code)\b",
+        r"\bgolang\b",
+    ),
+    "c": (
+        r"\b(?:in|using|with|via|written\s+in|implemented\s+in|plain|ansi)\s+c\b(?!\+)",
+        r"\bc\s*(?:99|11|17)\b",
+        r"\bc\s+language\b",
+    ),
+    "r": (
+        r"\b(?:in|using|with|via|written\s+in)\s+r\b(?!\w)",
+        r"\br\s+(?:language|studio|shiny)\b",
+    ),
+    "swift": (
+        r"\bswift\s*(?:ui|5|6)?\b(?=.*\b(?:app|ios|language|code|project)\b)",
+    ),
+}
+
+
+def _languages_in_claim(text: str) -> list[str]:
+    """Languages explicitly named in a claim, with C++ preferred over C.
+
+    Short names that are also common English words (go, c, r) only count when
+    the sentence uses them as a language, so "paise go to a roommate" is not a
+    claim about Go.
+    """
+    lowered = text.lower()
+    found: list[str] = []
+    if any(form_in(form, lowered) for form in ("c++", "cpp")):
+        found.append("cpp")
+    for language in sorted(LANGUAGES):
+        if language == "c" and "cpp" in found:
+            continue
+        if language == "cpp":
+            continue
+        if language in _CONTEXT_LANGUAGES:
+            if any(re.search(pattern, lowered) for pattern in _CONTEXT_LANGUAGES[language]):
+                found.append(language)
+            continue
+        if language == "bash":
+            if form_in("bash", lowered) or form_in("shell script", lowered):
+                found.append("bash")
+            continue
+        if any(form_in(form, lowered) for form in LANGUAGES[language]):
+            found.append(language)
+    return found
+
+
+def _language_aliases(language: str) -> set[str]:
+    if language in ("javascript", "typescript"):
+        return {"javascript", "typescript"}
+    if language in ("c", "cpp"):
+        return {"c", "cpp"}
+    if language == "bash":
+        return {"bash", "shell"}
+    if language == "csharp":
+        return {"csharp"}
+    return {language}
+
+
+def _check_languages(repo: RepoFacts, claim: Claim) -> list[Check]:
+    """D2: compare a named language with the repository's actual source stack."""
+    if not repo.source_files:
+        return []
+    counts = repo.languages()
+    present = {language for language, _lines in counts}
+    checks: list[Check] = []
+    for language in _languages_in_claim(claim.text):
+        aliases = _language_aliases(language)
+        matches = [item for item in repo.source_files if item.language in aliases]
+        label = "Uses %s" % language
+        if matches:
+            files = sorted(matches, key=lambda item: (-len(item.lines), item.path))
+            checks.append(
+                Check(
+                    "stack",
+                    label,
+                    VERIFIED,
+                    "%d source file(s) use %s." % (len(matches), language),
+                    [code_evidence(repo, files[0].path, 1, min(3, len(files[0].lines)))],
+                )
+            )
+        else:
+            stack = ", ".join("%s (%d lines)" % pair for pair in counts[:4])
+            checks.append(
+                Check(
+                    "stack",
+                    label,
+                    CONTRADICTED,
+                    "The claim names %s, but no source file in the repository is %s (the source stack is %s)."
+                    % (language, language, stack),
+                    _missing_manifest_evidence(repo),
+                )
+            )
+    return checks
+
+
+def _check_unverifiable_kinds(repo: RepoFacts, claim: Claim) -> list[Check]:
+    """D1: name claims that code alone cannot confirm or refute."""
+    kind = claim.kind
+    if kind not in UNVERIFIABLE_KINDS:
+        return []
+    labels = {
+        "usage": "Claims about real users or production use",
+        "award": "Claims about an award or publication",
+        "collaboration": "Claims about teamwork or another person's work",
+        "deployment": "Claims about an external deployment or release",
+        "metric": "Claims about a performance number",
+    }
+    details = {
+        "usage": "The git tree contains no traffic or user data, so this claim cannot be confirmed from code.",
+        "award": "The git tree contains no award or publication record, so this claim cannot be confirmed from code.",
+        "collaboration": "The git tree does not show who contributed an idea; ownership is probed in the interview instead.",
+        "deployment": "The git tree does not show a live deployment or store listing, so this claim cannot be confirmed from code.",
+        "metric": "The git tree contains no reproducible benchmark result, so this performance claim cannot be confirmed from code.",
+    }
+    evidence = [{"type": "resume", "quote": claim.quote}] if claim.quote else []
+    return [Check(kind, labels[kind], UNVERIFIABLE, details[kind], evidence)]
 
 
 def _check_test_count(repo: RepoFacts, claim: Claim, build: BuildFacts | None = None) -> list[Check]:
@@ -538,6 +660,8 @@ def verify_claim(
         )
     checks: list[Check] = []
     checks.extend(_check_technologies(repo, claim))
+    checks.extend(_check_languages(repo, claim))
+    checks.extend(_check_unverifiable_kinds(repo, claim))
     checks.extend(_check_test_count(repo, claim, build))
     checks.extend(_check_no_libraries(repo, claim))
     checks.extend(_check_build(repo, claim, build))

@@ -59,6 +59,9 @@ class TurnRecord:
     assessment: str
     follow_up: str | None
     evidence: list[dict] = field(default_factory=list)
+    missing: tuple[str, ...] = ()
+    judged: str = "lexical"
+
     def to_evidence(self) -> dict | None:
         quote = _quote(self.answer)
         if quote is None:
@@ -76,24 +79,47 @@ def _quote(answer: str) -> str | None:
     return " ".join(words[:10])
 
 
-def score_answer(probe: Probe, answer: str, repo: RepoFacts | None, question: str) -> tuple[int | None, float, tuple[str, ...], tuple[str, ...]]:
+def _group_labels(probe: Probe) -> list[str]:
+    groups = probe.rubric or (tuple(AREA_FALLBACK.get(probe.area, ())),)
+    return [str(group[0]) for group in groups if group and isinstance(group[0], str)]
+
+
+def _score(
+    probe: Probe,
+    answer: str,
+    repo: RepoFacts | None,
+    question: str,
+    stated: tuple[str, ...] | list[str] | None = None,
+) -> tuple[int | None, float, tuple[str, ...], tuple[str, ...], str, tuple[str, ...]]:
     text = normalize_ws(answer)
+    groups = probe.rubric or (tuple(AREA_FALLBACK.get(probe.area, ())),)
+    labels = _group_labels(probe)
     word_count = len([word for word in text.split(" ") if word])
     if word_count < MIN_ANSWER_WORDS:
-        return None, 0.0, (), ()
+        return None, 0.0, (), (), ("model" if stated is not None else "lexical"), tuple(labels)
     # Enough words is not enough substance: "I wrote it." is three words and
     # states nothing. A substantive token is one that survives the stopword
     # filter, so an answer made only of function words earns no level.
     if not tokens(text):
-        return None, 0.0, (), ()
+        return None, 0.0, (), (), ("model" if stated is not None else "lexical"), tuple(labels)
     answer_tokens = set(match_tokens(text))
-    groups = probe.rubric or (tuple(AREA_FALLBACK.get(probe.area, ())),)
-    hits: list[str] = []
-    for group in groups:
-        words = tuple(item for item in group if isinstance(item, str))
-        if any(term_hit(word.lower(), answer_tokens) for word in words):
-            hits.append(words[0] if words else "")
+    if stated is not None:
+        # The model named the concepts in its own reading of the answer, and
+        # each name came with a quote checked against the answer text. The
+        # thresholds below are the same as the keyword path.
+        stated_set = set(stated)
+        hits_list = [str(group[0]) for group in groups if group and group[0] in stated_set]
+        judged = "model"
+    else:
+        hits_list = []
+        for group in groups:
+            words = tuple(item for item in group if isinstance(item, str))
+            if any(term_hit(word.lower(), answer_tokens) for word in words):
+                hits_list.append(words[0] if words else "")
+        judged = "lexical"
+    hits = tuple(hits_list)
     coverage = len(hits) / len(groups) if groups else 0.0
+    missing = tuple(label for label in labels if label not in hits)
 
     specifics: tuple[str, ...] = ()
     if repo is not None:
@@ -113,11 +139,29 @@ def score_answer(probe: Probe, answer: str, repo: RepoFacts | None, question: st
         level = max(1, probe.level - 1)
     else:
         level = None
-    return level, coverage, tuple(hits), specifics
+    return level, coverage, hits, specifics, judged, missing
 
 
-def assess(probe: Probe, answer: str, repo: RepoFacts | None, question: str, number: int) -> TurnRecord:
-    level, coverage, hits, specifics = score_answer(probe, answer, repo, question)
+def score_answer(
+    probe: Probe,
+    answer: str,
+    repo: RepoFacts | None,
+    question: str,
+    stated: tuple[str, ...] | list[str] | None = None,
+) -> tuple[int | None, float, tuple[str, ...], tuple[str, ...]]:
+    level, coverage, hits, specifics, _judged, _missing = _score(probe, answer, repo, question, stated)
+    return level, coverage, hits, specifics
+
+
+def assess(
+    probe: Probe,
+    answer: str,
+    repo: RepoFacts | None,
+    question: str,
+    number: int,
+    stated: tuple[str, ...] | list[str] | None = None,
+) -> TurnRecord:
+    level, coverage, hits, specifics, judged, missing = _score(probe, answer, repo, question, stated)
     words = len([word for word in normalize_ws(answer).split(" ") if word])
 
     if words < MIN_ANSWER_WORDS:
@@ -144,6 +188,8 @@ def assess(probe: Probe, answer: str, repo: RepoFacts | None, question: str, num
     follow_up = None
     if level is None or level < probe.level:
         follow_up = probe.follow_up
+    if judged == "model":
+        assessment += " Rubric concepts were read by the local model, each quoted from the answer."
     evidence = []
     quote = _quote(answer)
     if quote is not None:
@@ -166,6 +212,8 @@ def assess(probe: Probe, answer: str, repo: RepoFacts | None, question: str, num
         assessment=assessment,
         follow_up=follow_up,
         evidence=evidence,
+        missing=missing,
+        judged=judged,
     )
 
 
@@ -310,8 +358,11 @@ def project_verdict(
     )
     # A contradiction is not excused by silence. Ownership has to be established
     # by the ownership answer itself (its own level 3), not merely asked about.
+    # D3: one minor numeric mismatch (a test count only) without ownership
+    # corroboration stays Inconclusive instead of becoming an accusation.
+    serious = [verdict for verdict in contradicted if _serious_contradiction(verdict)]
     if len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS or (
-        contradicted and ownership_level < 3
+        contradicted and ownership_level < 3 and serious
     ):
         return {
             "name": project.name,
@@ -349,6 +400,11 @@ def project_verdict(
         why = "The ownership answer reached level %d, below the level 3 the question asked for." % ownership_level
     if not owned_claims_exist(verdicts):
         why = "No claim could be verified from the code."
+    elif len(verified) < AUTHOR_MIN_VERIFIED:
+        why = "Only %d claim(s) were verified from the code; Author needs %d." % (
+            len(verified),
+            AUTHOR_MIN_VERIFIED,
+        )
     return {
         "name": project.name,
         "repo": repo.name if repo is not None else None,
@@ -356,6 +412,19 @@ def project_verdict(
         "evidence": evidence,
         "reason": why,
     }
+
+
+def _serious_contradiction(verdict: ClaimVerdict) -> bool:
+    """Whether a contradiction is more than a numeric mismatch.
+
+    A test-count mismatch alone is an overstatement that the candidate may be
+    able to explain. A technology denial, a build failure or a missing artefact
+    is material. When the verdict carries no checks (a synthetic test), it is
+    treated as material.
+    """
+    if not verdict.checks:
+        return True
+    return any(check.kind != "number" for check in verdict.checks if check.status == CONTRADICTED)
 
 
 def owned_claims_exist(verdicts: list[ClaimVerdict]) -> bool:
@@ -462,7 +531,7 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
             "name": "Contradicted claims that force a Not Author verdict",
             "raw_value": NOT_AUTHOR_CONTRADICTIONS,
             "threshold": NOT_AUTHOR_CONTRADICTIONS,
-            "verdict": "This many contradicted claims, or one with no ownership answer at level 3, produce Not Author; one contradicted claim with established ownership keeps the project Inconclusive.",
+            "verdict": "This many contradicted claims, or one material contradiction with no ownership answer at level 3, produce Not Author; one contradicted claim with established ownership, or one test-count mismatch alone, keeps the project Inconclusive.",
             "source": "Declared in app/engine/scoring.py; a single weak claim is not treated as fraud.",
         },
     ]

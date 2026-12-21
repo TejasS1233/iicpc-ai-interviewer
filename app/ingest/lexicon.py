@@ -113,7 +113,6 @@ TECHNOLOGIES = {
     "stripe": ("stripe",),
     "celery": ("celery",),
     "pydantic": ("pydantic",),
-    "numpy": ("numpy",),
 }
 
 # Languages and runtimes. These are evidence of stack, not of a design claim.

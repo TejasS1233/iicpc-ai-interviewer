@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from app.copilot import _match_repo
-from app.engine.probes import Probe
 from app.engine.resume import Claim
 from app.engine.scoring import project_verdict
 from app.engine.verify import (
@@ -142,16 +141,6 @@ def test_one_numeric_mismatch_alone_is_inconclusive_not_accusation():
         explanation="The resume claims 99 tests.",
     )
     project = ResumeProject(name="P", url=None, descriptor="", dates="", claims=[], order=0)
-    probe = Probe(
-        key="ownership_history",
-        area="ownership",
-        level=3,
-        project="P",
-        question="What did you write?",
-        reason="test",
-        evidence=(),
-        rubric=(("wrote",),),
-    )
     from app.engine.scoring import TurnRecord
 
     weak = TurnRecord(

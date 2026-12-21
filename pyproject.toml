@@ -8,6 +8,7 @@ markers = [
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+exclude = [".venv", ".tools", "starter-kit"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

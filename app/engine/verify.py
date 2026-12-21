@@ -341,7 +341,6 @@ def _check_languages(repo: RepoFacts, claim: Claim) -> list[Check]:
     if not repo.source_files:
         return []
     counts = repo.languages()
-    present = {language for language, _lines in counts}
     checks: list[Check] = []
     for language in _languages_in_claim(claim.text):
         aliases = _language_aliases(language)

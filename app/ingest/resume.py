@@ -370,10 +370,15 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
     name, contact = _identity(lines)
     body_size = _body_size(lines)
     sections, headings = _sectionise(lines, source, body_size)
-    projects = _projects(sections.get("projects", []), "projects")
-    experiences = _projects(sections.get("experience", []), "experience")
-    experiences.extend(_projects(sections.get("research", []), "research"))
-    experiences.extend(_projects(sections.get("writing", []), "writing"))
+    heading_names: dict[str, str] = {}
+    for heading in headings:
+        alias = _heading_alias(heading.text)
+        if alias and alias not in heading_names:
+            heading_names[alias] = heading.text.strip().strip("#").strip()
+    projects = _projects(sections.get("projects", []), "projects", heading_names.get("projects", ""))
+    experiences = _projects(sections.get("experience", []), "experience", heading_names.get("experience", ""))
+    experiences.extend(_projects(sections.get("research", []), "research", heading_names.get("research", "")))
+    experiences.extend(_projects(sections.get("writing", []), "writing", heading_names.get("writing", "")))
     _identify(projects, "p", 0)
     _identify(experiences, "e", 0)
     # Deduplicate by name, keeping the first. A resume sometimes repeats a heading.
@@ -559,8 +564,26 @@ def _heading_key(text: str) -> str:
     return cleaned.upper()
 
 
-def _projects(lines: list[SourceLine], section: str) -> list[ResumeProject]:
+def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> list[ResumeProject]:
     projects: list[ResumeProject] = []
+    synthetic = False
+    if default_name:
+        first = next((line for line in lines if line.text.strip()), None)
+        if first is not None and BULLET.fullmatch(first.text.strip()):
+            synthetic = True
+            # A section that holds only bullets (e.g. "Open Source Contributions")
+            # still names an entry: the section heading is its title.
+            lines = [
+                SourceLine(
+                    text=default_name,
+                    number=first.number,
+                    page=first.page,
+                    x=min((line.x for line in lines if line.x is not None), default=first.x),
+                    y=first.y,
+                    size=first.size,
+                    bold=True,
+                )
+            ] + lines
     index = 0
     total = len(lines)
     base_x = min((line.x for line in lines if line.x is not None), default=0.0)
@@ -570,9 +593,10 @@ def _projects(lines: list[SourceLine], section: str) -> list[ResumeProject]:
         if not text or BULLET.fullmatch(text) or URL.fullmatch(text):
             index += 1
             continue
-        if not _is_title(lines, index, base_x, section):
+        if not (synthetic and index == 0) and not _is_title(lines, index, base_x, section):
             index += 1
             continue
+        synthetic = False
         title = re.sub(r"^#{1,6}\s+", "", text).strip()
         url = None
         match = URL.search(title)
@@ -830,14 +854,39 @@ def _technologies(text: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _split_outside_parentheses(text: str) -> list[str]:
+    """Split a skills line on commas, semicolons, pipes and wide gaps.
+
+    Commas inside brackets ("Unit Testing (pytest, JUnit)") stay together.
+    """
+    parts: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for char in text:
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth = max(0, depth - 1)
+        if char in ",;|" and depth == 0:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    parts.append("".join(current))
+    out: list[str] = []
+    for part in parts:
+        out.extend(re.split(r"\s{2,}", part))
+    return [part for part in out if part.strip()]
+
+
 def _skills(lines: list[SourceLine]) -> tuple[str, ...]:
     found: list[str] = []
     for line in lines:
         text = normalize_ws(line.text.lstrip("-*\u2022 "))
         if not text:
             continue
-        text = re.sub(r"^[A-Za-z /&+-]{2,30}:\s*", "", text)
-        for part in re.split(r"[,;|/]|(?:\s{2,})", text):
+        text = re.sub(r"^[A-Za-z /&+-]{2,30}\s*:\s*", "", text)
+        for part in _split_outside_parentheses(text):
             item = normalize_ws(part.strip(" ."))
             if 1 < len(item) <= 40:
                 found.append(item)

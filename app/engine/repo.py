@@ -180,6 +180,7 @@ class RepoFacts:
     _by_path: dict[str, CodeFile] = field(default_factory=dict)
     _source_terms: set[str] = field(default_factory=set)
     _identifiers: set[str] = field(default_factory=set)
+    _index: object | None = None
 
     # ---------------------------------------------------------------- reading
     @classmethod
@@ -259,6 +260,14 @@ class RepoFacts:
     # ------------------------------------------------------------------ terms
     def source_terms(self) -> set[str]:
         return set(self._source_terms)
+
+    def code_index(self):
+        """The deterministic symbol/import index, built once per repository."""
+        if self._index is None:
+            from .codeindex import build_index
+
+            self._index = build_index(self.files)
+        return self._index
 
     def identifiers(self) -> set[str]:
         return set(self._identifiers)

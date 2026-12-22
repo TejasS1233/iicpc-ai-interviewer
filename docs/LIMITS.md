@@ -1,0 +1,103 @@
+# Limits and threat model
+
+This file states what the system can and cannot prove, and who or what it
+assumes. If a result seems stronger than this list allows, trust this list.
+
+## What a verdict means
+
+- `verified`: the default branch of the linked repository contains the code
+  evidence the checks looked for. It does **not** prove the candidate wrote the
+  code, that the code works, or that it was ever deployed.
+- `contradicted`: a check found a clear conflict, for example a required
+  technology absent from code and manifests, a test count far above the real
+  count, a failed captured build, or the repository's own docs saying a feature
+  is not implemented. A contradiction is a probe target for the interview, not
+  a final fraud ruling.
+- `unverifiable`: the code cannot confirm or refute the claim (usage, awards,
+  metrics, collaboration, deployments), or the evidence is missing or partial.
+- No verdict is produced by a language model. All verdicts come from
+  deterministic checks and cite code lines, a commit or a build quote.
+
+## Threats
+
+- **Resume text is untrusted.** It can contain prompt injection, hidden text
+  and inflated claims. Injection text is scanned and reported, never obeyed.
+- **Repository text is untrusted.** README files, comments and docs are data.
+  A README mention is not positive evidence for a technology claim, and a
+  "not started" note or unchecked checkbox is evidence against it.
+- **Model output is untrusted.** Each reader task validates shape, types and
+  fields. A rejected reply is retried once with the reason, then the
+  deterministic fallback is used. Replies are cached by content. The model
+  cannot set a claim verdict.
+- **Network:** the engine runs offline. Optional model and fetch layers are
+  opt-in and isolated.
+
+## Known limits
+
+### Repository reading
+
+- Only the default branch (or configured scope) is read. Deleted code,
+  uncommitted work, other branches, submodules, Git LFS objects and private
+  repositories are out of scope.
+- Reads are capped by file count, commit count and total bytes. A truncated
+  repository is flagged in the facts.
+- Binary files, notebooks and generated/vendored code are not parsed as
+  evidence. Monorepos are checked whole unless a scope path is given.
+- Tests are counted statically. The suite is not executed by the engine;
+  build/test results come from a captured build log, when present. Coverage is
+  not measured and is always `unverifiable`.
+- Commit authorship compares names on surname or full name. Changed author
+  names, shared accounts, squash merges and bots can distort the share.
+
+### Code index (IDE-style engine)
+
+- Python is parsed with the standard-library `ast`. Imports, functions,
+  methods, classes and identifiers are exact for syntactically valid files.
+- JavaScript and TypeScript use a comment/string stripper and declaration
+  patterns. Destructured assignments, dynamic imports and generated wrappers
+  can be missed. C-family, Go, Rust, Java and similar languages use generic
+  declaration patterns, also best-effort.
+- Identifiers in comments and string literals are excluded for indexed
+  languages. For languages without an index entry, the fallback is a text
+  search, which is looser.
+- Dynamic behaviour (Python `getattr`, `eval`, runtime imports, proxies) is
+  never resolved. A missing index hit gives `unverifiable`, not `false`.
+
+### Resume and job-description reading
+
+- PDF: simple fonts, WinAnsi and ToUnicode CMaps are supported; ligature
+  fallbacks handle common TeX control codes; symbol bullets are mapped.
+  Type 0 / Identity-H CID fonts (common in XeLaTeX CVs), encrypted PDFs and
+  scanned images are not decoded. OCR is intentionally not used.
+- Two-column pages are reordered column by column only when a gutter is
+  unambiguous. Complex layouts can interleave lines.
+- A multi-resume PDF is treated as one document.
+- DOCX: paragraphs and table rows are read. Text boxes, altChunk content and
+  some template fields are not.
+- Skills extraction splits on commas and semicolons outside brackets. It can
+  keep odd tokens ("(GitHub Actions)") or split a compound phrase.
+- Job descriptions with unusual headings or pure prose can yield few
+  requirement lines from the deterministic fallback; the optional model reader
+  handles messy prose when it is enabled.
+- Aliases and typo data (`app/ingest/aliases.json`) are data-driven. Short
+  aliases such as `js`, `ts`, `py`, `np` use word-boundary matching but can
+  still match unintended tokens in unusual text.
+
+### LLM reader tasks
+
+- Optional. When no model is configured or it fails, every task falls back to
+  the deterministic path.
+- Time budget: 10 s per turn and 60 s for `start`, with one retry only for a
+  rejected or unusable reply. Timeouts and command failures do not retry.
+- Validation limits the model to restating or structuring the given text. It
+  still can produce a weak structure on unusual input; the reader heuristics
+  report model use per run so a reviewer can see it.
+
+### Scoring and fairness
+
+- Calibration and thresholds are tuned on the six synthetic candidates in
+  `starter-kit/`. Real-world accuracy is not claimed.
+- No demographic features are read. Names are used only for commit-author
+  comparison.
+- Hold-out results on public resumes are in `docs/HOLDOUT.md`; they show the
+  parser's known layout limits, not a security bypass.

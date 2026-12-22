@@ -4,12 +4,18 @@ Keeping the vocabulary in one module means a resume parser and a verifier can
 never drift apart on what counts as a technology or a section heading. The
 tables are data, not heuristics: adding a language is one edit, and it takes
 effect in claim typing, verification and calibration together.
+
+Synonyms, abbreviations and common misspellings live in ``aliases.json`` next
+to this module and are merged into the tables at import time.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 
 _TECH_FORM = re.compile(r"[a-z0-9_+#./-]+")
+_FORM = re.compile(r"[a-z0-9_+#./ -]+")
 
 
 def form_search(form: str, lowered: str):
@@ -156,6 +162,9 @@ SECTION_ALIASES = {
     "PROJECT EXPERIENCE": "projects",
     "OPEN SOURCE": "projects",
     "OPEN SOURCE PROJECTS": "projects",
+    "OPEN SOURCE CONTRIBUTIONS": "projects",
+    "OPEN-SOURCE CONTRIBUTIONS": "projects",
+    "OPEN SOURCE CONTRIBUTION": "projects",
     "PORTFOLIO": "projects",
     "PROJECTS AND EXPERIENCE": "projects",
     "SELECTED WORK": "projects",
@@ -234,3 +243,59 @@ CLAIM_TYPE_PATTERNS = (
 # Claim kinds that code alone cannot confirm or refute. Verification records
 # them as explicitly unverifiable instead of pretending they were checked.
 UNVERIFIABLE_KINDS = frozenset({"usage", "award", "collaboration", "deployment", "metric"})
+
+
+def _load_aliases() -> dict:
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aliases.json")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _merge_aliases(table: dict[str, tuple[str, ...]], extra: object) -> None:
+    if not isinstance(extra, dict):
+        return
+    for name, forms in extra.items():
+        if name not in table or not isinstance(forms, list):
+            continue
+        merged = list(table[name])
+        for form in forms:
+            form = str(form).strip().lower()
+            if form and _FORM.fullmatch(form) and form not in merged:
+                merged.append(form)
+        table[name] = tuple(merged)
+
+
+def _merge_typos(table: dict[str, tuple[str, ...]], typos: object) -> None:
+    if not isinstance(typos, dict):
+        return
+    for typo, canonical in typos.items():
+        key = str(canonical).strip().lower()
+        form = str(typo).strip().lower()
+        if key in table and form and _FORM.fullmatch(form) and form not in table[key]:
+            table[key] = table[key] + (form,)
+
+
+_ALIASES = _load_aliases()
+_merge_aliases(TECHNOLOGIES, _ALIASES.get("technologies"))
+_merge_aliases(LANGUAGES, _ALIASES.get("languages"))
+_merge_typos(TECHNOLOGIES, _ALIASES.get("typos"))
+_merge_typos(LANGUAGES, _ALIASES.get("typos"))
+
+
+def normalize_typos(text: str) -> str:
+    """Replace known misspellings with the canonical name, for display or search.
+
+    Matching does not need this helper: the typo forms are already part of the
+    vocabulary tuples. It is offered for tools that show normalised text.
+    """
+    typos = _ALIASES.get("typos") if isinstance(_ALIASES, dict) else None
+    if not isinstance(typos, dict):
+        return text
+    out = text
+    for typo, canonical in sorted(typos.items(), key=lambda pair: -len(pair[0])):
+        out = re.sub(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(typo), str(canonical), out, flags=re.IGNORECASE)
+    return out

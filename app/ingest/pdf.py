@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 MAX_STREAM_BYTES = 64 * 1024 * 1024
 MAX_OBJECTS = 200_000
@@ -107,19 +107,61 @@ class _Document:
     def __init__(self, data: bytes):
         self.data = data
         self.objects: dict[int, bytes] = {}
+        self.object_streams: list[tuple[bytes, bytes]] = []
         self.warnings: list[str] = []
         for match in _OBJ.finditer(data):
             number = int(match.group(1))
             body = match.group(3)
             stream = _STREAM.search(body)
             if stream is not None:
-                body = _decode_stream(body[: stream.start()], stream.group(1))
+                dictionary = body[: stream.start()]
+                decoded = _decode_stream(dictionary, stream.group(1))
+                if _is_type(dictionary, b"ObjStm"):
+                    self.object_streams.append((dictionary, decoded))
+                body = decoded
             self.objects[number] = body
             if len(self.objects) >= MAX_OBJECTS:
                 self.warnings.append("the PDF has more objects than this reader indexes")
                 break
         if not self.objects:
             raise PdfError("no PDF objects were found")
+        self._expand_object_streams()
+
+    def _expand_object_streams(self) -> None:
+        """Add objects stored inside /Type /ObjStm streams to the object map.
+
+        A compressed PDF can keep font dictionaries and resources inside an
+        object stream instead of top-level ``obj`` blocks. Without them the
+        page has no fonts and the text loses its ToUnicode mapping.
+        """
+        for dictionary, raw in self.object_streams:
+            if len(self.objects) >= MAX_OBJECTS:
+                break
+            count = re.search(rb"/N\s+(\d+)", dictionary)
+            first = re.search(rb"/First\s+(\d+)", dictionary)
+            if count is None or first is None:
+                continue
+            total = int(count.group(1))
+            start = int(first.group(1))
+            header = raw[:start].split()
+            for index in range(min(total, MAX_OBJECTS)):
+                pair = 2 * index
+                if pair + 1 >= len(header):
+                    break
+                try:
+                    obj_number = int(header[pair])
+                    offset = int(header[pair + 1])
+                except ValueError:
+                    break
+                end = start + offset
+                next_end = len(raw)
+                if pair + 3 < len(header):
+                    try:
+                        next_end = start + int(header[pair + 3])
+                    except ValueError:
+                        pass
+                if obj_number not in self.objects and 0 <= end <= next_end <= len(raw):
+                    self.objects[obj_number] = raw[end:next_end].strip()
 
     def pages(self) -> list["_Page"]:
         root = self._catalog()
@@ -185,7 +227,7 @@ class _Document:
                 height = abs(float(media.group(4)) - float(media.group(2)))
             except ValueError:
                 pass
-        fonts: dict[str, tuple[str, dict[int, str], bool]] = {}
+        fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]] = {}
         resources = re.search(rb"/Resources\s*(?:(\d+)\s+\d+\s+R|<<(.*?)>>)", body, re.DOTALL)
         if resources is not None:
             block = self.objects.get(int(resources.group(1)), b"") if resources.group(1) else (resources.group(2) or b"")
@@ -201,8 +243,8 @@ class _Document:
                     contents.append(self.objects.get(int(reference.group(1)), b""))
         return _Page(number=number, width=width, height=height, contents=contents, fonts=fonts)
 
-    def _fonts(self, resources: bytes) -> dict[str, tuple[str, dict[int, str], bool]]:
-        fonts: dict[str, tuple[str, dict[int, str], bool]] = {}
+    def _fonts(self, resources: bytes) -> dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]:
+        fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]] = {}
         block = re.search(rb"/Font\s*(?:(\d+)\s+\d+\s+R|<<(.*?)>>)", resources, re.DOTALL)
         if block is None:
             return fonts
@@ -217,21 +259,35 @@ class _Document:
             fonts[name] = self._font(font)
         return fonts
 
-    def _font(self, body: bytes) -> tuple[str, dict[int, str], bool]:
+    def _font(self, body: bytes) -> tuple[str, dict[int, str], bool, dict[int, float]]:
         bold = b"Bold" in body or b"bold" in body
         base = re.search(rb"/BaseFont\s*/([A-Za-z0-9_.+-]+)", body)
         base_name = base.group(1) if base is not None else b""
-        if b"Courier" in base_name:
-            encoding = "cp1252"
+        if b"FontAwesome" in base_name or b"Dingbat" in base_name:
+            encoding = "icon"
+        elif b"Symbol" in base_name or b"CMSY" in base_name or b"MSAM" in base_name:
+            encoding = "symbol"
         else:
             encoding = "cp1252"
+        widths: dict[int, float] = {}
+        first = re.search(rb"/FirstChar\s+(\d+)", body)
+        widths_ref = re.search(rb"/Widths\s*(?:(\d+)\s+\d+\s+R|\[(.*?)\])", body, re.DOTALL)
+        if first is not None and widths_ref is not None:
+            array = self.objects.get(int(widths_ref.group(1)), b"") if widths_ref.group(1) else (widths_ref.group(2) or b"")
+            values = re.findall(rb"[+-]?(?:\d+\.?\d*|\.\d+)", array)
+            start = int(first.group(1))
+            for offset, value in enumerate(values):
+                try:
+                    widths[start + offset] = float(value) / 1000.0
+                except ValueError:
+                    pass
         cmap: dict[int, str] = {}
         unicode_ref = re.search(rb"/ToUnicode\s+(\d+)\s+\d+\s+R", body)
         if unicode_ref is not None:
             stream = self.objects.get(int(unicode_ref.group(1)))
             if stream:
                 cmap = _parse_cmap(stream)
-        return encoding, cmap, bold
+        return encoding, cmap, bold, widths
 
 
 @dataclass
@@ -240,7 +296,7 @@ class _Page:
     width: float
     height: float
     contents: list[bytes]
-    fonts: dict[str, tuple[str, dict[int, str], bool]]
+    fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]
 
 
 def _decode_stream(dictionary: bytes, stream: bytes) -> bytes:
@@ -299,40 +355,55 @@ class _Run:
     y: float
     size: float
     bold: bool
+    widths: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass
 class _State:
     x: float = 0.0
     y: float = 0.0
+    line_x: float = 0.0
+    line_y: float = 0.0
     leading: float = 0.0
     size: float = 10.0
     bold: bool = False
     font: str = ""
+    widths: dict[int, float] = field(default_factory=dict)
     run_x: float = 0.0
     run_y: float = 0.0
+    run_size: float = 10.0
+    run_bold: bool = False
+    run_widths: dict[int, float] = field(default_factory=dict)
     parts: list[str] = field(default_factory=list)
     runs: list[_Run] = field(default_factory=list)
 
     def flush(self) -> None:
         text = "".join(self.parts)
         if text:
-            self.runs.append(_Run(text=text, x=self.run_x, y=self.run_y, size=self.size, bold=self.bold))
+            self.runs.append(
+                _Run(text=text, x=self.run_x, y=self.run_y, size=self.run_size, bold=self.run_bold, widths=self.run_widths)
+            )
         self.parts = []
 
     def show(self, text: str) -> None:
         if not text:
             return
+        if self.parts and (self.size != self.run_size or self.bold != self.run_bold or self.widths != self.run_widths):
+            self.flush()
         if not self.parts:
             self.run_x, self.run_y = self.x, self.y
+            self.run_size, self.run_bold, self.run_widths = self.size, self.bold, self.widths
         self.parts.append(text)
-        self.x += _advance(text, self.size)
+        self.x += _advance(text, self.size, self.widths)
 
 
-def _advance(text: str, size: float) -> float:
+def _advance(text: str, size: float, widths: dict[int, float] | None = None) -> float:
     total = 0.0
     for char in text:
-        if char == " ":
+        code = ord(char) & 0xFF
+        if widths and code in widths:
+            total += widths[code]
+        elif char == " ":
             total += 0.28
         elif char in "il.,'|!:;":
             total += 0.28
@@ -352,7 +423,7 @@ def _page_runs(document: _Document, page: _Page) -> list[_Run]:
     return runs
 
 
-def _interpret(content: bytes, fonts: dict[str, tuple[str, dict[int, str], bool]]) -> list[_Run]:
+def _interpret(content: bytes, fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]) -> list[_Run]:
     state = _State()
     operands: list[tuple] = []
     for token in _tokenize(content):
@@ -362,8 +433,11 @@ def _interpret(content: bytes, fonts: dict[str, tuple[str, dict[int, str], bool]
         op = token[1]
         args = [item[1] for item in operands]
         if op == "BT":
-            state.x = state.y = state.run_x = state.run_y = 0.0
+            state.flush()
+            state.x = state.y = state.line_x = state.line_y = state.run_x = state.run_y = 0.0
             state.parts = []
+        elif op == "ET":
+            state.flush()
         elif op == "Tf" and len(args) >= 2:
             if isinstance(args[0], str):
                 state.font = args[0]
@@ -374,28 +448,34 @@ def _interpret(content: bytes, fonts: dict[str, tuple[str, dict[int, str], bool]
                 state.leading = float(args[0])
         elif op == "Td" and len(args) >= 2:
             state.flush()
-            state.x += _number(args[-2])
-            state.y += _number(args[-1])
+            state.line_x += _number(args[-2])
+            state.line_y += _number(args[-1])
+            state.x, state.y = state.line_x, state.line_y
         elif op == "TD" and len(args) >= 2:
             state.flush()
             state.leading = -_number(args[-1])
-            state.x += _number(args[-2])
-            state.y += _number(args[-1])
+            state.line_x += _number(args[-2])
+            state.line_y += _number(args[-1])
+            state.x, state.y = state.line_x, state.line_y
         elif op == "Tm" and len(args) >= 6:
             state.flush()
-            state.x, state.y = _number(args[-2]), _number(args[-1])
+            state.line_x, state.line_y = _number(args[-2]), _number(args[-1])
+            state.x, state.y = state.line_x, state.line_y
         elif op == "T*":
             state.flush()
-            state.y -= state.leading or state.size * 1.2
+            state.line_y -= state.leading or state.size * 1.2
+            state.x, state.y = state.line_x, state.line_y
         elif op == "Tj" and args and isinstance(args[-1], str):
             _show(state, args[-1], fonts)
         elif op == "'" and args and isinstance(args[-1], str):
             state.flush()
-            state.y -= state.leading or state.size * 1.2
+            state.line_y -= state.leading or state.size * 1.2
+            state.x, state.y = state.line_x, state.line_y
             _show(state, args[-1], fonts)
         elif op == '"' and len(args) >= 3 and isinstance(args[-1], str):
             state.flush()
-            state.y -= state.leading or state.size * 1.2
+            state.line_y -= state.leading or state.size * 1.2
+            state.x, state.y = state.line_x, state.line_y
             _show(state, args[-1], fonts)
         elif op == "TJ" and args and isinstance(args[-1], list):
             _show_array(state, args[-1], fonts)
@@ -408,15 +488,17 @@ def _number(value) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
-def _show(state: _State, text: str, fonts: dict[str, tuple[str, dict[int, str], bool]]) -> None:
-    encoding, cmap, bold = fonts.get(state.font, ("cp1252", {}, state.bold))
+def _show(state: _State, text: str, fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]) -> None:
+    encoding, cmap, bold, widths = fonts.get(state.font, ("cp1252", {}, state.bold, {}))
     state.bold = bold
+    state.widths = widths
     state.show(_decode_text(text, encoding, cmap))
 
 
-def _show_array(state: _State, items: list, fonts: dict[str, tuple[str, dict[int, str], bool]]) -> None:
-    encoding, cmap, bold = fonts.get(state.font, ("cp1252", {}, state.bold))
+def _show_array(state: _State, items: list, fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]) -> None:
+    encoding, cmap, bold, widths = fonts.get(state.font, ("cp1252", {}, state.bold, {}))
     state.bold = bold
+    state.widths = widths
     for item in items:
         if isinstance(item, str):
             state.show(_decode_text(item, encoding, cmap))
@@ -430,14 +512,44 @@ def _decode_text(text: str, encoding: str, cmap: dict[int, str]) -> str:
         out = []
         for char in text:
             code = ord(char) & 0xFF
-            out.append(cmap.get(code, ""))
+            if code in cmap:
+                out.append(cmap[code])
+            elif code >= 32 and encoding != "icon":
+                out.append(char)
         decoded = "".join(out)
         if decoded:
             return decoded
+        if encoding == "icon":
+            return ""
+    if encoding == "icon":
+        return ""
+    if encoding == "symbol":
+        return "".join(_SYMBOL_FALLBACK.get(char, "") if ord(char) < 32 else char for char in text)
+    # Without a ToUnicode map, TeX Type1 fonts use control codes for ligatures.
+    mapped = "".join(_LIGATURE_FALLBACK.get(char, "") if ord(char) < 32 else char for char in text)
     try:
-        return text.encode("latin-1", "replace").decode(encoding, "replace")
+        return mapped.encode("latin-1", "replace").decode(encoding, "replace")
     except (LookupError, UnicodeDecodeError):
-        return text
+        return mapped
+
+
+# Control codes that TeX fonts use for ligatures when no ToUnicode map exists.
+_LIGATURE_FALLBACK = {
+    "\x0b": "ff",
+    "\x0c": "fi",
+    "\x0d": "fl",
+    "\x0e": "ffi",
+    "\x0f": "ffl",
+}
+# Common symbol-font glyphs used as list bullets in resumes.
+_SYMBOL_FALLBACK = {
+    "\x0f": "\u2022",
+    "\x1f": "\u2022",
+    "\x0e": "\u2022",
+    "\x0b": "\u2022",
+    "\x0c": "\u2022",
+    "\x0d": "\u2022",
+}
 
 
 # --------------------------------------------------------------------- layout
@@ -459,7 +571,7 @@ def _layout_page(runs: list[_Run], page: int, width: float) -> tuple[list[PdfLin
         previous = None
         for run in group:
             if previous is not None:
-                gap = run.x - (previous.x + _advance(previous.text, previous.size))
+                gap = run.x - (previous.x + _advance(previous.text, previous.size, previous.widths))
                 if gap > 0.9 and text and not text.endswith(" "):
                     text += " "
             text += run.text
@@ -502,10 +614,8 @@ def _order_columns(lines: list[PdfLine], width: float, warnings: list[str]) -> l
     header = [line for line in lines if line not in left and line not in right]
     left = sorted(left, key=lambda line: (-line.y, line.x))
     right = sorted(right, key=lambda line: (-line.y, line.x))
-    for line in left:
-        line.column = 0
-    for line in right:
-        line.column = 1
+    left = [replace(line, column=0) for line in left]
+    right = [replace(line, column=1) for line in right]
     warnings.append("a two-column layout was detected; text was read column by column")
     return header + left + right
 

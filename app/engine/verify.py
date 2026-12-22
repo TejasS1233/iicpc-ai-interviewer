@@ -140,12 +140,44 @@ def _technology_in_claim(text: str) -> list[str]:
 
 
 def _tech_evidence(repo: RepoFacts, tech: str) -> list[dict]:
+    hit = repo.code_index().find(TECHNOLOGIES[tech])
+    if hit is not None:
+        _kind, path, number = hit
+        return [code_evidence(repo, path, number, number)]
     found, item, number = repo.has_any(TECHNOLOGIES[tech], kind=None)
     if found and item is not None:
         if item.kind == "doc":
             return []
         return [code_evidence(repo, item.path, number, number)]
     return []
+
+
+def _technology_in_source(repo: RepoFacts, tech: str) -> bool:
+    """Whether a parser (or unindexed file text) finds this technology in code.
+
+    For indexed languages the symbol index decides: comments and string
+    literals do not count. Manifest files count, because a declared dependency
+    is real code evidence. Languages the index does not parse fall back to a
+    plain text search of source files.
+    """
+    from .codeindex import INDEXED_LANGUAGES
+
+    forms = TECHNOLOGIES[tech]
+    if repo.code_index().find(forms) is not None:
+        return True
+    for item in repo.files:
+        if item.kind == "manifest":
+            if any(form_in(form, item.text.lower()) for form in forms):
+                return True
+            continue
+        if item.kind not in ("source", "test"):
+            continue
+        if item.language in INDEXED_LANGUAGES:
+            continue
+        lowered = item.text.lower()
+        if any(form_in(form, lowered) for form in forms):
+            return True
+    return False
 
 
 def _not_started_line(repo: RepoFacts, tech: str) -> tuple[str, int, str] | None:
@@ -190,16 +222,7 @@ def _check_technologies(repo: RepoFacts, claim: Claim) -> list[Check]:
     checks: list[Check] = []
     for tech in _technology_in_claim(claim.text):
         negated = _technology_negated(claim.text, tech)
-        present, _item, _number = repo.has_any(TECHNOLOGIES[tech], kind=None)
-        real = False
-        if present:
-            for item in repo.files:
-                if item.kind in ("doc", "data"):
-                    continue
-                lowered = item.text.lower()
-                if any(form_in(form, lowered) for form in TECHNOLOGIES[tech]):
-                    real = True
-                    break
+        real = _technology_in_source(repo, tech)
         label = "Uses %s" % tech
         if real and not negated:
             checks.append(

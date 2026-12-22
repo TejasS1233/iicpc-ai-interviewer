@@ -45,20 +45,44 @@ __all__ = [
 
 BULLET = re.compile(r"^(?:[-*+\u2022\u2013\u2014\u25aa\u25cf\u25a0]|\(?\d{1,2}[.)]|\(?[a-zA-Z][.)])\s+(\S.*)")
 REQUIREMENT_HEADING = re.compile(
-    r"^(?:#+[ \t]+)?(?:requirements?|qualifications?|"
-    r"what (?:we(?:'re| are)?|you(?:'ll| will)?)\s*(?:look(?:ing)? for|need|bring|require)|"
-    r"who (?:you are|we(?:'re| are) looking for)|your profile|"
+    r"^(?:#+[ \t]+)?(?:"
+    r"(?:key\s+)?(?:requirements?|qualifications?|competenc(?:y|ies))|"
+    r"(?:requirements?|qualifications?)\s*(?:and|&)\s*(?:qualifications?|skills?)|"
+    r"(?:(?:desired|desirable|required|preferred|minimum|basic|technical|core)\s+)?skills?"
+    r"(?:\s*(?:and|&)\s*(?:experience|knowledge|qualifications?|abilities))?|"
+    r"examples?\s+of\s+(?:desirable|desired|required)\s+(?:skills?|qualifications?|experience).*|"
+    r"what\s+(?:we(?:'re| are)?|you(?:'ll| will)?)\s*(?:look(?:ing)? for|need|require|bring)|"
+    r"what\s+(?:you|we)\s+(?:bring|need|require)|"
+    r"who\s+(?:you are|we(?:'re| are) looking for)|your profile|"
     r"(?:minimum|basic|preferred|required)\s+qualifications|"
-    r"must[- ]haves?|requirements?\s*(?:and|&)\s*qualifications)"
-    r"\b",
+    r"must[- ]haves?|(?:nice|good)\s+to\s+have|bonus\s+points?|"
+    r"you\s+(?:may|might)\s+be\s+(?:a\s+)?(?:good|great)\s+fit(?:\s+if)?"
+    r")\b",
+    re.IGNORECASE,
+)
+_PREFERRED_HEADING = re.compile(
+    r"\b(?:desirable|desired|preferred|nice\s+to\s+have|good\s+to\s+have|bonus|plus|may\s+be\s+a\s+good\s+fit|might\s+be\s+a\s+great\s+fit)\b",
     re.IGNORECASE,
 )
 STOP_HEADING = re.compile(
     r"^(?:#+[ \t]+)?(?:about(?:\s+(?:us|the\s+(?:role|team|company)))?|"
     r"how to apply|benefits?|perks?|what we offer|why (?:join|work)|"
     r"compensation|salary|equal opportunity|our (?:team|company|mission)|"
+    r"what makes\b.*\bspecial|life at\b|our (?:story|values|culture|benefits)|"
     r"the role|responsibilities|what you(?:'ll| will) do|day to day)"
     r"\b",
+    re.IGNORECASE,
+)
+# Sentences that mention "require" but state employment law or logistics, not
+# a job requirement. They are skipped so a legal footer never becomes an
+# interview question about the candidate.
+BOILERPLATE = re.compile(
+    r"\b(?:equal\s+(?:employment\s+)?opportunity|reasonable\s+accommodation|"
+    r"export\s+(?:control|administration|laws?|license)|without\s+sponsorship|"
+    r"background\s+(?:check|screen)|drug\s+(?:screen|test)|e-?verify|"
+    r"protected\s+veteran|veterans/disabled|privacy\s+(?:notice|policy)|"
+    r"applicants?\s+who\s+progress|authorization\s+to\s+receive\s+software|"
+    r"all\s+qualified\s+applicants\s+will\s+receive\s+consideration)\b",
     re.IGNORECASE,
 )
 CATEGORY = re.compile(
@@ -111,7 +135,20 @@ def _category_value(label: str) -> str:
 
 
 def _is_stop_heading(stripped: str) -> bool:
-    return STOP_HEADING.match(stripped) is not None and len(stripped) <= 60
+    """A section heading that ends the requirement list.
+
+    It must look like a heading, not a wrapped sentence that happens to begin
+    with "responsibilities" or "benefits" ("responsibilities and explain why.").
+    """
+    if STOP_HEADING.match(stripped) is None or len(stripped) > 60:
+        return False
+    if not stripped[:1].isupper():
+        return False
+    if stripped.endswith((".", "!", ";")):
+        return False
+    if stripped.endswith("?") and len(stripped.split()) > 8:
+        return False
+    return True
 
 
 def _clean_bullet(text: str) -> str:
@@ -154,13 +191,16 @@ def _section_lines(lines: list[str]) -> tuple[list[tuple[str, str, bool]], bool]
                 if rest and CATEGORY_TAIL.match(rest) is None:
                     picked.append((rest, category, True))
                 continue
-        if md is not None or BULLET.fullmatch(stripped) is None and (len(stripped) <= 60 and not stripped.endswith((".", "!", "?", ";", ","))):
-            if REQUIREMENT_HEADING.match(stripped) and len(stripped) <= 80:
+        heading_like = len(stripped) <= 90 and (
+            not stripped.endswith((".", "!", "?", ";", ",")) or _is_stop_heading(stripped)
+        )
+        if md is not None or (BULLET.fullmatch(stripped) is None and heading_like):
+            if REQUIREMENT_HEADING.match(stripped) and len(stripped) <= 90:
                 in_section = True
                 has_section = True
                 if heading_level is not None:
                     level = heading_level
-                category = "required"
+                category = "preferred" if _PREFERRED_HEADING.search(stripped) else "required"
                 continue
             if _is_stop_heading(stripped):
                 in_section = False
@@ -187,6 +227,8 @@ def _paragraph_items(text: str) -> list[str]:
         if len(sentence.split()) < 4:
             continue
         if sentence.endswith("?"):
+            continue
+        if BOILERPLATE.search(sentence) is not None:
             continue
         if REQUIREMENT_CUE.search(sentence) is None:
             continue
@@ -323,6 +365,8 @@ def requirement_lines(path: str) -> list[Requirement]:
     for text, quote, category in items:
         text = normalize_ws(text)
         if not text:
+            continue
+        if BOILERPLATE.search(text) is not None:
             continue
         key = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
         if not key or key in seen:

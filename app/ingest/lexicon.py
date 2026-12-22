@@ -160,6 +160,8 @@ SECTION_ALIASES = {
     "SELECTED PROJECTS": "projects",
     "KEY PROJECTS": "projects",
     "PROJECT EXPERIENCE": "projects",
+    "PROJECT WORK EXPERIENCE": "projects",
+    "ACADEMIC PROJECT WORK": "projects",
     "OPEN SOURCE": "projects",
     "OPEN SOURCE PROJECTS": "projects",
     "OPEN SOURCE CONTRIBUTIONS": "projects",
@@ -173,6 +175,9 @@ SECTION_ALIASES = {
     "PERSONAL WORK": "projects",
     "BUILDS": "projects",
     "SKILLS": "skills",
+    "SKILLS & EXPERTISE": "skills",
+    "SKILLS AND EXPERTISE": "skills",
+    "AREAS OF EXPERTISE": "skills",
     "TECHNICAL SKILLS": "skills",
     "TECHNICAL SKILL SET": "skills",
     "CORE SKILLS": "skills",
@@ -193,13 +198,25 @@ SECTION_ALIASES = {
     "WORK HISTORY": "experience",
     "EMPLOYMENT": "experience",
     "EMPLOYMENT HISTORY": "experience",
+    "INTERNSHIP": "experience",
     "INTERNSHIPS": "experience",
     "INTERNSHIP EXPERIENCE": "experience",
+    "ADDITIONAL EXPERIENCE": "experience",
+    "RELATED WORK EXPERIENCE": "experience",
+    "RELEVANT WORK EXPERIENCE": "experience",
+    "OTHER EXPERIENCE": "experience",
     "EXPERIENCE AND PROJECTS": "experience",
+    "LEADERSHIP EXPERIENCE": "experience",
     "RESEARCH": "research",
     "RESEARCH EXPERIENCE": "research",
-    "PUBLICATIONS": "research",
-    "PUBLICATIONS AND TALKS": "research",
+    "PUBLICATIONS": "publications",
+    "PUBLICATION": "publications",
+    "PUBLICATIONS AND TALKS": "publications",
+    "PUBLICATIONS & TALKS": "publications",
+    "RESEARCH PUBLICATIONS": "publications",
+    "PAPERS": "publications",
+    "PRESENTATIONS": "publications",
+    "TALKS": "publications",
     "TECHNICAL WRITING": "writing",
     "WRITING": "writing",
     "ARTICLES": "writing",
@@ -214,14 +231,36 @@ SECTION_ALIASES = {
     "HONOURS AND AWARDS": "achievements",
     "ACHIEVEMENTS AND AWARDS": "achievements",
     "AWARDS AND ACHIEVEMENTS": "achievements",
-    "CERTIFICATIONS": "achievements",
-    "CERTIFICATES": "achievements",
-    "CERTIFICATIONS AND COURSES": "achievements",
+    "CERTIFICATIONS": "certifications",
+    "CERTIFICATION": "certifications",
+    "CERTIFICATES": "certifications",
+    "CERTIFICATES AND COURSES": "certifications",
+    "CERTIFICATIONS AND COURSES": "certifications",
+    "LICENSES": "certifications",
+    "LICENCES": "certifications",
+    "LICENSES AND CERTIFICATIONS": "certifications",
+    "LICENSES & CERTIFICATIONS": "certifications",
+    "CERTIFICATIONS AND LICENSES": "certifications",
+    "CERTIFICATIONS & LICENSES": "certifications",
+    "LICENSURE": "certifications",
     "ACTIVITIES": "activities",
     "EXTRACURRICULAR ACTIVITIES": "activities",
+    "EXTRACURRICULAR": "activities",
     "LEADERSHIP": "activities",
     "VOLUNTEER": "activities",
     "VOLUNTEERING": "activities",
+    "VOLUNTEER EXPERIENCE": "activities",
+    "VOLUNTEER WORK": "activities",
+    "COMMUNITY INVOLVEMENT": "activities",
+    "COMMUNITY SERVICE": "activities",
+    "SERVICE & INVOLVEMENT": "activities",
+    "SERVICE AND INVOLVEMENT": "activities",
+    "CAMPUS INVOLVEMENT": "activities",
+    "CAMPUS INVOLVEMENT EXPERIENCE": "activities",
+    "LEADERSHIP & INVOLVEMENT": "activities",
+    "LEADERSHIP AND INVOLVEMENT": "activities",
+    "INTERESTS": "activities",
+    "HOBBIES": "activities",
     "SUMMARY": "summary",
     "PROFILE": "summary",
     "OBJECTIVE": "summary",
@@ -250,6 +289,35 @@ CLAIM_TYPE_PATTERNS = (
 # Claim kinds that code alone cannot confirm or refute. Verification records
 # them as explicitly unverifiable instead of pretending they were checked.
 UNVERIFIABLE_KINDS = frozenset({"usage", "award", "collaboration", "deployment", "metric"})
+
+# Claim kinds that come from non-project resume sections (education,
+# certifications, publications, volunteering, languages, awards, coursework).
+# A repository can never confirm or refute a credential or a publication, so
+# these are always recorded as unverifiable and become interview questions.
+ITEM_CLAIM_KINDS = frozenset({"credential", "publication", "education", "activity", "language", "award", "coursework"})
+
+# Data for tiering non-project items. Tier 1 is a strong external credential,
+# tier 2 is supporting education or a non-peer-reviewed item, tier 3 is
+# context (activities, languages, coursework).
+RECOGNIZED_ISSUERS = (
+    "amazon web services", "aws", "google cloud", "google", "microsoft", "azure", "cisco",
+    "comptia", "project management institute", "pmi", "scrum alliance", "scrum.org",
+    "linux foundation", "cncf", "hashicorp", "oracle", "salesforce", "red hat", "ec-council",
+    "isc2", "offensive security", "offsec", "isaca", "databricks", "snowflake", "meta", "ibm",
+    "adobe", "autodesk", "vmware", "axelos", "peoplecert", "itil", "kubernetes",
+)
+# Words that mark a credential as an assessed certification or licence. A bare
+# "certificate" or "credential" can be a course-completion record, so those
+# lines only reach tier 1 when the issuer is recognised (see tier_for).
+CERTIFICATION_WORDS = ("certified", "certification", "license", "licensed")
+PEER_REVIEWED_VENUE_WORDS = (
+    "journal", "transactions", "proceedings", "conference", "symposium", "ieee", "acm", "springer",
+    "elsevier", "doi", "issn", "isbn", "patent",
+)
+DEGREE_WORDS = (
+    "bachelor", "master", "b.tech", "btech", "b.sc", "bsc", "b.a.", "ba ", "b.e.", "be ",
+    "m.sc", "msc", "m.tech", "mtech", "mba", "ph.d", "phd", "doctorate", "associate", "diploma", "degree",
+)
 
 
 def _load_aliases() -> dict:

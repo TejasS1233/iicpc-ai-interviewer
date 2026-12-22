@@ -18,7 +18,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from ..ingest.lexicon import LANGUAGES, TECHNOLOGIES, UNVERIFIABLE_KINDS, form_in
+from ..ingest.lexicon import ITEM_CLAIM_KINDS, LANGUAGES, TECHNOLOGIES, UNVERIFIABLE_KINDS, form_in
 from .build import BuildFacts
 from .repo import RepoFacts
 from .resume import Claim
@@ -396,9 +396,38 @@ def _check_languages(repo: RepoFacts, claim: Claim) -> list[Check]:
     return checks
 
 
+ITEM_KIND_LABELS = {
+    "credential": "Claims a certification, licence or credential",
+    "publication": "Claims a publication, paper or talk",
+    "education": "Claims an educational qualification",
+    "activity": "Claims a volunteer, leadership or extracurricular role",
+    "language": "Claims a spoken language",
+    "coursework": "Claims coursework or training",
+}
+ITEM_KIND_DETAILS = {
+    "credential": "A repository cannot hold or confirm a certification record, so it is recorded as unverifiable and asked about in the interview.",
+    "publication": "A repository cannot confirm authorship or peer review of a publication, so it is recorded as unverifiable and asked about in the interview.",
+    "education": "A repository cannot confirm a degree or enrolment, so it is recorded as unverifiable and asked about in the interview.",
+    "activity": "A repository cannot confirm volunteering or leadership, so it is recorded as unverifiable and asked about in the interview.",
+    "language": "A repository cannot confirm spoken-language ability, so it is recorded as unverifiable and asked about in the interview.",
+    "coursework": "A repository cannot confirm coursework or training, so it is recorded as unverifiable and asked about in the interview.",
+}
+
+
 def _check_unverifiable_kinds(repo: RepoFacts, claim: Claim) -> list[Check]:
     """D1: name claims that code alone cannot confirm or refute."""
     kind = claim.kind
+    if kind in ITEM_CLAIM_KINDS:
+        evidence = [{"type": "resume", "quote": claim.quote}] if claim.quote else []
+        return [
+            Check(
+                kind,
+                ITEM_KIND_LABELS.get(kind, "Non-project resume item"),
+                UNVERIFIABLE,
+                ITEM_KIND_DETAILS.get(kind, "This item cannot be confirmed from code."),
+                evidence,
+            )
+        ]
     if kind not in UNVERIFIABLE_KINDS:
         return []
     labels = {
@@ -673,6 +702,26 @@ def _check_build(repo: RepoFacts, claim: Claim, build: BuildFacts | None) -> lis
 def verify_claim(
     repo: RepoFacts | None, claim: Claim, candidate_name: str, build: BuildFacts | None = None
 ) -> ClaimVerdict:
+    if claim.kind in ITEM_CLAIM_KINDS:
+        # A credential, publication, degree or activity is never a project
+        # claim: code can neither confirm nor contradict it. It stays
+        # unverifiable even if a repository happens to be attached.
+        evidence = [{"type": "resume", "quote": claim.quote}] if claim.quote else []
+        detail = ITEM_KIND_DETAILS.get(claim.kind, "This item cannot be confirmed from code.")
+        check = Check(
+            claim.kind,
+            ITEM_KIND_LABELS.get(claim.kind, "Non-project resume item"),
+            UNVERIFIABLE,
+            detail,
+            evidence,
+        )
+        return ClaimVerdict(
+            claim=claim,
+            status=UNVERIFIABLE,
+            evidence=evidence,
+            checks=[check],
+            explanation=detail,
+        )
     if repo is None:
         return ClaimVerdict(
             claim=claim,

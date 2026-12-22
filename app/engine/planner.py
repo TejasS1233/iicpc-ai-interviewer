@@ -31,16 +31,31 @@ class ProjectContext:
         return None
 
 
-def order_questions(contexts: list[ProjectContext]) -> list[Probe]:
+def order_questions(contexts: list[ProjectContext], extras: list[Probe] | None = None) -> list[Probe]:
     """A deterministic interview script, truncated to the question budget.
 
     The narrative is fixed: what the work is, how it works, what the candidate
     personally did, then the decisions, the tests, the adaptation, and the job
     link. Slots are filled greedily but every area gets its turn before the
     budget runs out.
+
+    ``extras`` are resume-only probes for tiered non-project items (a
+    certification, a publication, a degree). They never displace the core
+    project narrative: when the budget is full, at most one high-tier item
+    probe takes the last slot; when there are spare slots (or no projects at
+    all) several item probes are asked.
     """
+    extras = [probe for probe in (extras or []) if probe is not None]
     if not contexts:
-        return []
+        script: list[Probe] = []
+        for probe in extras:
+            if len(script) >= MAX_QUESTIONS:
+                break
+            if probe.asked:
+                continue
+            probe.asked = True
+            _add(script, probe)
+        return script
     primary = contexts[0]
     secondary = contexts[1] if len(contexts) > 1 else None
 
@@ -68,6 +83,30 @@ def order_questions(contexts: list[ProjectContext]) -> list[Probe]:
     take(secondary, "why")
     take(secondary, "tests")
 
+    # Reserve room for tiered non-project items. A full script gives one slot
+    # to the best credential/publication; a script with spare slots naturally
+    # has room for more below.
+    qualifying = [
+        probe
+        for probe in extras
+        if not probe.asked
+        and not probe.key.startswith("job_")
+        and any(tag in ("tier1", "tier2") for tag in probe.tags)
+    ]
+    if qualifying:
+        if len(script) >= MAX_QUESTIONS:
+            reserved = qualifying[:1]
+            while script and len(script) > MAX_QUESTIONS - len(reserved):
+                script.pop()
+        else:
+            reserved = qualifying[:2]
+            reserved = reserved[: max(0, MAX_QUESTIONS - len(script))]
+        for probe in reserved:
+            if probe.asked:
+                continue
+            probe.asked = True
+            _add(script, probe)
+
     # Any remaining probe, in repo order, fills the rest of the budget.
     for context in contexts:
         for probe in context.probes:
@@ -77,6 +116,13 @@ def order_questions(contexts: list[ProjectContext]) -> list[Probe]:
                 continue
             probe.asked = True
             _add(script, probe)
+    for probe in extras:
+        if len(script) >= MAX_QUESTIONS:
+            break
+        if probe.asked:
+            continue
+        probe.asked = True
+        _add(script, probe)
     return script[:MAX_QUESTIONS]
 
 
@@ -89,12 +135,32 @@ def _add(script: list[Probe], probe: Probe | None) -> None:
     script.append(probe)
 
 
-def plan_for_brief(contexts: list[ProjectContext]) -> list[dict]:
+def plan_for_brief(contexts: list[ProjectContext], extras: list[Probe] | None = None) -> list[dict]:
     """The four-area plan, phrased around this candidate's actual projects."""
     plan: list[dict] = []
     primary = contexts[0] if contexts else None
     secondary = contexts[1] if len(contexts) > 1 else None
     if primary is None:
+        if extras:
+            name = extras[0].project
+            return [
+                {
+                    "area": "understanding",
+                    "focus": "Start with what %s is; it comes from the resume and has no repository to cite." % name,
+                },
+                {
+                    "area": "ownership",
+                    "focus": "Ask what the candidate personally did for %s and compare with the resume claim." % name,
+                },
+                {
+                    "area": "design_reasoning",
+                    "focus": "Ask why %s was done that way and what alternatives were rejected." % name,
+                },
+                {
+                    "area": "job_fit",
+                    "focus": "Connect %s to the job's requirements." % name,
+                },
+            ]
         return [
             {"area": "understanding", "focus": "Ask what the project does and how it works."},
             {"area": "ownership", "focus": "Ask which parts the candidate wrote and compare with the history."},

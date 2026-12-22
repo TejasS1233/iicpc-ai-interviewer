@@ -29,7 +29,8 @@ import zipfile
 from dataclasses import dataclass, field
 
 from ..engine.util import normalize_ws
-from . import pdf
+from . import items as items_mod
+from . import names, pdf, quality, split
 from .lexicon import CLAIM_TYPE_PATTERNS, LANGUAGES, SECTION_ALIASES, TECHNOLOGIES, form_in
 
 SCHEMA_VERSION = 2
@@ -118,13 +119,14 @@ class ResumeProject:
     confidence: float = 1.0
     locator: Locator | None = None
     technologies: tuple[str, ...] = ()
+    tier: int = 0
 
     def text(self) -> str:
         parts = [self.name, self.descriptor] + [claim.text for claim in self.claims]
         return " ".join(part for part in parts if part)
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "id": self.id,
             "name": self.name,
             "url": self.url,
@@ -136,6 +138,9 @@ class ResumeProject:
             "technologies": list(self.technologies),
             "claims": [claim.to_dict() for claim in self.claims],
         }
+        if self.tier:
+            payload["tier"] = self.tier
+        return payload
 
 
 @dataclass
@@ -155,6 +160,7 @@ class ResumeDoc:
     reviewed: bool = False
     review: dict = field(default_factory=dict)
     experiences: list[ResumeProject] = field(default_factory=list)
+    items: list[ResumeProject] = field(default_factory=list)
 
     def project_for_url(self, url: str) -> ResumeProject | None:
         from .repository import normalize_repo_url
@@ -184,6 +190,7 @@ class ResumeDoc:
             "needs_confirmation": list(self.needs_confirmation),
             "projects": [project.to_dict() for project in self.projects],
             "experiences": [project.to_dict() for project in self.experiences],
+            "items": [item.to_dict() for item in self.items],
         }
 
 
@@ -213,8 +220,30 @@ def _text_lines(raw: str) -> list[SourceLine]:
     return [SourceLine(text=line, number=index + 1) for index, line in enumerate(normalised.split("\n"))]
 
 
-def _pdf_lines(path: str) -> tuple[list[SourceLine], list[str]]:
+def _pdf_lines(path: str, pages=None) -> tuple[list[SourceLine], list[str]]:
     extracted = pdf.extract(path)
+    selected = extracted.lines
+    warnings = list(extracted.warnings)
+    if pages is not None:
+        wanted = set(split.parse_page_spec(pages, extracted.pages))
+        selected = [item for item in selected if item.page in wanted]
+        groups: dict[int, list] = {}
+        for item in selected:
+            groups.setdefault(item.page, []).append(item)
+        distinct: list[str] = []
+        for number in sorted(groups):
+            identity = split.page_identity(groups[number])
+            if identity and identity not in distinct and not any(split._same_person(identity, seen) for seen in distinct):
+                distinct.append(identity)
+        if len(distinct) > 1:
+            warnings.append(
+                "the selected pages appear to contain more than one candidate name (%s); check that the page range covers one resume"
+                % ", ".join(distinct[:4])
+            )
+    else:
+        plan = split.detect(extracted)
+        if plan.status in ("multiple", "unsure"):
+            raise split.NeedsPageRange(split.message_for(plan), plan=plan, page_count=extracted.pages)
     lines = [
         SourceLine(
             text=item.text,
@@ -225,13 +254,20 @@ def _pdf_lines(path: str) -> tuple[list[SourceLine], list[str]]:
             size=item.size,
             bold=item.bold,
         )
-        for index, item in enumerate(extracted.lines)
+        for index, item in enumerate(selected)
     ]
-    return lines, list(extracted.warnings)
+    return lines, warnings
 
 
 def _docx_lines(path: str) -> tuple[list[SourceLine], list[str]]:
-    """Read paragraphs and table rows from a .docx file with the standard library."""
+    """Read paragraphs, table rows, text boxes and fields from a .docx.
+
+    Word templates commonly place the header, contact details and even whole
+    sections in text boxes. Office writes each text box twice inside
+    ``mc:AlternateContent`` (a ``Choice`` and a ``Fallback``); only the Choice
+    branch is read so the text is not doubled. Complex fields contribute their
+    displayed result runs; instruction text (``w:instrText``) is ignored.
+    """
     warnings: list[str] = []
     try:
         with zipfile.ZipFile(path) as archive:
@@ -242,58 +278,123 @@ def _docx_lines(path: str) -> tuple[list[SourceLine], list[str]]:
     except (OSError, zipfile.BadZipFile) as error:
         raise ValueError("the DOCX could not be read: %s" % error) from error
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    mc = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
     try:
         root = ET.fromstring(payload)
     except ET.ParseError as error:
         raise ValueError("the DOCX document.xml is malformed: %s" % error) from error
 
-    def paragraph_text(paragraph) -> tuple[str, bool]:
-        parts: list[str] = []
-        for node in paragraph.iter():
-            if node.tag == ns + "t" and node.text:
-                parts.append(node.text)
-            elif node.tag == ns + "tab":
-                parts.append(" ")
-            elif node.tag in (ns + "br", ns + "cr"):
-                parts.append(" ")
+    def choice_children(element):
+        for child in list(element):
+            if child.tag == mc + "AlternateContent":
+                branch = child.find(mc + "Choice")
+                if branch is None:
+                    branch = child.find(mc + "Fallback")
+                if branch is not None:
+                    yield from choice_children(branch)
+                continue
+            yield child
+
+    def segments(element):
+        for child in choice_children(element):
+            tag = child.tag
+            if tag == ns + "txbxContent":
+                yield ("box", child)
+            elif tag == ns + "t":
+                if child.text:
+                    yield ("text", child.text)
+            elif tag in (ns + "tab", ns + "br", ns + "cr"):
+                yield ("text", " ")
+            elif tag == ns + "noBreakHyphen":
+                yield ("text", "-")
+            elif tag in (ns + "instrText", ns + "delText", ns + "pPr", ns + "rPr"):
+                continue
+            else:
+                yield from segments(child)
+
+    def heading_of(paragraph) -> bool:
         style = paragraph.find("./%spPr/%spStyle" % (ns, ns))
-        style_name = ""
-        if style is not None:
-            style_name = style.get(ns + "val", "")
-        heading = style_name.lower().startswith("heading") or style_name.lower() == "title"
-        return normalize_ws("".join(parts)), heading
+        style_name = style.get(ns + "val", "") if style is not None else ""
+        return style_name.lower().startswith("heading") or style_name.lower() == "title"
+
+    def paragraph_texts(paragraph) -> list[str]:
+        texts: list[str] = []
+        buffer: list[str] = []
+
+        def flush() -> None:
+            text = normalize_ws("".join(buffer))
+            if text:
+                texts.append(text)
+            buffer.clear()
+
+        for kind, value in segments(paragraph):
+            if kind == "text":
+                buffer.append(value)
+            else:
+                flush()
+                texts.extend(box_texts(value))
+        flush()
+        return texts
+
+    def box_texts(box) -> list[str]:
+        texts: list[str] = []
+        for kind, value in blocks(box):
+            if kind == "p":
+                texts.extend(paragraph_texts(value))
+        return texts
+
+    def blocks(container):
+        for child in choice_children(container):
+            tag = child.tag
+            if tag == ns + "p":
+                yield ("p", child)
+            elif tag == ns + "tbl":
+                yield ("tbl", child)
+            elif tag == ns + "sdt":
+                content = child.find(ns + "sdtContent")
+                if content is not None:
+                    yield from blocks(content)
+            elif tag == ns + "customXml":
+                yield from blocks(child)
+
+    def table_texts(table) -> list[str]:
+        texts: list[str] = []
+        for row in table.findall("./%str" % ns):
+            cells: list[str] = []
+            for cell in row.findall("./%stc" % ns):
+                parts: list[str] = []
+                for kind, value in blocks(cell):
+                    if kind == "p":
+                        parts.extend(paragraph_texts(value))
+                cell_text = normalize_ws(" ".join(part for part in parts if part))
+                if cell_text:
+                    cells.append(cell_text)
+            if cells:
+                texts.append(" | ".join(cells))
+        return texts
 
     lines: list[SourceLine] = []
     body = root.find("./%sbody" % ns)
     if body is None:
         return lines, ["the DOCX has no body"]
-    for child in list(body):
-        if child.tag == ns + "p":
-            text, heading = paragraph_text(child)
-            if text:
-                lines.append(
-                    SourceLine(text=text, number=len(lines) + 1, bold=True if heading else None)
-                )
-        elif child.tag == ns + "tbl":
-            for row in child.findall("./%str" % ns):
-                cells: list[str] = []
-                for cell in row.findall("./%stc" % ns):
-                    cell_parts = [paragraph_text(item)[0] for item in cell.findall("./%sp" % ns)]
-                    value = normalize_ws(" ".join(part for part in cell_parts if part))
-                    if value:
-                        cells.append(value)
-                if cells:
-                    lines.append(SourceLine(text=" | ".join(cells), number=len(lines) + 1))
+    for kind, value in blocks(body):
+        if kind == "p":
+            heading = heading_of(value)
+            for text in paragraph_texts(value):
+                lines.append(SourceLine(text=text, number=len(lines) + 1, bold=True if heading else None))
+        elif kind == "tbl":
+            for text in table_texts(value):
+                lines.append(SourceLine(text=text, number=len(lines) + 1))
     if not lines:
         warnings.append("the DOCX contains no readable text")
     return lines, warnings
 
 
-def parse(path, review_path=None) -> ResumeDoc:
+def parse(path, review_path=None, pages=None) -> ResumeDoc:
     path = os.fspath(path)
     lower = path.lower()
     if lower.endswith(".pdf"):
-        lines, warnings = _pdf_lines(path)
+        lines, warnings = _pdf_lines(path, pages=pages)
         doc = _parse_lines(lines, source="pdf", warnings=warnings)
     elif lower.endswith(".docx"):
         lines, warnings = _docx_lines(path)
@@ -309,7 +410,7 @@ def parse(path, review_path=None) -> ResumeDoc:
     return doc
 
 
-def parse_with_fallback(text_path, pdf_path=None, review_path=None, docx_path=None) -> ResumeDoc:
+def parse_with_fallback(text_path, pdf_path=None, review_path=None, docx_path=None, pages=None) -> ResumeDoc:
     """Prefer the text the harness supplies, and fall back to the PDF.
 
     The two files describe the same document. When both are readable the text
@@ -327,7 +428,9 @@ def parse_with_fallback(text_path, pdf_path=None, review_path=None, docx_path=No
     if text_doc is not None and (text_doc.projects or text_doc.name):
         if pdf_path and os.path.exists(pdf_path):
             try:
-                pdf_doc = parse(pdf_path, review_path=None)
+                pdf_doc = parse(pdf_path, review_path=None, pages=pages)
+            except split.NeedsPageRange:
+                pdf_doc = None
             except (OSError, ValueError):
                 pdf_doc = None
             if pdf_doc is not None and pdf_doc.projects:
@@ -339,7 +442,9 @@ def parse_with_fallback(text_path, pdf_path=None, review_path=None, docx_path=No
         return text_doc
     if pdf_path and os.path.exists(pdf_path):
         try:
-            doc = parse(pdf_path, review_path=review_path)
+            doc = parse(pdf_path, review_path=review_path, pages=pages)
+        except split.NeedsPageRange:
+            raise
         except ValueError:
             doc = None
         if doc is not None:
@@ -368,6 +473,7 @@ def _default_review_path(path: str) -> str | None:
 # -------------------------------------------------------------------- parser
 def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> ResumeDoc:
     raw_text = "\n".join(line.text for line in lines)
+    lines = quality.clean_lines(lines, warnings)
     name, contact = _identity(lines)
     body_size = _body_size(lines)
     sections, headings = _sectionise(lines, source, body_size)
@@ -385,6 +491,7 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
     # Deduplicate by name, keeping the first. A resume sometimes repeats a heading.
     projects = _dedupe(projects, warnings)
     experiences = _dedupe(experiences, warnings)
+    items = items_mod.build_items(sections, warnings)
     skills = _skills(sections.get("skills", []))
     links = tuple(_unique(match.group(0).rstrip(".,;") for line in lines for match in [URL.search(line.text)] if match))
     # A resume is untrusted text. Text addressed to a model is recorded in the
@@ -396,7 +503,18 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
             "prompt-injection text was found in the resume at line %d (%s): %s"
             % (finding.start_line, finding.kind, finding.quote[:80])
         )
-    confidence, needs = _confidence(projects + experiences, lines, source, warnings)
+    template_doc = any("unfilled template" in warning for warning in warnings)
+    confidence, needs = _confidence(
+        projects + experiences,
+        lines,
+        source,
+        warnings,
+        name=name,
+        items=items,
+        template=template_doc,
+    )
+    if not name:
+        warnings.append("no candidate name was found in the resume header")
     doc = ResumeDoc(
         name=name,
         contact=contact,
@@ -410,6 +528,7 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
         skills=skills,
         links=links,
         experiences=experiences,
+        items=items,
     )
     return doc
 
@@ -438,23 +557,43 @@ def _dedupe(entries: list[ResumeProject], warnings: list[str]) -> list[ResumePro
 
 
 def _identity(lines: list[SourceLine]) -> tuple[str, str]:
+    """The candidate name and contact line from the document header.
+
+    A name may share its line with an email address, a phone number or a
+    template label ("Sample Resume 2"). It may also be split across two DOCX
+    paragraphs ("NANCY" then "NORTHWESTERN"). Template names, locations, job
+    titles and placeholder lines never become the name.
+    """
     name = ""
     contact = ""
-    for line in lines:
-        text = normalize_ws(line.text.lstrip("# "))
-        if not text:
-            continue
+    visible = [
+        (index, normalize_ws(line.text.lstrip("# ").replace("\u00a0", " ")))
+        for index, line in enumerate(lines)
+    ]
+    visible = [(index, text) for index, text in visible if text]
+    # The name lives in the header. Stop at the first section heading so a job
+    # title or employer deep in the document is never promoted to a name.
+    for position, (index, text) in enumerate(visible[:14]):
         if not name:
-            if EMAIL.search(text) or URL.search(text) or _looks_like_phone(text):
-                continue
-            if _heading_key(text) in SECTION_ALIASES:
-                continue
+            if _heading_alias(text) is not None or _heading_key(text) in SECTION_ALIASES:
+                break
             if text.lower().strip(".: ") in RESUME_WORDS:
                 continue
-            if len(text.split()) <= 8:
-                name = text.strip("*_ ")
+            candidate = names.candidate_name(text)
+            if not candidate:
+                if not contact and names.looks_like_contact(text):
+                    contact = text
+                continue
+            name = candidate
+            if not contact and names.looks_like_contact(text):
+                contact = text
+            if position + 1 < len(visible):
+                following = visible[position + 1][1]
+                combined = names.combine_name_lines(name, following)
+                if combined:
+                    name = combined
             continue
-        if EMAIL.search(text) or URL.search(text) or _looks_like_phone(text):
+        if not contact and names.looks_like_contact(text):
             contact = text
             break
     return name, contact
@@ -475,29 +614,140 @@ def _body_size(lines: list[SourceLine]) -> float | None:
     return ordered[len(ordered) // 2]
 
 
+_ALIAS_KEYS = tuple(sorted(SECTION_ALIASES, key=len, reverse=True))
+_TITLE_COLON = re.compile(r"^(?P<head>[A-Za-z][A-Za-z &/,\-]{2,40}?):\s*(?P<rest>\S.*)$")
+
+
+def _split_inline_heading(text: str) -> tuple[str, str, str] | None:
+    """Recognise a heading glued to the first line of its section.
+
+    PDF exports lose the space or newline between a heading and the text that
+    follows it ("EDUCATION:The Pennsylvania State University",
+    "SKILLSArcGIS, Tableau"). A line is split only when it begins with a known
+    all-caps section alias and is followed by a colon, whitespace and an
+    uppercase/digit/bullet, or directly by an uppercase letter. Returns
+    ``(section, heading_text, remainder)`` or ``None``.
+    """
+    stripped = text.strip().strip("#").strip()
+    if not stripped or len(stripped) < 4:
+        return None
+    for key in _ALIAS_KEYS:
+        if not stripped.startswith(key):
+            continue
+        rest = stripped[len(key):]
+        if not rest:
+            continue
+        if rest[0] in ":|":
+            remainder = rest[1:].strip()
+            if remainder:
+                return SECTION_ALIASES[key], key, remainder
+            continue
+        if rest[0].isspace():
+            remainder = rest.strip()
+            if remainder and (remainder[0].isupper() or remainder[0].isdigit() or BULLET.match(remainder)):
+                return SECTION_ALIASES[key], key, remainder
+            continue
+        if rest[0].isupper() and len(rest) > 1 and (rest[1].islower() or rest[1].isdigit()):
+            return SECTION_ALIASES[key], key, rest.strip()
+    match = _TITLE_COLON.match(stripped)
+    if match is not None:
+        alias = _heading_alias(match.group("head"))
+        if alias is not None:
+            remainder = match.group("rest").strip()
+            if remainder:
+                return alias, match.group("head").strip(), remainder
+    return None
+
+
+def _merged_heading(lines: list[SourceLine], index: int) -> tuple[SourceLine, int] | None:
+    """Join a heading that a narrow text box split over two lines."""
+    text = lines[index].text.strip()
+    if not text or index + 1 >= len(lines):
+        return None
+    following = lines[index + 1].text.strip()
+    if not following or len(following) > 40 or _heading_alias(text) is not None:
+        return None
+    if _heading_alias(text + " " + following) is None:
+        return None
+    combined = SourceLine(
+        text=text + " " + following,
+        number=lines[index].number,
+        page=lines[index].page,
+        x=lines[index].x,
+        y=lines[index].y,
+        size=lines[index].size,
+        bold=lines[index].bold,
+    )
+    return combined, index + 2
+
+
 def _sectionise(
     lines: list[SourceLine], source: str, body_size: float | None
 ) -> tuple[dict[str, list[SourceLine]], list[SourceLine]]:
     sections: dict[str, list[SourceLine]] = {}
     headings: list[SourceLine] = []
     current: str | None = None
-    for index, line in enumerate(lines):
+    index = 0
+    while index < len(lines):
+        line = lines[index]
         text = line.text.strip()
         if not text:
             if current is not None:
                 sections[current].append(line)
+            index += 1
+            continue
+        merged = _merged_heading(lines, index)
+        if merged is not None:
+            merged_line, next_index = merged
+            alias = _heading_alias(merged_line.text)
+            headings.append(merged_line)
+            current = alias
+            sections.setdefault(current, [])
+            index = next_index
             continue
         alias = _heading_alias(text)
         if alias is not None:
             headings.append(line)
             current = alias
             sections.setdefault(current, [])
+            index += 1
+            continue
+        inline = _split_inline_heading(text)
+        if inline is not None:
+            alias, heading_text, remainder = inline
+            headings.append(
+                SourceLine(
+                    text=heading_text,
+                    number=line.number,
+                    page=line.page,
+                    x=line.x,
+                    y=line.y,
+                    size=line.size,
+                    bold=line.bold,
+                )
+            )
+            current = alias
+            sections.setdefault(current, [])
+            sections[current].append(
+                SourceLine(
+                    text=remainder,
+                    number=line.number,
+                    page=line.page,
+                    x=line.x,
+                    y=line.y,
+                    size=line.size,
+                    bold=line.bold,
+                )
+            )
+            index += 1
             continue
         if _unknown_heading(text, source, body_size, line, lines, index):
             current = None
+            index += 1
             continue
         if current is not None:
             sections[current].append(line)
+        index += 1
     return sections, headings
 
 
@@ -927,10 +1177,39 @@ def _skills(lines: list[SourceLine]) -> tuple[str, ...]:
 
 
 def _confidence(
-    projects: list[ResumeProject], lines: list[SourceLine], source: str, warnings: list[str]
+    projects: list[ResumeProject],
+    lines: list[SourceLine],
+    source: str,
+    warnings: list[str],
+    name: str = "",
+    items: list[ResumeProject] | None = None,
+    template: bool = False,
 ) -> tuple[float, list[dict]]:
     needs: list[dict] = []
-    if not projects:
+    items = items or []
+    if template:
+        needs.append(
+            {
+                "level": "document",
+                "id": "document",
+                "field": "template",
+                "value": "",
+                "confidence": 0.0,
+                "reason": "Many unfilled template lines were removed; confirm this is the candidate's real resume.",
+            }
+        )
+    if not name:
+        needs.append(
+            {
+                "level": "document",
+                "id": "document",
+                "field": "name",
+                "value": "",
+                "confidence": 0.0,
+                "reason": "No candidate name was found in the header; confirm the candidate's name.",
+            }
+        )
+    if not projects and not items:
         needs.append(
             {
                 "level": "document",
@@ -938,7 +1217,7 @@ def _confidence(
                 "field": "projects",
                 "value": "",
                 "confidence": 0.0,
-                "reason": "No project or experience entry was extracted.",
+                "reason": "No project, experience, education or credential entry was extracted.",
             }
         )
     for project in projects:
@@ -988,10 +1267,18 @@ def _confidence(
                 "reason": "A two-column layout was detected; confirm the reading order.",
             }
         )
-    confidences = [project.confidence for project in projects] or [0.0]
+    confidences = [project.confidence for project in projects] + [
+        item.confidence for item in items
+    ] or [0.0]
     confidence = round(sum(confidences) / len(confidences), 3)
     if not lines:
         confidence = 0.0
+    if template:
+        # A partially filled template is not a trustworthy source until a
+        # human confirms it, however many sections happened to parse.
+        confidence = min(confidence, 0.25)
+    elif not name:
+        confidence = min(confidence, 0.5)
     needs.sort(key=lambda item: (item["confidence"], item["id"], item["field"]))
     return confidence, needs
 

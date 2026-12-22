@@ -8,9 +8,10 @@ tell a heading from a bullet from a two-column sidebar instead of guessing from
 capital letters.
 
 It is deliberately a *reader*, not a renderer. It supports the common text
-operators (``Tj``, ``TJ``, ``'``, ``"``), Flate-compressed streams, WinAnsi and
-simple ToUnicode maps. Anything it cannot decode is reported in ``warnings``;
-it never invents characters or silently drops a page.
+operators (``Tj``, ``TJ``, ``'``, ``"``), Flate-compressed streams, WinAnsi,
+single-byte ToUnicode maps and two-byte Type0/Identity-H CMaps with CID
+``/W`` widths. Anything it cannot decode is reported in ``warnings``; it never
+invents characters or silently drops a page.
 
 The public surface is small:
 
@@ -227,7 +228,7 @@ class _Document:
                 height = abs(float(media.group(4)) - float(media.group(2)))
             except ValueError:
                 pass
-        fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]] = {}
+        fonts: dict[str, _Font] = {}
         resources = re.search(rb"/Resources\s*(?:(\d+)\s+\d+\s+R|<<(.*?)>>)", body, re.DOTALL)
         if resources is not None:
             block = self.objects.get(int(resources.group(1)), b"") if resources.group(1) else (resources.group(2) or b"")
@@ -243,8 +244,8 @@ class _Document:
                     contents.append(self.objects.get(int(reference.group(1)), b""))
         return _Page(number=number, width=width, height=height, contents=contents, fonts=fonts)
 
-    def _fonts(self, resources: bytes) -> dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]:
-        fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]] = {}
+    def _fonts(self, resources: bytes) -> dict[str, "_Font"]:
+        fonts: dict[str, _Font] = {}
         block = re.search(rb"/Font\s*(?:(\d+)\s+\d+\s+R|<<(.*?)>>)", resources, re.DOTALL)
         if block is None:
             return fonts
@@ -259,7 +260,7 @@ class _Document:
             fonts[name] = self._font(font)
         return fonts
 
-    def _font(self, body: bytes) -> tuple[str, dict[int, str], bool, dict[int, float]]:
+    def _font(self, body: bytes) -> "_Font":
         bold = b"Bold" in body or b"bold" in body
         base = re.search(rb"/BaseFont\s*/([A-Za-z0-9_.+-]+)", body)
         base_name = base.group(1) if base is not None else b""
@@ -281,13 +282,79 @@ class _Document:
                     widths[start + offset] = float(value) / 1000.0
                 except ValueError:
                     pass
+        widths.update(self._cid_widths(body))
+        code_bytes = 2 if re.search(rb"/Subtype\s*/Type0\b", body) else 1
         cmap: dict[int, str] = {}
         unicode_ref = re.search(rb"/ToUnicode\s+(\d+)\s+\d+\s+R", body)
         if unicode_ref is not None:
             stream = self.objects.get(int(unicode_ref.group(1)))
             if stream:
-                cmap = _parse_cmap(stream)
-        return encoding, cmap, bold, widths
+                cmap, codespace = _parse_cmap_with_codespace(stream)
+                if codespace:
+                    code_bytes = codespace
+        if cmap and max(cmap) > 0xFF:
+            code_bytes = 2
+        if encoding in ("icon", "symbol"):
+            code_bytes = 1
+        return _Font(encoding=encoding, cmap=cmap, bold=bold, widths=widths, code_bytes=code_bytes)
+
+    def _cid_widths(self, body: bytes) -> dict[int, float]:
+        """Widths from a Type0 font's ``/W`` array, in text-space units."""
+        match = re.search(rb"/W\s*(?:(\d+)\s+\d+\s+R|\[(.*?)\])", body, re.DOTALL)
+        if match is None:
+            return {}
+        raw = self.objects.get(int(match.group(1)), b"") if match.group(1) else (match.group(2) or b"")
+        tokens = re.findall(rb"\[|\]|[+-]?(?:\d+\.?\d*|\.\d+)", raw)
+        widths: dict[int, float] = {}
+        index = 0
+        while index < len(tokens):
+            token = tokens[index]
+            if token in (b"[", b"]"):
+                index += 1
+                continue
+            try:
+                first = int(float(token))
+            except ValueError:
+                index += 1
+                continue
+            if index + 1 < len(tokens) and tokens[index + 1] == b"[":
+                code = first
+                index += 2
+                while index < len(tokens) and tokens[index] != b"]":
+                    try:
+                        widths[code] = float(tokens[index]) / 1000.0
+                    except ValueError:
+                        pass
+                    code += 1
+                    index += 1
+                index += 1
+                continue
+            if index + 2 < len(tokens):
+                try:
+                    last = int(float(tokens[index + 1]))
+                    value = float(tokens[index + 2]) / 1000.0
+                except ValueError:
+                    index += 1
+                    continue
+                if 0 <= last - first <= 65535:
+                    for code in range(first, last + 1):
+                        widths[code] = value
+                index += 3
+                continue
+            break
+        return widths
+
+
+@dataclass(frozen=True)
+class _Font:
+    encoding: str = "cp1252"
+    cmap: dict[int, str] = field(default_factory=dict)
+    bold: bool = False
+    widths: dict[int, float] = field(default_factory=dict)
+    code_bytes: int = 1
+
+
+_DEFAULT_FONT = _Font()
 
 
 @dataclass
@@ -296,7 +363,7 @@ class _Page:
     width: float
     height: float
     contents: list[bytes]
-    fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]
+    fonts: dict[str, _Font]
 
 
 def _decode_stream(dictionary: bytes, stream: bytes) -> bytes:
@@ -316,7 +383,29 @@ def _is_type(body: bytes, name: bytes) -> bool:
 
 
 def _parse_cmap(stream: bytes) -> dict[int, str]:
+    return _parse_cmap_with_codespace(stream)[0]
+
+
+def _parse_cmap_with_codespace(stream: bytes) -> tuple[dict[int, str], int]:
+    """Return the code-to-text map and the width of a source code in bytes.
+
+    A ToUnicode CMap declares its source codes in ``codespacerange``. For a
+    Type0 font that is usually ``<0000> <FFFF>`` (two bytes per code); for a
+    simple font it is ``<00> <FF>``. The codespace is authoritative because a
+    partial map can have keys below 256 even when the content stream still
+    writes two bytes per glyph.
+    """
     mapping: dict[int, str] = {}
+    code_bytes = 0
+    for block in re.finditer(rb"begincodespacerange(.*?)endcodespacerange", stream, re.DOTALL):
+        for low, high in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block.group(1)):
+            if len(low) == len(high) and len(low) in (2, 4):
+                width = len(low) // 2
+                if code_bytes == 0:
+                    code_bytes = width
+                elif code_bytes != width:
+                    code_bytes = 0  # mixed codespace: do not guess
+                    break
     for block in re.finditer(rb"beginbfchar(.*?)endbfchar", stream, re.DOTALL):
         for source, target in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block.group(1)):
             key = int(source, 16)
@@ -331,7 +420,7 @@ def _parse_cmap(stream: bytes) -> dict[int, str]:
             start = int(low, 16)
             for offset, item in enumerate(re.findall(rb"<([0-9A-Fa-f]+)>", array)):
                 mapping[start + offset] = _hex_text(item)
-    return mapping
+    return mapping, code_bytes
 
 
 def _hex_text(value: bytes) -> str:
@@ -355,7 +444,7 @@ class _Run:
     y: float
     size: float
     bold: bool
-    widths: dict[int, float] = field(default_factory=dict)
+    width: float = 0.0
 
 
 @dataclass
@@ -373,7 +462,7 @@ class _State:
     run_y: float = 0.0
     run_size: float = 10.0
     run_bold: bool = False
-    run_widths: dict[int, float] = field(default_factory=dict)
+    run_width: float = 0.0
     parts: list[str] = field(default_factory=list)
     runs: list[_Run] = field(default_factory=list)
 
@@ -381,20 +470,59 @@ class _State:
         text = "".join(self.parts)
         if text:
             self.runs.append(
-                _Run(text=text, x=self.run_x, y=self.run_y, size=self.run_size, bold=self.run_bold, widths=self.run_widths)
+                _Run(text=text, x=self.run_x, y=self.run_y, size=self.run_size, bold=self.run_bold, width=self.run_width)
             )
         self.parts = []
+        self.run_width = 0.0
 
-    def show(self, text: str) -> None:
-        if not text:
-            return
-        if self.parts and (self.size != self.run_size or self.bold != self.run_bold or self.widths != self.run_widths):
-            self.flush()
+    def _begin(self) -> None:
         if not self.parts:
             self.run_x, self.run_y = self.x, self.y
-            self.run_size, self.run_bold, self.run_widths = self.size, self.bold, self.widths
+            self.run_size, self.run_bold = self.size, self.bold
+            self.run_width = 0.0
+        elif self.size != self.run_size or self.bold != self.run_bold:
+            self.flush()
+            self.run_x, self.run_y = self.x, self.y
+            self.run_size, self.run_bold = self.size, self.bold
+            self.run_width = 0.0
+
+    def show_codes(self, codes: list[tuple[int, str]]) -> None:
+        text = "".join(chunk for _, chunk in codes)
+        if not text:
+            return
+        self._begin()
         self.parts.append(text)
-        self.x += _advance(text, self.size, self.widths)
+        # Advance by the source code's width, not by the Unicode character's
+        # ordinal: a two-byte CID is not its low byte.
+        advance = 0.0
+        for code, chunk in codes:
+            if self.widths and code in self.widths:
+                advance += self.widths[code]
+            else:
+                advance += _default_advance(chunk)
+        advance *= self.size
+        self.run_width += advance
+        self.x += advance
+
+    def show_text(self, text: str) -> None:
+        if not text:
+            return
+        self._begin()
+        self.parts.append(text)
+        advance = _advance(text, self.size)
+        self.run_width += advance
+        self.x += advance
+
+
+def _default_advance(text: str) -> float:
+    char = text[:1] or " "
+    if char == " ":
+        return 0.28
+    if char in "il.,'|!:;":
+        return 0.28
+    if char in "mwMW@%":
+        return 0.82
+    return 0.5
 
 
 def _advance(text: str, size: float, widths: dict[int, float] | None = None) -> float:
@@ -403,14 +531,8 @@ def _advance(text: str, size: float, widths: dict[int, float] | None = None) -> 
         code = ord(char) & 0xFF
         if widths and code in widths:
             total += widths[code]
-        elif char == " ":
-            total += 0.28
-        elif char in "il.,'|!:;":
-            total += 0.28
-        elif char in "mwMW@%":
-            total += 0.82
         else:
-            total += 0.5
+            total += _default_advance(char)
     return total * size
 
 
@@ -423,7 +545,7 @@ def _page_runs(document: _Document, page: _Page) -> list[_Run]:
     return runs
 
 
-def _interpret(content: bytes, fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]) -> list[_Run]:
+def _interpret(content: bytes, fonts: dict[str, _Font]) -> list[_Run]:
     state = _State()
     operands: list[tuple] = []
     for token in _tokenize(content):
@@ -488,49 +610,69 @@ def _number(value) -> float:
     return float(value) if isinstance(value, (int, float)) else 0.0
 
 
-def _show(state: _State, text: str, fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]) -> None:
-    encoding, cmap, bold, widths = fonts.get(state.font, ("cp1252", {}, state.bold, {}))
-    state.bold = bold
-    state.widths = widths
-    state.show(_decode_text(text, encoding, cmap))
+def _show(state: _State, text: str, fonts: dict[str, _Font]) -> None:
+    font = fonts.get(state.font, _DEFAULT_FONT)
+    state.bold = font.bold
+    state.widths = font.widths
+    state.show_codes(_decode_codes(text, font))
 
 
-def _show_array(state: _State, items: list, fonts: dict[str, tuple[str, dict[int, str], bool, dict[int, float]]]) -> None:
-    encoding, cmap, bold, widths = fonts.get(state.font, ("cp1252", {}, state.bold, {}))
-    state.bold = bold
-    state.widths = widths
+def _show_array(state: _State, items: list, fonts: dict[str, _Font]) -> None:
+    font = fonts.get(state.font, _DEFAULT_FONT)
+    state.bold = font.bold
+    state.widths = font.widths
     for item in items:
         if isinstance(item, str):
-            state.show(_decode_text(item, encoding, cmap))
+            state.show_codes(_decode_codes(item, font))
         elif isinstance(item, (int, float)) and item < -120:
-            state.show(" ")
+            state.show_text(" ")
             state.x += -item / 1000.0 * state.size
 
 
-def _decode_text(text: str, encoding: str, cmap: dict[int, str]) -> str:
-    if cmap:
-        out = []
-        for char in text:
-            code = ord(char) & 0xFF
-            if code in cmap:
-                out.append(cmap[code])
-            elif code >= 32 and encoding != "icon":
-                out.append(char)
-        decoded = "".join(out)
+def _decode_codes(text: str, font: _Font) -> list[tuple[int, str]]:
+    """Decode a PDF string into (source code, text) pairs.
+
+    The tokenizer returns raw PDF bytes as latin-1 characters. For a two-byte
+    CID font those pairs of bytes are the character codes, even when the
+    ToUnicode map has small numeric keys, so they must never be treated as two
+    independent single-byte characters.
+    """
+    if font.encoding == "icon":
+        return []
+    data = text.encode("latin-1", "replace")
+    if font.code_bytes == 2:
+        out: list[tuple[int, str]] = []
+        for offset in range(0, len(data) - 1, 2):
+            code = (data[offset] << 8) | data[offset + 1]
+            decoded = font.cmap.get(code)
+            if decoded:
+                out.append((code, decoded))
+        return out
+    out = []
+    for byte in data:
+        char = chr(byte)
+        if font.cmap and byte in font.cmap:
+            decoded = font.cmap[byte]
+        elif font.cmap:
+            decoded = char if byte >= 32 else ""
+        elif font.encoding == "symbol":
+            decoded = _SYMBOL_FALLBACK.get(char, "") if byte < 32 else char
+        elif byte < 32:
+            # Without a ToUnicode map, TeX Type1 fonts use control codes for
+            # ligatures.
+            decoded = _LIGATURE_FALLBACK.get(char, "")
+        else:
+            try:
+                decoded = bytes([byte]).decode(font.encoding, "replace")
+            except LookupError:
+                decoded = char
         if decoded:
-            return decoded
-        if encoding == "icon":
-            return ""
-    if encoding == "icon":
-        return ""
-    if encoding == "symbol":
-        return "".join(_SYMBOL_FALLBACK.get(char, "") if ord(char) < 32 else char for char in text)
-    # Without a ToUnicode map, TeX Type1 fonts use control codes for ligatures.
-    mapped = "".join(_LIGATURE_FALLBACK.get(char, "") if ord(char) < 32 else char for char in text)
-    try:
-        return mapped.encode("latin-1", "replace").decode(encoding, "replace")
-    except (LookupError, UnicodeDecodeError):
-        return mapped
+            out.append((byte, decoded))
+    return out
+
+
+def _decode_text(text: str, encoding: str, cmap: dict[int, str], code_bytes: int = 1) -> str:
+    return "".join(chunk for _, chunk in _decode_codes(text, _Font(encoding=encoding, cmap=cmap, code_bytes=code_bytes)))
 
 
 # Control codes that TeX fonts use for ligatures when no ToUnicode map exists.
@@ -571,7 +713,7 @@ def _layout_page(runs: list[_Run], page: int, width: float) -> tuple[list[PdfLin
         previous = None
         for run in group:
             if previous is not None:
-                gap = run.x - (previous.x + _advance(previous.text, previous.size, previous.widths))
+                gap = run.x - (previous.x + previous.width)
                 if gap > 0.9 and text and not text.endswith(" "):
                     text += " "
             text += run.text

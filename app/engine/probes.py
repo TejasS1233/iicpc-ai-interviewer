@@ -562,6 +562,159 @@ def build_claim_probes(
     return probes
 
 
+ITEM_QUESTION = {
+    "certifications": (
+        "ownership",
+        3,
+        "You list {name} as a certification. Who issued it, what did you have to do to earn it, "
+        "and where have you used it?",
+        ("issued", "issuer", "exam", "course", "training", "learn", "used", "project", "renew", "expire", "valid", "lab"),
+        "Which part of {name} did you actually apply in a project or at work, and what changed as a result?",
+    ),
+    "publications": (
+        "ownership",
+        3,
+        "You list {name} as a publication. What was your contribution, what did it find, and how was "
+        "it reviewed or presented?",
+        ("wrote", "author", "led", "contribution", "review", "peer", "editor", "method", "dataset", "result", "finding", "presented"),
+        "Which claim in {name} was your own work, and how would you check it?",
+    ),
+    "education": (
+        "understanding",
+        2,
+        "You list {name}. Which part of that programme is most relevant to this role, and what did you "
+        "build or study that shows it?",
+        ("coursework", "project", "thesis", "capstone", "learned", "studied", "built", "grade", "gpa", "semester", "relevant"),
+        "Which course or project in {name} was the hardest, and why?",
+    ),
+    "activities": (
+        "ownership",
+        2,
+        "You list {name}. What did you personally do there, and what was the result?",
+        ("led", "organised", "organized", "ran", "built", "managed", "volunteer", "team", "result", "members", "event", "hours"),
+        "Which part of {name} was your own work rather than the group's?",
+    ),
+    "achievements": (
+        "ownership",
+        2,
+        "You list {name}. What did you do to earn it, and what was your part in it?",
+        ("won", "award", "selected", "ranked", "built", "led", "submitted", "project", "competition", "result", "team"),
+        "What did {name} require that most other people did not do?",
+    ),
+    "languages": (
+        "understanding",
+        2,
+        "You list these languages: {name}. Which are you strongest in, and how have you used one in a "
+        "real project, job or conversation?",
+        ("speak", "spoken", "fluent", "native", "conversation", "used", "work", "project", "translate", "read", "write", "certified"),
+        "Which language have you used in a professional setting, and what did you do in it?",
+    ),
+    "coursework": (
+        "understanding",
+        2,
+        "You list {name}. Which course or training item is most relevant to this role, and what did you "
+        "build or practise with it?",
+        ("course", "learned", "built", "project", "practised", "practiced", "assignment", "training", "lab", "used", "relevant"),
+        "Which piece of work from {name} shows that skill best?",
+    ),
+}
+
+
+def _display_name(item: ResumeProject, limit: int = 78) -> str:
+    name = normalize_ws(item.name)
+    if len(name) <= limit:
+        return name
+    cut = name[: limit - 3].rstrip()
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut + "..."
+
+
+def _item_rubric(
+    item: ResumeProject, area: str, role: RoleConfig | None, core: tuple[str, ...]
+) -> tuple[tuple[str, ...], ...]:
+    groups: list[tuple[str, ...]] = [tuple(core)]
+    groups.extend(_claim_terms(item, limit=3))
+    if role is not None:
+        groups.extend(list(role.rubric(area))[:4])
+    if not groups:
+        groups.append(tuple(AREA_FALLBACK.get(area, ("because", "then", "result"))))
+    # Drop duplicate labels while preserving order.
+    out: list[tuple[str, ...]] = []
+    seen: set[str] = set()
+    for group in groups:
+        if not group or group[0] in seen:
+            continue
+        seen.add(group[0])
+        out.append(tuple(group))
+    return tuple(out[:9])
+
+
+def build_item_probes(
+    item: ResumeProject,
+    requirements: list[Requirement],
+    role: RoleConfig,
+    candidate_name: str,
+) -> list[Probe]:
+    """Resume-only probes for a tiered non-project item.
+
+    Every probe cites the item's own resume line as evidence, so the answer
+    and the claim it is about travel together. No repository is involved and
+    none is required: the question tests whether the candidate can explain
+    the credential, publication, degree or activity in their own words.
+    """
+    section = item.section if item.section in ITEM_QUESTION else "activities"
+    area, level, template, core, follow = ITEM_QUESTION[section]
+    display = _display_name(item)
+    evidence = _claim_evidence(item, limit=3)
+    if not evidence:
+        return []
+    tier = getattr(item, "tier", 0) or 3
+    tags = ("resume_item", section, "tier%d" % tier, role.id)
+    question = template.format(name=display)
+    probes = [
+        Probe(
+            key="item_%s" % section,
+            area=area,
+            level=level,
+            project=item.name,
+            question=question,
+            reason="Resume item (%s, tier %d): code cannot confirm it, so the interview is where it is tested."
+            % (section, tier),
+            evidence=evidence,
+            rubric=_item_rubric(item, area, role, core),
+            follow_up=follow.format(name=display),
+            tags=tags,
+        )
+    ]
+    anchors = content_terms(item.text())
+    for index, requirement in enumerate(requirements):
+        needed = content_terms(requirement.text) - REQUIREMENT_WORDS
+        if len(needed) < 2:
+            continue
+        share = len(needed & anchors) / len(needed)
+        if share < 0.34:
+            continue
+        probes.append(
+            Probe(
+                key="job_%d" % index,
+                area="job_fit",
+                level=2,
+                project=item.name,
+                question="The job asks for %s. How does your %s show that, and what did you produce?"
+                % (_requirement_phrase(requirement.text), display),
+                reason="Job fit: the requirement overlaps this resume item, and code cannot confirm it.",
+                evidence=evidence,
+                rubric=_requirement_rubric(requirement, role),
+                follow_up="What part of %s would you show an employer first?" % display,
+                tags=tags + ("job_fit",),
+            )
+        )
+        if len(probes) >= 3:
+            break
+    return probes
+
+
 def _fill(template: str, project: ResumeProject, role: RoleConfig, area: str) -> str:
     constraint = role.constraints[project.order % len(role.constraints)] if role.constraints else "the scope doubles"
     return template.replace("{project}", project.name).replace("{focus}", normalize_ws(constraint))

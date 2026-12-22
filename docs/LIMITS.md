@@ -65,20 +65,60 @@ assumes. If a result seems stronger than this list allows, trust this list.
 
 ### Resume and job-description reading
 
-- PDF: simple fonts, WinAnsi and ToUnicode CMaps are supported; ligature
+- PDF: simple fonts, WinAnsi, ToUnicode CMaps and two-byte Type 0 / CID
+  fonts are decoded. The CMap codespace decides whether codes are one or two
+  bytes; a mixed or missing codespace falls back conservatively. Ligature
   fallbacks handle common TeX control codes; symbol bullets are mapped.
-  Type 0 / Identity-H CID fonts (common in XeLaTeX CVs), encrypted PDFs and
-  scanned images are not decoded. OCR is intentionally not used.
+  Encrypted PDFs and scanned images are not decoded. OCR is intentionally not
+  used.
 - Two-column pages are reordered column by column only when a gutter is
-  unambiguous. Complex layouts can interleave lines.
-- A multi-resume PDF is treated as one document.
-- DOCX: paragraphs and table rows are read. Text boxes, altChunk content and
-  some template fields are not.
+  unambiguous. Complex layouts can still interleave lines or glue a section
+  heading to the previous one; a jumbled page may yield no entries or an
+  entry with the wrong section. Low confidence and warnings flag this for
+  review.
+- Multi-resume PDFs are split only when the top lines of a page announce a
+  plausible candidate name (beside contact details, in a larger font, under a
+  resume title or beside a "Sample Resume N" label) that differs from the
+  current person. Unnamed continuation pages stay with the current person. If
+  several pages look like different resume titles but no name can be read, or
+  the packet cannot be split safely, the parser raises `NeedsPageRange` and
+  the caller must pass a page range (`pages='2-4'`, `"2,4"` or a pair of page
+  numbers). It never merges different people or guesses boundaries. A cover
+  page before the first named page is included in the first segment.
+- Template handling: unfilled placeholder lines ("Email address here",
+  "Name of skill/expertise", "Bullet point of...") and trailing
+  "Resume formatting notes" blocks are dropped with a warning, while the raw
+  document text is retained. A document that needed placeholder removal has
+  confidence capped at 0.25 and a template confirmation item. This can also
+  trigger on a populated resume that uses `XXX-XXX-XXXX` as its contact line.
+- Names are extracted conservatively: template labels ("Sample Resume 2"),
+  placeholder names, locations, contact fragments, headings and job titles
+  are rejected. A page or resume with no readable name records an open
+  question and confidence is capped at 0.5. Sample names that look like real
+  names (for example a college-themed sample resume) can still be accepted.
+- DOCX: paragraphs, table rows, content controls, complex-field results and
+  text boxes are read. For `mc:AlternateContent`, the Choice branch is
+  preferred and the Fallback branch is ignored so text is not doubled;
+  `w:instrText` instructions are ignored. `altChunk` embedded objects,
+  headers/footers and some template fields are still not read.
+- Non-project items: education, certifications, publications, activities,
+  achievements, languages and coursework are parsed into tiered entries.
+  Tier 1 is a recognised certification issuer, a licence, a peer-reviewed
+  venue or a prestige award; tier 2 is a degree, course certificate, preprint
+  or ordinary award; tier 3 is context (activities, languages, coursework,
+  high school). Tiering is keyword and issuer based, so a course certificate
+  from a recognised issuer can be promoted or a peer-reviewed article can be
+  missed if its venue is written unusually. Item grouping uses blank lines,
+  bullets and dates and can split or merge entries in unusual layouts.
 - Skills extraction splits on commas and semicolons outside brackets. It can
   keep odd tokens ("(GitHub Actions)") or split a compound phrase.
-- Job descriptions with unusual headings or pure prose can yield few
-  requirement lines from the deterministic fallback; the optional model reader
-  handles messy prose when it is enabled.
+- Job descriptions in prose are read using section headings (`What you'll
+  bring`, `Requirements`, `Skills`, `Nice to have`, and similar), bullet or
+  paragraph units and requirement cues; equal-opportunity, sponsorship,
+  background-check and privacy boilerplate is skipped. Unusual headings,
+  unstructured paragraphs with no cue phrase, or long narrative prose can
+  still yield few requirement lines. The optional model reader handles messy
+  prose when it is enabled.
 - Aliases and typo data (`app/ingest/aliases.json`) are data-driven. Short
   aliases such as `js`, `ts`, `py`, `np` use word-boundary matching but can
   still match unintended tokens in unusual text.
@@ -100,4 +140,15 @@ assumes. If a result seems stronger than this list allows, trust this list.
 - No demographic features are read. Names are used only for commit-author
   comparison.
 - Hold-out results on public resumes are in `docs/HOLDOUT.md`; they show the
-  parser's known layout limits, not a security bypass.
+  parser's known layout limits, not a security bypass. The labelled
+  expectations in `scripts/holdout_labels.json` cover 18 resume segments and
+  3 job descriptions.
+- Non-project item claims are always `unverifiable`: a repository can neither
+  confirm nor contradict a certification, publication, degree, activity,
+  language or coursework. They become resume-only interview probes and are
+  kept out of project reports so an unanswered credential cannot block an
+  `Author` verdict for real project work.
+- Item tiering decides which resume-only probes are asked when the question
+  budget is spare and can reserve the last slot for a tier 1 or tier 2 item
+  on a full script. Tiering is data-driven vocabulary, not a judgement of a
+  candidate's worth.

@@ -23,6 +23,7 @@ from app.engine import resume as resume_mod
 from app.engine.repo import RepoFacts
 from app.engine.util import content_terms, normalize_ws, tokens
 from app.engine.verify import CONTRADICTED, VERIFIED, code_evidence, commit_evidence
+from app.ingest import items as items_mod
 from app.ingest import roles
 from app.ingest.repository import (
     RepositoryError,
@@ -33,6 +34,7 @@ from app.ingest.repository import (
 )
 
 MAX_QUESTIONS = 10
+MAX_ITEM_ENTRIES = 4
 
 
 class Interviewer:
@@ -49,6 +51,8 @@ class Interviewer:
         self.contexts: list[planner.ProjectContext] = []
         self.repos: dict[str, RepoFacts] = {}
         self.verdicts: dict[str, list] = {}
+        self.item_verdicts: dict[str, list] = {}
+        self.item_probes: list[probe_mod.Probe] = []
         self.history: dict[str, list] = {}
         self.injections: dict[str, list] = {}
         self.queue: list[probe_mod.Probe] = []
@@ -241,11 +245,36 @@ class Interviewer:
             self.history[project.name] = verify.history_checks(facts, self.resume.name) if facts else []
             self.injections[project.name] = security.scan(facts) if facts is not None else []
 
-        self.queue = planner.order_questions(self.contexts)
+        # Non-project resume items (certifications, publications, education,
+        # activities, languages, coursework) are tiered and become resume-only
+        # probes. They never become project reports: a repository cannot
+        # confirm a credential, and an unanswered credential must not block an
+        # Author verdict for real project work.
+        self.item_probes = []
+        self.item_verdicts = {}
+        ranked_items = []
+        for item in self.resume.items:
+            overlap = len(content_terms(item.text()) & requirement_terms)
+            weight = items_mod.TIER_WEIGHT.get(item.tier, 1.0) + min(overlap, 4) * 0.5
+            ranked_items.append((-weight, item.order, overlap, item))
+        ranked_items.sort(key=lambda row: (row[0], row[1]))
+        if self.contexts:
+            chosen = [
+                row for row in ranked_items if row[3].tier <= 2 or row[2] >= 1
+            ][:MAX_ITEM_ENTRIES]
+        else:
+            chosen = ranked_items[:MAX_ITEM_ENTRIES]
+        for _weight, _order, _overlap, item in chosen:
+            self.item_probes.extend(
+                probe_mod.build_item_probes(item, self.requirements, self.role, self.resume.name)
+            )
+            self.item_verdicts[item.name] = verify.verify_project(None, item, self.resume.name)
+
+        self.queue = planner.order_questions(self.contexts, extras=self.item_probes)
         self.index = 0
 
         brief_projects = [self._brief_project(context) for context in self.contexts]
-        plan = planner.plan_for_brief(self.contexts)
+        plan = planner.plan_for_brief(self.contexts, extras=self.item_probes)
         total_claims = sum(len(verdicts) for verdicts in self.verdicts.values())
         contradicted = sum(
             1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == CONTRADICTED
@@ -253,10 +282,15 @@ class Interviewer:
         verified = sum(
             1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == VERIFIED
         )
+        items = list(self.resume.items)
+        tier1 = sum(1 for item in items if item.tier == 1)
+        tier2 = sum(1 for item in items if item.tier == 2)
         summary = (
             "Interviewing %s for %s (%s). %d project(s), %d claim(s): %d verified, %d contradicted, "
-            "%d unverifiable. %d question(s) planned across %d area(s). Every score in the report is "
-            "scored from rubric coverage, not from how polished an answer sounds. %s"
+            "%d unverifiable. %d resume item(s) parsed (%d tier 1, %d tier 2); credentials and "
+            "publications are never treated as contradictions. %d question(s) planned across %d area(s). "
+            "Every score in the report is scored from rubric coverage, not from how polished an answer "
+            "sounds. %s"
             % (
                 self.resume.name or "the candidate",
                 _job_title(job_description["path"]),
@@ -266,6 +300,9 @@ class Interviewer:
                 verified,
                 contradicted,
                 total_claims - verified - contradicted,
+                len(items),
+                tier1,
+                tier2,
                 len(self.queue),
                 len({step["area"] for step in plan}),
                 _requirement_note(len(self.requirements), self.requirement_source),
@@ -275,6 +312,7 @@ class Interviewer:
             "summary": _one_line(summary),
             "projects": brief_projects,
             "plan": plan,
+            "resume_items": [items_mod.item_summary(item) for item in items],
             "role": roles.role_payload(self.role),
             "ingestion": {
                 "resume": self.ingest["resume"],
@@ -450,6 +488,19 @@ class Interviewer:
                 }
             )
             payload["unclear"] = kept[:20]
+        if self.resume.items:
+            tiers = {tier: sum(1 for item in self.resume.items if item.tier == tier) for tier in (1, 2, 3)}
+            payload["unclear"].append(
+                {
+                    "text": (
+                        "%d non-project resume item(s) were parsed (%d tier 1, %d tier 2, %d tier 3). "
+                        "Code can neither confirm nor contradict credentials, publications, degrees or "
+                        "activities, so they are recorded as unverifiable and asked about in the interview."
+                    )
+                    % (len(self.resume.items), tiers[1], tiers[2], tiers[3]),
+                    "evidence": [],
+                }
+            )
         return payload
 
     # ----------------------------------------------------------------- report
@@ -489,6 +540,7 @@ class Interviewer:
             "evidence": evidence,
             "summary": _one_line(summary),
             "projects": project_reports,
+            "resume_items": [items_mod.item_summary(item) for item in self.resume.items],
             "skills": skills,
             "job_fit": job_fit,
             "heuristics": entries,

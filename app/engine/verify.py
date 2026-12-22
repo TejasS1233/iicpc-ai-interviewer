@@ -33,7 +33,8 @@ TEST_TOLERANCE = 1.5
 TEST_SLACK = 3
 
 _NUMBER_TESTS = re.compile(
-    r"(\d{1,4})\s+(?!(?:percent|%)\b)(?:[A-Za-z][A-Za-z-]*\s+){0,3}?(?:tests?|test cases?|test functions?)\b",
+    r"(\d{1,4})\s+(?!(?:percent|%)\b)(?:[A-Za-z][A-Za-z-]*\s+){0,3}?(?:tests?|test cases?|test functions?)\b"
+    r"(?!(?:\s+(?:data|set|sets|records|fixtures|environment|env|input|inputs)\b))",
     re.IGNORECASE,
 )
 _PERCENT = re.compile(r"(\d{1,3})\s*(?:%|percent)", re.IGNORECASE)

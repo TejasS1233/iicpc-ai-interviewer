@@ -74,6 +74,12 @@ REQUIREMENT_CUE = re.compile(
     re.IGNORECASE,
 )
 HEADER_CELL = re.compile(r"^(?:requirement|requirements|skill|skills|qualification|qualifications|detail|details)$", re.IGNORECASE)
+# A category label followed only by a generic heading word ("Bonus Points")
+# is a heading, not a requirement.
+CATEGORY_TAIL = re.compile(
+    r"^(?:points?|skills?|qualifications?|requirements?|criteria|experience|summary|items?)$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -145,7 +151,7 @@ def _section_lines(lines: list[str]) -> tuple[list[tuple[str, str, bool]], bool]
                 # "Nice to have: experience with Terraform" carries its first
                 # item on the same line.
                 rest = heading_text[category_match.end() :].strip(" :")
-                if rest:
+                if rest and CATEGORY_TAIL.match(rest) is None:
                     picked.append((rest, category, True))
                 continue
         if md is not None or BULLET.fullmatch(stripped) is None and (len(stripped) <= 60 and not stripped.endswith((".", "!", "?", ";", ","))):
@@ -212,7 +218,7 @@ def _items_from_lines(entries: list[tuple[str, str, bool]], allow_paragraphs: bo
             label = inline.group(1)
             rest = stripped[inline.end() :].strip(" :")
             new_category = _category_value(label)
-            if rest:
+            if rest and CATEGORY_TAIL.match(rest) is None:
                 items.append((normalize_ws(rest), normalize_ws(stripped), new_category))
             index += 1
             continue

@@ -51,7 +51,8 @@ DATE = re.compile(
 RESUME_WORDS = {"resume", "curriculum vitae", "cv", "profile", "personal details"}
 TITLE_SEP = re.compile(r"\s+(?:[-|\u2013\u2014]|::)\s+")
 TEST_CLAIM = re.compile(
-    r"(\d{1,4})\s+(?:[A-Za-z][A-Za-z-]*\s+){0,3}?(?:tests?|test cases?|test functions?|unit tests?)\b",
+    r"(\d{1,4})\s+(?:[A-Za-z][A-Za-z-]*\s+){0,3}?(?:tests?|test cases?|test functions?|unit tests?)\b"
+    r"(?!(?:\s+(?:data|set|sets|records|fixtures|environment|env|input|inputs)\b))",
     re.IGNORECASE,
 )
 COVERAGE_CLAIM = re.compile(r"\d{1,3}\s*(?:%|percent)", re.IGNORECASE)
@@ -612,6 +613,10 @@ def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> 
         while index < total:
             current = lines[index]
             stripped = current.text.strip()
+            if not stripped.strip("-*+\u2022\u2013\u2014\u25aa\u25cf\u25a0\u25e6 \t"):
+                # A line that holds only a bullet mark (an export artefact).
+                index += 1
+                continue
             if not stripped:
                 look = index + 1
                 while look < total and not lines[look].text.strip():
@@ -627,8 +632,9 @@ def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> 
                 bullet_x = current.x
                 index += 1
                 quote, index = _continuation(lines, index, quote, bullet_x, base_x, section)
-                body = normalize_ws(quote.lstrip("-*\u2022\u2013\u2014\u25aa\u25cf ").strip())
+                body = normalize_ws(quote.lstrip("-*\u2022\u2013\u2014\u25aa\u25cf\u25e6 ").strip())
                 body = re.sub(r"^\(?\d{1,2}[.)]\s*", "", body)
+                body = re.sub(r"\s+([,.;:!?])", r"\1", body).strip(" \u25e6\u2022\u25cf\u25aa")
                 if body:
                     claims.append(_claim(body, quote_line, current, len(claims)))
             elif URL.fullmatch(stripped):
@@ -670,8 +676,8 @@ def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> 
             continue
         technologies = _technologies(" ".join([name, descriptor] + [claim.text for claim in claims]))
         confidence = 0.97
-        if url is None:
-            confidence -= 0.22 if section == "experience" else 0.12
+        if url is None and section == "projects":
+            confidence -= 0.12
         if not claims:
             confidence -= 0.3
         projects.append(
@@ -725,7 +731,9 @@ def _continuation(
 
 def _is_continuation(line: SourceLine, previous: SourceLine, base_x: float, bullet_x: float | None = None) -> bool:
     text = line.text.strip()
-    if not text or BULLET.fullmatch(text) or URL.fullmatch(text):
+    if not text or not text.strip("-*+\u2022\u2013\u2014\u25aa\u25cf\u25a0\u25e6 \t"):
+        return False
+    if BULLET.fullmatch(text) or URL.fullmatch(text):
         return False
     if line.x is not None and previous.x is not None:
         expected = bullet_x if bullet_x is not None else previous.x
@@ -880,12 +888,29 @@ def _split_outside_parentheses(text: str) -> list[str]:
 
 
 def _skills(lines: list[SourceLine]) -> tuple[str, ...]:
-    found: list[str] = []
+    # Join wrapped physical lines before splitting. A new label ("Tools: ...")
+    # or a bullet starts a new line; anything else continues the last one.
+    logical: list[str] = []
+    buffer = ""
+    label = re.compile(r"^[A-Za-z][A-Za-z /&+-]{1,30}\s*:\s*")
     for line in lines:
-        text = normalize_ws(line.text.lstrip("-*\u2022 "))
+        text = normalize_ws(line.text)
         if not text:
             continue
-        text = re.sub(r"^[A-Za-z /&+-]{2,30}\s*:\s*", "", text)
+        if BULLET.fullmatch(text) is not None or label.match(text) is not None:
+            if buffer:
+                logical.append(buffer)
+            buffer = text
+        else:
+            buffer = (buffer + " " + text).strip() if buffer else text
+    if buffer:
+        logical.append(buffer)
+    found: list[str] = []
+    for text in logical:
+        text = normalize_ws(text.lstrip("-*\u2022 \u25e6"))
+        if not text:
+            continue
+        text = label.sub("", text, count=1)
         for part in _split_outside_parentheses(text):
             item = normalize_ws(part.strip(" ."))
             if 1 < len(item) <= 40:
@@ -917,16 +942,27 @@ def _confidence(
             }
         )
     for project in projects:
-        if project.confidence < 0.85:
-            reason = "No repository link was found for this entry." if project.url is None else "The entry has no claims."
+        is_project = project.section == "projects"
+        if is_project and project.url is None:
             needs.append(
                 {
                     "level": "project",
                     "id": project.id,
-                    "field": "url" if project.url is None else "claims",
-                    "value": project.url or project.name,
+                    "field": "url",
+                    "value": project.name,
                     "confidence": project.confidence,
-                    "reason": reason,
+                    "reason": "No repository link was found for this entry.",
+                }
+            )
+        elif project.confidence < 0.85:
+            needs.append(
+                {
+                    "level": "project" if is_project else "experience",
+                    "id": project.id,
+                    "field": "claims",
+                    "value": project.name,
+                    "confidence": project.confidence,
+                    "reason": "The entry has no claims.",
                 }
             )
         for claim in project.claims:

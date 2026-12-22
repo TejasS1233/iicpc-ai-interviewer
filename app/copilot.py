@@ -159,7 +159,7 @@ class Interviewer:
                 name=name,
                 path=repo.get("path"),
                 url=repo.get("url"),
-                ref=repo.get("ref", "main"),
+                ref=repo.get("ref") or "auto",
                 scope=repo.get("scope"),
                 handles=handles,
             )

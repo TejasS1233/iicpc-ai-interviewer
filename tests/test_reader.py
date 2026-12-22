@@ -191,6 +191,32 @@ def test_a_bad_follow_up_is_rejected(tmp_path, monkeypatch, mode, phrase):
     assert phrase in result.status, result.status
 
 
+def test_a_bad_follow_up_is_retried_once_then_used(tmp_path, monkeypatch):
+    counter = tmp_path / "calls.txt"
+    log = tmp_path / "bodies.txt"
+    monkeypatch.setenv("FAKE_COUNTER", str(counter))
+    monkeypatch.setenv("FAKE_LOG_FILE", str(log))
+    result = follow(tmp_path, mode="flaky", monkeypatch=monkeypatch)
+    assert result.used, result.status
+    assert result.status == "fresh"
+    assert calls(counter) == 2
+    retry = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert "rejected" in retry["prompt"]
+    # The accepted reply is cached, so the same input makes no new call.
+    again = follow(tmp_path, mode="flaky", monkeypatch=monkeypatch)
+    assert again.status == "cached"
+    assert calls(counter) == 2
+
+
+def test_a_bad_follow_up_is_retried_only_once(tmp_path, monkeypatch):
+    counter = tmp_path / "calls.txt"
+    monkeypatch.setenv("FAKE_COUNTER", str(counter))
+    result = follow(tmp_path, mode="personal", monkeypatch=monkeypatch)
+    assert not result.used
+    assert "personal or protected" in result.status
+    assert calls(counter) == 2
+
+
 # --------------------------------------------------------------- classify
 TERMS = ["cache", "expiry", "eviction", "threads"]
 
@@ -336,8 +362,9 @@ def test_with_a_model_the_same_interview_replays_identically(corpus, args_from_c
     _, _, second, _ = run_interview(args_from_corpus("candidate_02"), answer_for=answers)
     assert after_first > 0
     # Accepted replies come from the cache. A rejected reply is not cached by
-    # design, so it may be retried; the fallback keeps the result identical.
-    assert calls(counter) - after_first <= 1
+    # design, so it is called again (at most one retry per run); the fallback
+    # keeps the result identical either way.
+    assert calls(counter) - after_first <= 2
     assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
 
 

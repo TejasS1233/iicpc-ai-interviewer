@@ -36,6 +36,11 @@ if counter:
     with open(counter, "a", encoding="utf-8") as handle:
         handle.write("call\n")
 
+if mode == "flaky":
+    # A bad first reply, then a good one: stands in for a small model that
+    # needs the rejection reason to answer correctly.
+    mode = "short" if count == 0 else "words"
+
 if mode == "exit":
     sys.stderr.write("the model is unavailable\n")
     sys.exit(2)
@@ -101,6 +106,8 @@ if task == "judge_answer":
 
 if task == "follow_up":
     follow_mode = os.environ.get("FAKE_FOLLOWUP_MODE", "semantic")
+    if follow_mode == "flaky":
+        follow_mode = "unanchored" if count == 0 else "semantic"
     missing = request.get("missing") or []
     identifiers = request.get("identifiers") or []
     anchor = identifiers[0] if identifiers else (missing[0] if missing else "the code")

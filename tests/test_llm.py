@@ -99,6 +99,25 @@ def test_a_bad_reply_is_discarded_in_full(tmp_path, monkeypatch, mode, phrase):
     assert not list((tmp_path / "cache").rglob("*.json"))
 
 
+def test_a_bad_reply_is_retried_once_then_used(tmp_path, monkeypatch):
+    path, base, counter, config = setup(tmp_path, monkeypatch, mode="flaky")
+    result = llm.refine(base, path.read_text(encoding="utf-8"), config)
+    assert result.status == "fresh"
+    assert result.source == llm.MODEL_SOURCE
+    assert calls(counter) == 2
+    # The accepted reply is cached, so a replay makes no new call.
+    again = llm.refine(base, path.read_text(encoding="utf-8"), config)
+    assert again.status == "cached"
+    assert calls(counter) == 2
+
+
+def test_a_failing_command_is_not_retried(tmp_path, monkeypatch):
+    path, base, counter, config = setup(tmp_path, monkeypatch, mode="exit")
+    result = llm.refine(base, path.read_text(encoding="utf-8"), config)
+    assert "exited 2" in result.source
+    assert calls(counter) == 1
+
+
 def test_a_timeout_falls_back(tmp_path, monkeypatch):
     path, base, _counter, config = setup(tmp_path, monkeypatch, mode="slow", timeout=1)
     result = llm.refine(base, path.read_text(encoding="utf-8"), config)

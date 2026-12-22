@@ -13,7 +13,9 @@ every reply is validated against the input and cached by content before use:
   choose its area and level and pick its rubric terms from given words.
 
 A reply with an unknown concept, a quote that is not in the answer, a personal
-question, a wrong shape or an invisible character is discarded in full; the
+question, a wrong shape or an invisible character is discarded in full. The
+model gets one more try with the rejection reason, inside the same time budget;
+the checks stay the same for the second reply. If that reply fails too, the
 deterministic path is used instead. There is no partial trust.
 
 Accepted output is used **only** when it is in the content-addressed cache, so
@@ -35,6 +37,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 
 from . import security
@@ -46,6 +49,12 @@ MAX_TEXT_WORDS = 45
 MAX_TEXT_CHARS = 300
 MAX_QUOTE_CHARS = 500
 MAX_NEW_TERMS = 3
+MAX_ATTEMPTS = 2
+MIN_RETRY_SECONDS = 1.0
+RETRY_HINT = (
+    "\n\nYour previous reply was rejected: %s. "
+    "Reply again with one JSON object and nothing else."
+)
 
 # The report may not say whether this run filled the cache or read it: that
 # would make two replays of the same interview differ by construction.
@@ -66,6 +75,10 @@ PROMPT = (
 
 class ModelError(Exception):
     """The model could not be used; the caller must fall back."""
+
+
+class ModelReplyError(ModelError):
+    """The model answered, but its reply is not a usable JSON object."""
 
 
 @dataclass(frozen=True)
@@ -154,21 +167,36 @@ def refine(
     if cached is not None:
         return Refinement(cached, MODEL_SOURCE, "cached")
 
-    try:
-        payload = _call(config, safe_base, safe_description)
-    except ModelError as error:
-        return Refinement(base, "deterministic (%s)" % error, "error")
+    deadline = time.monotonic() + config.timeout
+    last = ""
+    hint = ""
+    for attempt in range(MAX_ATTEMPTS):
+        if attempt and deadline - time.monotonic() < MIN_RETRY_SECONDS:
+            break
+        prompt = PROMPT if not hint else PROMPT + RETRY_HINT % hint
+        timeout = max(1.0, deadline - time.monotonic())
+        try:
+            payload = _call(config, safe_base, safe_description, prompt, timeout)
+        except ModelReplyError as error:
+            last = hint = str(error)
+            continue
+        except ModelError as error:
+            return Refinement(base, "deterministic (%s)" % error, "error")
 
-    requirements, reason = validate(payload, safe_base)
-    if requirements is None:
-        return Refinement(base, "deterministic (model reply rejected: %s)" % reason, "rejected")
+        requirements, reason = validate(payload, safe_base)
+        if requirements is None:
+            last = "model reply rejected: %s" % reason
+            hint = reason
+            continue
 
-    if not _write_cache(config, key, payload):
-        # Uncached output must never reach a report: reproducibility would
-        # depend on a model we cannot replay.
-        return Refinement(base, "deterministic (model reply was not cached)", "uncached")
+        if not _write_cache(config, key, payload):
+            # Uncached output must never reach a report: reproducibility would
+            # depend on a model we cannot replay.
+            return Refinement(base, "deterministic (model reply was not cached)", "uncached")
 
-    return Refinement(requirements, MODEL_SOURCE, "fresh")
+        return Refinement(requirements, MODEL_SOURCE, "fresh")
+
+    return Refinement(base, "deterministic (%s)" % last, "rejected")
 
 
 def validate(payload: object, base: list[Requirement]) -> tuple[list[Requirement] | None, str]:
@@ -258,10 +286,16 @@ def heuristic(source: str, count: int) -> dict:
 
 
 # ------------------------------------------------------------------- internals
-def _call(config: Config, base: list[Requirement], job_description: str) -> dict:
+def _call(
+    config: Config,
+    base: list[Requirement],
+    job_description: str,
+    prompt: str = PROMPT,
+    timeout: float | None = None,
+) -> dict:
     request = {
         "task": "extract_requirements",
-        "prompt": PROMPT,
+        "prompt": prompt,
         "job_description": job_description,
         "requirements": [{"text": requirement.text, "quote": requirement.quote} for requirement in base],
     }
@@ -273,24 +307,25 @@ def _call(config: Config, base: list[Requirement], job_description: str) -> dict
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=config.timeout,
+            timeout=timeout if timeout is not None else config.timeout,
             shell=True,
         )
     except subprocess.TimeoutExpired:
-        raise ModelError("the model did not answer within %.0f s" % config.timeout)
+        limit = timeout if timeout is not None else config.timeout
+        raise ModelError("the model did not answer within %.0f s" % limit)
     except OSError as error:
         raise ModelError("the model command could not be run: %s" % error)
     if done.returncode != 0:
         raise ModelError("the model command exited %d" % done.returncode)
     output = done.stdout.strip()
     if not output:
-        raise ModelError("the model wrote nothing to stdout")
+        raise ModelReplyError("the model wrote nothing to stdout")
     try:
         payload = json.loads(output)
     except json.JSONDecodeError:
-        raise ModelError("the model did not write one JSON object")
+        raise ModelReplyError("the model did not write one JSON object")
     if not isinstance(payload, dict):
-        raise ModelError("the model reply is not a JSON object")
+        raise ModelReplyError("the model reply is not a JSON object")
     return payload
 
 
@@ -448,17 +483,31 @@ def _run_task(
         return TaskResult(cached, "cached")
 
     request = {"task": task, "prompt": prompt, **body}
-    try:
-        payload = _call_json(config, request, _turn_timeout(config))
-    except ModelError as error:
-        return TaskResult(None, "deterministic (%s)" % error)
+    deadline = time.monotonic() + _turn_timeout(config)
+    last = ""
+    for attempt in range(MAX_ATTEMPTS):
+        if attempt and deadline - time.monotonic() < MIN_RETRY_SECONDS:
+            break
+        timeout = max(1.0, deadline - time.monotonic())
+        try:
+            payload = _call_json(config, request, timeout)
+        except ModelReplyError as error:
+            last = str(error)
+            request = {"task": task, "prompt": prompt + RETRY_HINT % last, **body}
+            continue
+        except ModelError as error:
+            return TaskResult(None, "deterministic (%s)" % error)
 
-    checked, reason = validator(payload)
-    if checked is None:
-        return TaskResult(None, "deterministic (model reply rejected: %s)" % reason)
-    if not _write_task_cache(path, payload):
-        return TaskResult(None, "deterministic (model reply was not cached)")
-    return TaskResult(checked, "fresh")
+        checked, reason = validator(payload)
+        if checked is None:
+            last = "model reply rejected: %s" % reason
+            request = {"task": task, "prompt": prompt + RETRY_HINT % reason, **body}
+            continue
+        if not _write_task_cache(path, payload):
+            return TaskResult(None, "deterministic (model reply was not cached)")
+        return TaskResult(checked, "fresh")
+
+    return TaskResult(None, "deterministic (%s)" % last)
 
 
 def _read_task_cache(path: str, validator) -> dict | None | bool:
@@ -514,13 +563,13 @@ def _call_json(config: Config, request: dict, timeout: float) -> dict:
         raise ModelError("the model command exited %d" % done.returncode)
     output = done.stdout.strip()
     if not output:
-        raise ModelError("the model wrote nothing to stdout")
+        raise ModelReplyError("the model wrote nothing to stdout")
     try:
         payload = json.loads(output)
     except json.JSONDecodeError:
-        raise ModelError("the model did not write one JSON object")
+        raise ModelReplyError("the model did not write one JSON object")
     if not isinstance(payload, dict):
-        raise ModelError("the model reply is not a JSON object")
+        raise ModelReplyError("the model reply is not a JSON object")
     return payload
 
 

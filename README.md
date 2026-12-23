@@ -183,7 +183,7 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 305 collected tests (unit, UI server and harness integration) |
+| test suite | 308 collected tests (unit, UI server and harness integration) |
 | hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | preparation time | about 5.5 s per candidate in-process (limit 600 s) |
@@ -280,16 +280,28 @@ with the same deterministic key as the `rank` method.
 
 Finished UI runs are saved to `ui-runs/` (ignored by git) as `brief.json`, `notes.json`,
 `report.json`, `transcript.json`, `meta.json` and the resume and job text. The transcript
-uses the harness shape, so `app/viewer.py` can open a UI run too. See `docs/UI.md` for
-the API, the saved layout, the Shoogle component references and the security model.
+uses the harness shape, so `app/viewer.py` can open a UI run too. A saved run also copies
+its local repository checkouts into `data/repos/<name>` (up to 60 MB each), so its code
+and commit evidence stays clickable after the original folder moves. An open interview
+is written to `ui-runs/sessions/` after every step and is restored when the server
+starts again. See `docs/UI.md` for the API, the saved layout, the Shoogle component
+references and the security model.
 
 #### Screens
 
 The screenshots use the public `candidate_01` sample resume, its job description and its
 two sample repositories. A complete ten-turn copilot interview gives an `Author` verdict
-with ownership level 3, understanding level 2 and design reasoning level 4. The browser
+with ownership level 3, understanding level 2 and design reasoning level 4. One of the
+six job fit requirement lines is assessed (Python, level 3); the other five stay
+`Not assessed` because the question budget went to project evidence. The browser
 window is 1440 pixels wide unless the caption says otherwise. All screenshots use the
 bundled dark theme except the light theme screen.
+
+**Demo.** A short loop of the whole flow: load the demo inputs, attach two repositories,
+answer ten questions, open the report, inspect a code citation and read the job fit tab.
+The saved run then appears on the overview.
+
+![The Evident UI flow from setup through ten turns to the report, code evidence and job fit](docs/screenshots/demo.gif)
 
 **Overview.** Saved runs, verified claims, contradictions caught, verdict mix and quick
 actions.
@@ -345,7 +357,7 @@ Compare uses the same deterministic key as the `rank` method.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 305 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 308 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py
@@ -453,7 +465,7 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (six tasks)
 calibration/          manifest, results and generated report for the labelled set
-tests/                305 unit, UI and harness-integration tests, including reader, hold-out and persona tests
+tests/                308 unit, UI and harness-integration tests, including reader, hold-out and persona tests
 scripts/             run drivers, calibration builder, calibration runner, hold-out check and report generators
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/HOLDOUT.md       public hold-out files, per-field labels, metrics and invariants

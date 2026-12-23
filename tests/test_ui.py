@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -283,6 +284,103 @@ def test_sessions_survive_reload_and_validation_errors_are_clean(server):
     assert status == 400
 
 
+def test_an_open_interview_survives_a_server_restart(tmp_path):
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    runs = str(tmp_path / "runs")
+    payload = {
+        "resume": {"path": str(SAMPLE / "resume.txt")},
+        "job": {"path": str(SAMPLE / "job_description.md")},
+        "repos": [],
+        "mode": "copilot",
+    }
+    first = ui.UiApp(runs)
+    started = first.start_session(payload)
+    sid = started["id"]
+    suggestion = first.suggest(sid)
+    first.asked(sid, {"question": suggestion["question"]})
+    turn = first.record(
+        sid,
+        {"answer": "I built the notes tool in Python with one JSON object per line so a cut-off save keeps older notes."},
+    )
+    assert turn["assessment"]
+    # A weak answer makes the next suggestion a follow-up; ask it before the restart.
+    pending = first.suggest(sid)
+    first.asked(sid, {"question": pending["question"]})
+    follow_answer = "Because the first screen the player sees must show the river and the raft clearly, so I changed the drawing order and the canvas size."
+
+    # A new server on the same runs folder restores the open session.
+    second = ui.UiApp(runs)
+    detail = second.session_detail(sid)
+    assert detail["status"] == "active"
+    assert len(detail["turns"]) == 1
+    assert detail["turns"][0]["answer"].startswith("I built the notes tool")
+    assert detail["question"] == pending["question"]
+    assert detail["suggestion"]["question"] == pending["question"]
+    restored = second.record(sid, {"answer": follow_answer})
+    control = first.record(sid, {"answer": follow_answer})
+    assert restored["number"] == 2 == control["number"]
+    assert second.suggest(sid)["question"] == first.suggest(sid)["question"]
+
+    # A finished session is listed again without replaying the interview.
+    finished = second.finish(sid)
+    third = ui.UiApp(runs)
+    listed = {item["id"]: item for item in third.sessions_list()["sessions"]}
+    assert listed[sid]["status"] == "finished" and listed[sid]["run_id"] == finished["run_id"]
+    assert third.session_detail(sid)["report"]["verdict"] == finished["report"]["verdict"]
+
+    # Discarding a session removes it from the list and from disk.
+    other = third.start_session(payload)
+    third.discard(other["id"])
+    assert not (Path(runs) / "sessions" / (other["id"] + ".json")).exists()
+    fourth = ui.UiApp(runs)
+    assert all(item["id"] != other["id"] for item in fourth.sessions_list()["sessions"])
+
+
+def test_saved_run_keeps_its_repo_evidence_after_the_checkout_moves(tmp_path, corpus):
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    checkout = tmp_path / "checkout" / "selfchat"
+    shutil.copytree(corpus.repo_path("candidate_01", "selfchat"), checkout)
+    head = subprocess.run(
+        ["git", "-c", "safe.directory=*", "-C", str(checkout), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    app = ui.UiApp(str(tmp_path / "runs"))
+    started = app.start_session(
+        {
+            "resume": {"path": str(corpus.resume("candidate_01"))},
+            "job": {"path": str(corpus.job("candidate_01"))},
+            "repos": [{"name": "selfchat", "path": str(checkout)}],
+            "mode": "copilot"},
+    )
+    finished = app.finish(started["id"])
+    run_id = finished["run_id"]
+    run_dir = Path(app.runs_dir) / run_id
+    assert (run_dir / "data" / "repos" / "selfchat" / "selfchat" / "cli.py").exists()
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["snapshots"]["selfchat"] is True
+
+    # The original checkout is gone, but the saved run still shows code and commits.
+    def _force(func, name, _error):
+        os.chmod(name, 0o777)
+        func(name)
+
+    shutil.rmtree(tmp_path / "checkout", onexc=_force)
+    reloaded = ui.UiApp(str(tmp_path / "runs"))
+    code = reloaded.evidence(
+        run_id,
+        {"kind": ["code"], "repo": ["selfchat"], "path": ["selfchat/cli.py"], "start": ["1"], "end": ["3"]},
+    )
+    assert "error" not in code, code
+    assert code["lines"][0]["number"] == 1
+    commit = reloaded.evidence(run_id, {"kind": ["commit"], "repo": ["selfchat"], "commit": [head]})
+    assert "error" not in commit, commit
+    assert head[:7] in commit["text"]
+
+
 def test_rank_orders_saved_runs(server):
     base, _app = server
     if not ((SAMPLE / "resume.txt").exists() and (SAMPLE2 / "resume.txt").exists()):
@@ -314,6 +412,8 @@ def test_run_lookup_and_evidence_guards(server):
     status, body = _json(base, "/api/runs/..%2f..%2fsecret")
     assert status == 404
     status, body = _json(base, "/api/runs/missing-run")
+    assert status == 404
+    status, body = _json(base, "/api/runs/sessions")
     assert status == 404
     run = ROOT / "starter-kit" / "runs" / "v2-01"
     if not (run / "transcript.json").exists():

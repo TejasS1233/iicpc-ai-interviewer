@@ -32,6 +32,7 @@ REQUIREMENT_WORDS = frozenset(
     engineering system systems service services write writing build building maintain maintaining
     work working collaborate collaboration communication ownership own ensure ensuring include
     including example examples tool tools technology technologies project projects own yourself
+    one least more able comfortable ease later
     """.split()
 )
 
@@ -766,8 +767,13 @@ def _requirement_phrase(text: str) -> str:
     for prefix in ("must have:", "nice to have:", "must have", "nice to have"):
         if lowered.lower().startswith(prefix):
             lowered = lowered[len(prefix) :].strip(" :")
-    if ":" in lowered and len(lowered.split(":", 1)[1].strip()) > 12:
-        lowered = lowered.split(":", 1)[1].strip()
+    if ":" in lowered:
+        label, rest = lowered.split(":", 1)
+        label, rest = label.strip(), rest.strip()
+        if label and rest and len(rest) > 12 and len(label.split()) <= 6:
+            # A requirement of the form "Python: you can write ..." reads best
+            # as the short label in "The job asks for Python."
+            return label
     words = lowered.split()
     if len(words) > 14:
         lowered = " ".join(words[:14])
@@ -787,10 +793,12 @@ def _requirement_match(repo: RepoFacts, requirement: Requirement, role: RoleConf
     file: scattered incidental words across a repository are not evidence that
     the requirement was met.
     """
-    anchors = content_terms(requirement.text) - REQUIREMENT_WORDS
+    direct = content_terms(requirement.text) - REQUIREMENT_WORDS
+    expanded: set[str] = set()
     if role is not None:
         for concept in role.concept_for(requirement.text):
-            anchors |= set(content_terms(" ".join(role.expand((concept,)))))
+            expanded |= set(content_terms(" ".join(role.expand((concept,)))))
+    anchors = direct | expanded
     if len(anchors) < 2:
         return None
     best: tuple[int, str, int] | None = None
@@ -800,6 +808,8 @@ def _requirement_match(repo: RepoFacts, requirement: Requirement, role: RoleConf
         lowered = item.text.lower()
         present = {anchor for anchor in anchors if anchor in lowered}
         if len(present) < 2:
+            continue
+        if not _match_is_strong(present, direct, anchors):
             continue
         first_line = 0
         for number, line in enumerate(item.lines, 1):
@@ -813,8 +823,20 @@ def _requirement_match(repo: RepoFacts, requirement: Requirement, role: RoleConf
             best = candidate
     if best is None:
         return None
-    share = best[0] / len(anchors)
-    if share < 0.34:
-        return None
     path, start = best[1], best[2]
     return path, start, min(start + 2, repo.line_count(path))
+
+
+def _match_is_strong(present: set[str], direct: set[str], anchors: set[str]) -> bool:
+    """A match is strong when enough of the requirement's own words are in one file.
+
+    The role ontology adds synonyms ("pandas", "pipeline") that make a job
+    requirement findable in code that uses other words. Those synonyms must not
+    dilute the share: a file that states three of the requirement's own words
+    is a match even when the ontology added fifteen more anchors. The combined
+    share is still accepted for requirements that are mostly synonyms.
+    """
+    if len(present) / len(anchors) >= 0.34:
+        return True
+    direct_present = present & direct
+    return len(direct) >= 2 and len(direct_present) >= 2 and len(direct_present) / len(direct) >= 0.34

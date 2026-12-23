@@ -112,6 +112,19 @@ def test_job_probes_name_the_requirement_and_the_project(corpus, facts_for):
                 assert len(probe.question.split()) >= 8
 
 
+def test_job_probe_keeps_requirement_words_when_role_adds_synonyms(corpus, facts_for):
+    # candidate_01 is a Data Engineer role: the ontology expands "Python" to
+    # many data words that do not appear in a plain Python tool. The tool must
+    # still match the requirement on its own words, and an unrelated JavaScript
+    # game must not match any data requirement.
+    built = dict((project.name, rows) for project, rows in _probes(corpus, facts_for, "candidate_01"))
+    job = [probe for probe in built.get("selfchat", []) if probe.key.startswith("job_")]
+    assert job
+    # A "Python: you can write ..." requirement is asked by its short label.
+    assert any("The job asks for Python." in probe.question for probe in job)
+    assert not [probe for probe in built.get("Tlawng Raft", []) if probe.key.startswith("job_")]
+
+
 def test_probe_generation_is_deterministic(corpus, facts_for):
     first = [(project.name, [(probe.key, probe.question) for probe in rows]) for project, rows in _probes(corpus, facts_for, "candidate_03")]
     second = [(project.name, [(probe.key, probe.question) for probe in rows]) for project, rows in _probes(corpus, facts_for, "candidate_03")]

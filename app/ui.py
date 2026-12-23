@@ -21,6 +21,7 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -49,6 +50,10 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_LOG_CHARS = 20000
 MAX_COMMIT_CHARS = 12000
+# A copy of each repository checkout is saved with the run so its code and
+# commit evidence stays clickable after the original folder moves or is deleted.
+MAX_SNAPSHOT_BYTES = 60 * 1024 * 1024
+SNAPSHOT_SKIP = ("node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build", ".next")
 DEFAULT_PORT = 8770
 
 STATIC_FILES = {
@@ -123,6 +128,21 @@ def _read_text(path: str, limit: int = 60000) -> str:
 def _slugify(text: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9]+", "-", (text or "").strip().lower()).strip("-")
     return cleaned[:48]
+
+
+def _tree_size(root: str, limit: int) -> int:
+    """Approximate folder size; stops counting once the limit is passed."""
+    total = 0
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if name not in SNAPSHOT_SKIP]
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(base, name))
+            except OSError:
+                continue
+            if total > limit:
+                return total
+    return total
 
 
 def _safe_filename(filename: str) -> str:
@@ -239,8 +259,10 @@ class UiApp:
         explicit = runs_dir or os.environ.get("INTERVIEW_UI_RUNS", "").strip()
         self.runs_dir = os.path.abspath(explicit or os.path.join(ROOT, "ui-runs"))
         self.uploads_dir = os.path.join(self.runs_dir, "uploads")
+        self.sessions_dir = os.path.join(self.runs_dir, "sessions")
         self.sessions: dict[str, dict] = {}
         self.lock = threading.RLock()
+        self._load_sessions()
 
     # ------------------------------------------------------------- metadata
     def meta(self) -> dict:
@@ -446,6 +468,7 @@ class UiApp:
         }
         with self.lock:
             self.sessions[sid] = session
+        self._persist_session(session)
         return self._session_view(session)
 
     def _parse_start_payload(self, payload: dict) -> dict:
@@ -590,6 +613,7 @@ class UiApp:
             elapsed = round(time.time() - started, 3)
             session["suggestion"] = suggestion
             session["calls"].append({"method": "suggest", "result": suggestion, "seconds": elapsed})
+            self._persist_session(session)
             return suggestion
 
     def asked(self, sid: str, payload: dict) -> dict:
@@ -608,6 +632,7 @@ class UiApp:
             elapsed = round(time.time() - started, 3)
             session["current_question"] = question
             session["calls"].append({"method": "asked", "params": {"question": question}, "seconds": elapsed})
+            self._persist_session(session)
             return {"question": question}
 
     def record(self, sid: str, payload: dict) -> dict:
@@ -655,6 +680,7 @@ class UiApp:
             )
             session["current_question"] = ""
             session["suggestion"] = None
+            self._persist_session(session)
             return turn
 
     def preview_notes(self, sid: str) -> dict:
@@ -677,12 +703,142 @@ class UiApp:
                 session["status"] = "finished"
                 session["finished"] = _now_iso()
                 session["run_id"] = self._save_run(session)
+                self._persist_session(session)
             return {
                 "run_id": session["run_id"],
                 "notes": session["notes"],
                 "report": session["report"],
                 "status": session["status"],
             }
+
+    # ------------------------------------------------------ session persistence
+    # An active interview is written to `runs_dir/sessions/<id>.json` after every
+    # step. A server restart replays the recorded calls on a fresh Interviewer,
+    # so an open interview is not lost. Finished sessions need no replay: the
+    # report, notes and transcript are already on disk as a run.
+    PERSISTED_KEYS = (
+        "id",
+        "created",
+        "finished",
+        "status",
+        "mode",
+        "candidate",
+        "brief",
+        "turns",
+        "calls",
+        "suggestion",
+        "current_question",
+        "notes",
+        "report",
+        "run_id",
+        "start_seconds",
+        "inputs",
+        "sources",
+        "build_results",
+        "resume_text",
+        "job_text",
+    )
+
+    def _persist_session(self, session: dict) -> None:
+        record = {key: session.get(key) for key in self.PERSISTED_KEYS}
+        try:
+            os.makedirs(self.sessions_dir, exist_ok=True)
+            target = os.path.join(self.sessions_dir, "%s.json" % session["id"])
+            temp = target + ".tmp"
+            with open(temp, "w", encoding="utf-8") as handle:
+                json.dump(record, handle, indent=2, ensure_ascii=False)
+                handle.write("\n")
+            os.replace(temp, target)
+        except OSError as error:
+            # A read-only or full disk must not break the live interview.
+            print("session %s was not saved: %s" % (session.get("id"), error), file=sys.stderr)
+
+    def discard(self, sid: str) -> dict:
+        session = self._session(sid)
+        with self.lock:
+            self.sessions.pop(sid, None)
+        try:
+            os.remove(os.path.join(self.sessions_dir, "%s.json" % session["id"]))
+        except OSError:
+            pass
+        return {"discarded": True}
+
+    def _load_sessions(self) -> None:
+        if not os.path.isdir(self.sessions_dir):
+            return
+        for name in sorted(os.listdir(self.sessions_dir)):
+            if not re.fullmatch(r"s-[0-9a-f]{16}\.json", name):
+                continue
+            record = _read_json(os.path.join(self.sessions_dir, name), None)
+            if not isinstance(record, dict) or not record.get("id"):
+                continue
+            session = self._restore_session(record)
+            if session is not None:
+                self.sessions[session["id"]] = session
+
+    def _restore_session(self, record: dict) -> dict | None:
+        status = record.get("status")
+        if status not in ("active", "finished"):
+            return None
+        session = {key: record.get(key) for key in self.PERSISTED_KEYS}
+        session["turns"] = list(session.get("turns") or [])
+        session["calls"] = list(session.get("calls") or [])
+        session["sources"] = session.get("sources") or {}
+        session["build_results"] = session.get("build_results") or []
+        session["lock"] = threading.Lock()
+        session["interviewer"] = None
+        if status == "finished":
+            return session
+        try:
+            session["interviewer"] = self._replay_interviewer(record)
+        except Exception as error:  # noqa: BLE001 - keep the server up; skip a broken session
+            print(
+                "session %s was not restored: %s: %s" % (record.get("id"), type(error).__name__, error),
+                file=sys.stderr,
+            )
+            return None
+        return session
+
+    def _replay_interviewer(self, record: dict):
+        """Rebuild an Interviewer by replaying the recorded calls in order."""
+        inputs = record.get("inputs") or {}
+        resume_in = inputs.get("resume") or {}
+        job_in = inputs.get("job") or {}
+        resume_path = resume_in.get("path") or ""
+        job_path = job_in.get("path") or ""
+        if not resume_path or not job_path:
+            raise ValueError("the saved session has no input paths")
+        interviewer = copilot.Interviewer()
+        old_network = os.environ.get("INTERVIEW_ALLOW_NETWORK")
+        if inputs.get("fetch"):
+            os.environ["INTERVIEW_ALLOW_NETWORK"] = "1"
+        try:
+            interviewer.start(
+                _resume_params(resume_path, resume_in.get("pages"), resume_in.get("review_path")),
+                inputs.get("repos") or [],
+                {"path": job_path},
+                record.get("build_results") or [],
+                inputs.get("mode") or "copilot",
+            )
+        finally:
+            if inputs.get("fetch"):
+                if old_network is None:
+                    os.environ.pop("INTERVIEW_ALLOW_NETWORK", None)
+                else:
+                    os.environ["INTERVIEW_ALLOW_NETWORK"] = old_network
+        for call in (record.get("calls") or [])[1:]:
+            if not isinstance(call, dict):
+                continue
+            method = call.get("method")
+            if method == "suggest":
+                interviewer.suggest()
+            elif method == "asked":
+                interviewer.asked(str((call.get("params") or {}).get("question") or ""))
+            elif method == "record":
+                interviewer.record(str((call.get("params") or {}).get("candidate_answer") or ""))
+            elif method in ("notes", "report"):
+                break
+        return interviewer
 
     def _save_run(self, session: dict) -> str:
         os.makedirs(self.runs_dir, exist_ok=True)
@@ -719,12 +875,42 @@ class UiApp:
             "build_results": session["build_results"],
             "start_seconds": session.get("start_seconds"),
         }
+        snapshots = self._snapshot_repos(session, folder)
+        if snapshots:
+            meta["snapshots"] = snapshots
         _write_json(os.path.join(folder, "meta.json"), meta)
         with open(os.path.join(folder, "data", "resume.txt"), "w", encoding="utf-8") as handle:
             handle.write(session.get("resume_text") or "")
         with open(os.path.join(folder, "data", "job_description.md"), "w", encoding="utf-8") as handle:
             handle.write(session.get("job_text") or "")
         return run_id
+
+    def _snapshot_repos(self, session: dict, folder: str) -> dict:
+        """Copy local checkouts to `data/repos/<name>` so run evidence stays available."""
+        sources = session.get("sources") or {}
+        result: dict[str, bool] = {}
+        if not sources:
+            return result
+        dest_root = os.path.join(folder, "data", "repos")
+        for name, entry in sources.items():
+            path = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(name, str) or not SAFE_COMPONENT.match(name) or ".." in name:
+                continue
+            if not isinstance(path, str) or not os.path.isdir(path):
+                result[name] = False
+                continue
+            if _tree_size(path, MAX_SNAPSHOT_BYTES) > MAX_SNAPSHOT_BYTES:
+                result[name] = False
+                continue
+            target = os.path.join(dest_root, name)
+            try:
+                os.makedirs(dest_root, exist_ok=True)
+                shutil.copytree(path, target, ignore=shutil.ignore_patterns(*SNAPSHOT_SKIP), symlinks=True)
+                result[name] = True
+            except (OSError, shutil.Error):
+                shutil.rmtree(target, ignore_errors=True)
+                result[name] = False
+        return result
 
     # ------------------------------------------------------------- run library
     def _resolve_run(self, run_id: str) -> str | None:
@@ -735,7 +921,7 @@ class UiApp:
             candidate = os.path.join(STARTER_RUNS, name)
             return candidate if os.path.isdir(candidate) else None
         candidate = os.path.join(self.runs_dir, run_id)
-        if os.path.isdir(candidate) and run_id != "uploads":
+        if os.path.isdir(candidate) and run_id not in ("uploads", "sessions"):
             return candidate
         candidate = os.path.join(STARTER_RUNS, run_id)
         if os.path.isdir(candidate):
@@ -1292,8 +1478,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(app.finish(sid))
                     return
                 if action == "discard":
-                    app.sessions.pop(sid, None)
-                    self._json({"discarded": True})
+                    self._json(app.discard(sid))
                     return
             if path == "/api/rank":
                 self._json(app.rank(body))

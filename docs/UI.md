@@ -50,10 +50,12 @@ Every evidence chip opens a modal:
 - `resume`, `job_description` and `answer` show the exact quote and turn number.
 
 During an active interview the modal reads the repository path recorded in the
-session. After the interview it reads the same source path from the saved run's
-`meta.json`. The path is checked so a citation cannot leave the repository
-folder. If a checkout has moved or was removed, the modal says so and never
-invents content.
+session. When a run is saved, each local checkout is copied into the run folder
+as `data/repos/<name>` (up to 60 MB, skipping `node_modules`, virtualenvs,
+caches and build output), and the modal reads that copy first. If no copy was
+made, it falls back to the source path in `meta.json`. The path is checked so a
+citation cannot leave the repository folder. If a checkout has moved or was
+removed and no copy exists, the modal says so and never invents content.
 
 ## API
 
@@ -75,7 +77,7 @@ simple requests without CORS preflight.
 | POST | `/api/session/{id}/asked` | `Interviewer.asked` with the question actually asked |
 | POST | `/api/session/{id}/record` | `Interviewer.record` with a candidate answer |
 | POST | `/api/session/{id}/finish` | build notes and report, save the run, return the run id |
-| POST | `/api/session/{id}/discard` | drop the in-memory session |
+| POST | `/api/session/{id}/discard` | drop the session and delete its saved state |
 | GET | `/api/session/{id}/evidence` | code, commit or build evidence for the live session |
 | GET | `/api/runs` | list saved UI and harness runs |
 | GET | `/api/runs/{id}` | full saved run payload (brief, report, notes, turns, resume and job text, meta) |
@@ -98,20 +100,30 @@ ui-runs/ui-20261223-160625-tejas-sidhwani/
   notes.json
   report.json
   transcript.json      harness-shaped: candidate, mode, interview_mode, calls[]
-  meta.json            inputs, repository sources, build results, timing
+  meta.json            inputs, repository sources, build results, timing, snapshots
   data/resume.txt
   data/job_description.md
+  data/repos/<name>/   copy of each local checkout when it is 60 MB or smaller
 ```
 
 `transcript.json` uses the harness shape (`calls` with `method`, `params`,
 `result`), so `app/viewer.py` can open a UI run for its turns, verdict, notes,
-resume and job quotes. UI runs do not copy repository checkouts; code evidence
-in the UI reads the recorded source path instead. To open code lines in the
-classic viewer, copy or clone the repository under `data/repos/<name>`.
+resume and job quotes. To open code lines in the classic viewer, copy or clone
+the repository under `data/repos/<name>`; the UI already saves that copy for
+local checkouts.
 
 Temporary uploads and pasted text live in `ui-runs/uploads/`. Both folders are
-ignored by git. Sessions that are not finished stay in memory only and end
-when the server stops.
+ignored by git.
+
+An open interview is written to `ui-runs/sessions/<session-id>.json` after
+every step. When the server starts again it lists that interview in the sidebar
+and rebuilds the `Interviewer` by replaying the recorded calls in order, so
+turns, the pending question and the next suggestion continue where they
+stopped. Restoring needs the resume, job description and repository paths from
+the session to still exist. A session that cannot be replayed is skipped with a
+message on stderr and its file is kept. Finished sessions need no replay: their
+report and notes come from the saved run. `discard` removes both the session
+and its file.
 
 ## Security model
 
@@ -141,11 +153,12 @@ remote hosting in this version.
 (`node --check` when node is installed), Origin and content-type refusals, meta,
 resume/job parsing from text and upload, the multi-resume page-range response,
 the full start to report flow and saved files, session reload and clean errors,
-ranking, run lookup and evidence path guards. Browser behavior was checked
-manually with headless Chrome over the DevTools protocol, including a real
-resume, two repositories, four turns, the report tabs, the evidence modal, the
-runs library, comparison, the command palette, the theme toggle and a 420 px
-layout.
+session restore after a restart, repo snapshot evidence after the checkout is
+removed, ranking, run lookup and evidence path guards. Browser behavior was
+checked manually with headless Chrome over the DevTools protocol, including a
+real resume, two repositories, ten turns, the report tabs, the evidence modal,
+the runs library, comparison, the command palette, the theme toggle and a
+420 px layout.
 
 ## Component references
 

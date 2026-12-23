@@ -154,6 +154,15 @@ assumes. If a result seems stronger than this list allows, trust this list.
   instead of being attached to the wrong repository. Matching is still lexical:
   an entry whose project lives in an unrelated repository name may stay
   unmatched, and a generic name can tie.
+- Job-fit questions use a lexical match between one requirement line and one
+  source file. The anchors are the requirement's own words plus the role
+  profile's synonyms. A file matches when at least two anchors appear in it and
+  either 34 % of all anchors or 34 % of the requirement's own words are present.
+  A requirement written "Label: detail" is asked by its label ("The job asks
+  for Python."). The match can miss a real link that the code states with
+  other words, and a file can match on incidental words (for example an HTTP
+  log parser that mentions status codes). A matched line is still scored from
+  the answer, not from the match, and an unmatched line stays `Not assessed`.
 - Non-project items: education, certifications, publications, activities,
   achievements, languages and coursework are parsed into tiered entries.
   Tier 1 is a recognised certification issuer, a licence, a peer-reviewed
@@ -196,11 +205,16 @@ assumes. If a result seems stronger than this list allows, trust this list.
 - The UI (`app/cli.py ui`, files in `app/ui/` and `app/ui.py`) binds
   `127.0.0.1` only and has no login. It is a single-user local tool. Refuses
   non-loopback `Host` and `Origin`, non-JSON POST bodies and oversized bodies.
-- Sessions that are not finished exist only in server memory and are lost when
-  the server stops. Finished runs are saved under `ui-runs/` (ignored by git).
-  Runs record the local checkout path of each repository in `meta.json`, so
-  evidence for a saved UI run needs that checkout to stay on disk unless the
-  repository is placed under `data/repos/<name>`.
+- An open session is saved after every step to `ui-runs/sessions/<id>.json`.
+  After a server restart the UI rebuilds the `Interviewer` by replaying the
+  recorded calls. If an input file or repository path was moved or deleted, the
+  replay fails and that session is skipped with a message on stderr. Finished
+  runs are saved under `ui-runs/` (ignored by git).
+- A saved run copies each local repository checkout under `data/repos/<name>`
+  when the copy is 60 MB or smaller and has no `node_modules`, virtualenv,
+  cache or build output. Larger repositories are not copied: their run keeps
+  the checkout path in `meta.json`, and code or commit evidence needs that path
+  to stay on disk.
 - Uploads and pasted text are stored in `ui-runs/uploads/` without virus
   scanning or encryption. PDF, DOCX and text files are parsed untrusted and
   the same limits as the CLI apply.

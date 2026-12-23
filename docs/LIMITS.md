@@ -148,7 +148,8 @@ assumes. If a result seems stronger than this list allows, trust this list.
   language or coursework. They become resume-only interview probes and are
   kept out of project reports so an unanswered credential cannot block an
   `Author` verdict for real project work.
-- Item tiering decides which resume-only probes are asked when the question
-  budget is spare and can reserve the last slot for a tier 1 or tier 2 item
-  on a full script. Tiering is data-driven vocabulary, not a judgement of a
-  candidate's worth.
+- Item tiering orders resume-only probes when the question budget has spare
+  slots, and becomes the whole script when no project context exists (for
+  example a non-technical resume with no linked repository). A full project
+  script is never displaced by an item probe. Tiering is data-driven
+  vocabulary, not a judgement of a candidate's worth.

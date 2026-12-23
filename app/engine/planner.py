@@ -41,9 +41,10 @@ def order_questions(contexts: list[ProjectContext], extras: list[Probe] | None =
 
     ``extras`` are resume-only probes for tiered non-project items (a
     certification, a publication, a degree). They never displace the core
-    project narrative: when the budget is full, at most one high-tier item
-    probe takes the last slot; when there are spare slots (or no projects at
-    all) several item probes are asked.
+    project narrative: they fill only the slots left after the project
+    questions, and when there are no project contexts at all they become the
+    whole script (up to the budget). The caller passes tier 1 items before
+    tier 2 and tier 3, so spare slots go to the strongest credentials first.
     """
     extras = [probe for probe in (extras or []) if probe is not None]
     if not contexts:
@@ -83,31 +84,9 @@ def order_questions(contexts: list[ProjectContext], extras: list[Probe] | None =
     take(secondary, "why")
     take(secondary, "tests")
 
-    # Reserve room for tiered non-project items. A full script gives one slot
-    # to the best credential/publication; a script with spare slots naturally
-    # has room for more below.
-    qualifying = [
-        probe
-        for probe in extras
-        if not probe.asked
-        and not probe.key.startswith("job_")
-        and any(tag in ("tier1", "tier2") for tag in probe.tags)
-    ]
-    if qualifying:
-        if len(script) >= MAX_QUESTIONS:
-            reserved = qualifying[:1]
-            while script and len(script) > MAX_QUESTIONS - len(reserved):
-                script.pop()
-        else:
-            reserved = qualifying[:2]
-            reserved = reserved[: max(0, MAX_QUESTIONS - len(script))]
-        for probe in reserved:
-            if probe.asked:
-                continue
-            probe.asked = True
-            _add(script, probe)
-
-    # Any remaining probe, in repo order, fills the rest of the budget.
+    # Any remaining project probe, in repo order, fills the rest of the budget.
+    # A full project script leaves no room for resume-only item probes: a
+    # credential question must never push out a code-anchored project question.
     for context in contexts:
         for probe in context.probes:
             if len(script) >= MAX_QUESTIONS:

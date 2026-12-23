@@ -421,13 +421,31 @@ def _context(name: str):
 
 
 def test_item_probes_fill_spare_slots_and_never_exceed_budget():
-    extras = [_probe("item_certifications", "AWS Certified", tags=("tier1", "resume_item"))]
-    script = planner.order_questions([_context("P"), _context("Q")], extras=extras)
-    assert len(script) <= planner.MAX_QUESTIONS
+    extras = [
+        _probe("item_certifications", "AWS Certified", tags=("tier1", "resume_item")),
+        _probe("item_publications", "IEEE Paper", tags=("tier1", "resume_item")),
+        _probe("item_education", "B.Tech", tags=("tier2", "resume_item")),
+    ]
+    script = planner.order_questions([_context("P")], extras=extras)
+    assert len(script) == planner.MAX_QUESTIONS
     keys = [probe.key for probe in script]
+    # One project with eight probes leaves two spare slots, so the two
+    # highest-priority items are asked and the third waits.
     assert keys.count("item_certifications") == 1
+    assert keys.count("item_publications") == 1
+    assert "item_education" not in keys
+    assert all(probe.project in {"P", "AWS Certified", "IEEE Paper"} for probe in script)
     assert keys[0] == "what"
     assert len(script) == len({id(probe) for probe in script})
+
+
+def test_full_project_script_is_never_displaced_by_item_probes():
+    extras = [_probe("item_certifications", "AWS Certified", tags=("tier1", "resume_item"))]
+    plain = planner.order_questions([_context("P"), _context("Q")])
+    with_items = planner.order_questions([_context("P"), _context("Q")], extras=extras)
+    assert [probe.key for probe in plain] == [probe.key for probe in with_items]
+    assert all(probe.project in {"P", "Q"} for probe in with_items)
+    assert not extras[0].asked
 
 
 def test_item_probes_are_asked_when_there_are_no_projects():

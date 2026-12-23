@@ -52,7 +52,7 @@ builds once.
 
 | method | what this system does |
 | --- | --- |
-| `start` | Parses the resume from text, Markdown or PDF, detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. |
+| `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts; a multi-resume PDF asks for a page range instead of guessing), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
 | `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. With a model configured, the follow-up is written from the missing concept and the code identifiers. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. With a model configured, its area, level and rubric terms are read from the question's own content words. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
@@ -68,11 +68,16 @@ byte-for-byte identical replies, checked on all six sample candidates.
 The sample bundle is six candidates, but the ingestion path is designed for many resumes,
 roles and repository types.
 
-- **Resume ingestion** accepts plain text, Markdown and PDF. The PDF reader is
+- **Resume ingestion** accepts plain text, Markdown, DOCX and PDF. The PDF reader is
   dependency-free and reconstructs lines from the page content, including two-column
-  layouts. Every claim keeps a locator, a confidence and a review state. A reviewer can
-  keep, drop or add a claim through a versioned JSON payload, and an unmentioned claim is
-  rejected rather than silently deleted.
+  layouts and two-byte CID fonts. It reads DOCX text boxes, content controls and tables,
+  filters unfilled template lines and trailing formatting notes with warnings, and splits
+  multi-resume PDFs only when page headers announce a new person; an ambiguous packet asks
+  for a page range (`pages='start-end'`) instead of merging candidates. Non-project sections
+  (education, certifications, publications, activities, achievements, languages and
+  coursework) become tiered items with resume-only probes. Every claim keeps a locator, a
+  confidence and a review state. A reviewer can keep, drop or add a claim through a
+  versioned JSON payload, and an unmentioned claim is rejected rather than silently deleted.
 - **Repository ingestion** accepts a local path or a remote URL. It resolves the requested
   branch, then `main`, `master` or `HEAD`, so a repository that does not use `main` still
   works. It records the exact commit, supports a monorepo `scope`, detects a fork when the

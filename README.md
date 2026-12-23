@@ -8,7 +8,7 @@ its repository, commit history, manifests and captured build logs before the fir
 question is asked. Every score, verdict and citation in the final report is produced by
 deterministic code that points at the exact lines that justify it.
 
-![The provenance viewer showing a finished report next to the evidence it cites](docs/viewer.png)
+![The Evident overview page with saved runs, verified claims, verdict mix and quick actions](docs/screenshots/overview.png)
 
 ## The problem it attacks
 
@@ -252,6 +252,8 @@ Every chip in the page opens what it cites: the exact file lines from the checke
 repository, the commit, the build log, the resume quote, or the turn of the conversation.
 The viewer reads only the files the harness wrote, so it cannot change a score.
 
+![The provenance viewer showing a finished report next to the evidence it cites](docs/viewer.png)
+
 ### Local web UI
 
 ```powershell
@@ -281,10 +283,69 @@ Finished UI runs are saved to `ui-runs/` (ignored by git) as `brief.json`, `note
 uses the harness shape, so `app/viewer.py` can open a UI run too. See `docs/UI.md` for
 the API, the saved layout, the Shoogle component references and the security model.
 
+#### Screens
+
+The screenshots use the public `candidate_01` sample resume, its job description and its
+two sample repositories. A complete ten-turn copilot interview gives an `Author` verdict
+with ownership level 3, understanding level 2 and design reasoning level 4. The browser
+window is 1440 pixels wide unless the caption says otherwise. All screenshots use the
+bundled dark theme except the light theme screen.
+
+**Overview.** Saved runs, verified claims, contradictions caught, verdict mix and quick
+actions.
+
+![The Evident overview page with saved runs, verdict mix, quick start and recent runs](docs/screenshots/overview.png)
+
+**Setup.** Upload a resume, parse a job description, attach repositories and review the
+inputs before the first question.
+
+| Resume upload and parsed preview | Job description and repositories |
+| --- | --- |
+| ![The resume setup step with an upload dropzone, path field, paste option and an empty parsed preview](docs/screenshots/setup-upload.png) | ![The parsed resume preview with name, contact details, projects, skills and warnings](docs/screenshots/setup-resume.png) |
+| ![The job description step with the detected role and the extracted requirement lines](docs/screenshots/setup-job.png) | ![The repository step with two local checkouts, one for each resume project](docs/screenshots/setup-repos.png) |
+
+![The review step with the selected mode and the start button](docs/screenshots/setup-review.png)
+
+**Live interview.** The interviewer suggests a question from the plan and cites the exact
+file line it came from. The candidate answer earns a level from rubric coverage, not from
+length or style. A weak answer gets one follow-up on the same probe.
+
+| Suggested question and candidate answer | Assessment, evidence chips and plan rail |
+| --- | --- |
+| ![A suggested interview question with its code evidence chip and the question plan on the right](docs/screenshots/interview-question.png) | ![A recorded answer with its assessment, evidence chips, brief and question plan](docs/screenshots/interview-assessment.png) |
+| ![The candidate answer composer with the rubric hint and submit button](docs/screenshots/interview-answer.png) | ![The last of ten turns with the progress bar, brief, plan rail and finish button](docs/screenshots/interview-progress.png) |
+
+**Report.** The verdict, skill levels, project verdicts, evidence and rules all come from
+one saved run. Every chip opens the code line, commit, build log, resume quote or answer
+that supports it.
+
+![The report overview with the Author verdict, skill gauges, project verdicts, key evidence and saved files](docs/screenshots/report-overview.png)
+
+| Evidence and claims | Code evidence modal |
+| --- | --- |
+| ![The evidence tab with claim status badges and checked statements from the brief](docs/screenshots/report-evidence.png) | ![A code evidence modal that highlights the cited lines in selfchat/cli.py](docs/screenshots/evidence-code.png) |
+| **Commit evidence modal** | **Job fit by requirement** |
+| ![A commit evidence modal with the commit message, author, date, changed files and line counts](docs/screenshots/evidence-commit.png) | ![The job fit tab with each requirement line, its assessment level and its evidence](docs/screenshots/report-jobfit.png) |
+| **Transcript** | **Integrity and rules** |
+| ![The transcript tab with every question, answer, assessment and evidence chip](docs/screenshots/report-transcript.png) | ![The integrity tab with ingestion warnings, repositories read and declared heuristics](docs/screenshots/report-integrity.png) |
+
+![The report overview in the bundled light theme](docs/screenshots/report-light.png)
+
+**Runs, compare and tools.** The runs library combines UI runs and harness sample runs.
+Compare uses the same deterministic key as the `rank` method.
+
+| Runs library | Compare and rank |
+| --- | --- |
+| ![The runs library with filters for verdict, origin, role and interview mode](docs/screenshots/runs-library.png) | ![The compare page after ranking two candidates, with levels and the reason for each rank](docs/screenshots/compare-ranked.png) |
+| **Help and settings** | **Command palette** |
+| ![The help page with workspace paths, model reader state, fixed thresholds and limits](docs/screenshots/help.png) | ![The command palette opened with Ctrl and K, with grouped navigation actions](docs/screenshots/command-palette.png) |
+
+<img src="docs/screenshots/mobile.png" alt="The Evident overview at a 420 pixel wide mobile viewport with a slide out sidebar" width="320">
+
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 200 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 305 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py

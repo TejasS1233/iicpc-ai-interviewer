@@ -399,8 +399,7 @@
     const recentRows = runs.slice(0, 8).map((run) => {
       const claims = run.claims || {};
       return `<tr class="clickable" data-open-run="${esc(run.id)}">
-        <td><div class="cell-title truncate">${esc(run.name)}</div><div class="cell-sub">${esc(run.id)}${run.origin === 'harness' ? ' · harness sample' : ''}</div></td>
-        <td class="muted">${esc(run.role || '–')}</td>
+        <td><div class="cell-title truncate">${esc(run.name)}</div><div class="cell-sub truncate">${esc(run.id)}${run.origin === 'harness' ? ' · harness sample' : ''}${run.role ? ' · ' + esc(run.role) : ''}</div></td>
         <td>${verdictBadge(run.verdict)}</td>
         <td class="num"><span style="color: var(--good)">${claims.verified || 0}</span> <span class="faint">/</span> <span style="color: var(--bad)">${claims.contradicted || 0}</span></td>
         <td class="num">${run.turns || 0}</td>
@@ -441,7 +440,7 @@
             <a class="btn ghost sm" href="#/runs">View all ${icon('arrowRight', 13)}</a>
           </div>
           ${recentRows ? `<div class="table-wrap" style="border: 0; border-top: 1px solid var(--border); border-radius: 0;">
-            <table class="table"><thead><tr><th>Candidate / run</th><th>Role</th><th>Verdict</th><th class="num">Verified / contra.</th><th class="num">Turns</th><th>Created</th><th></th></tr></thead><tbody>${recentRows}</tbody></table>
+            <table class="table"><thead><tr><th>Candidate / run</th><th>Verdict</th><th class="num">Verified / contra.</th><th class="num">Turns</th><th>Created</th><th></th></tr></thead><tbody>${recentRows}</tbody></table>
           </div>` : `<div style="padding: 0 18px 18px;"><div class="empty"><strong>No saved runs yet.</strong>Start an interview to build the first report. Harness runs in <code>starter-kit/runs/</code> appear here too when present.</div></div>`}
         </div>
         <div class="col">
@@ -1227,6 +1226,7 @@
       }
       localStorage.removeItem('evident-session');
       state.busy = null;
+      refreshRuns();
       toast('Report saved: ' + result.run_id, 'good');
       go('#/report/' + encodeURIComponent(result.run_id));
     } catch (error) {

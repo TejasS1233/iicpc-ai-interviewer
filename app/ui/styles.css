@@ -303,6 +303,7 @@ html[data-theme="light"] .hero-step { background: rgba(255, 255, 255, 0.6); }
 .kpi.accent .kpi-value { color: var(--accent-2); }
 
 .dash-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.dash-grid .cell-title.truncate, .dash-grid .cell-sub.truncate { max-width: 230px; }
 .verdict-bars { display: flex; flex-direction: column; gap: 12px; }
 .verdict-bar-row { display: flex; flex-direction: column; gap: 5px; }
 .verdict-bar-row .row { justify-content: space-between; font-size: 12.5px; }
@@ -542,8 +543,8 @@ table.table td.num, table.table th.num { text-align: right; font-variant-numeric
 .kv .k { color: var(--muted); }
 .kv .v { text-align: right; overflow-wrap: anywhere; }
 .doc-list { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; color: var(--text-2); }
-.doc-list li { display: flex; gap: 8px; align-items: flex-start; }
-.doc-list li::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-top: 7px; flex: none; }
+.doc-list li { position: relative; padding-left: 13px; }
+.doc-list li::before { content: ""; position: absolute; left: 0; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 
 /* ------------------------------------------------------------- responsive */
 @media (max-width: 1180px) {

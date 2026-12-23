@@ -4,6 +4,7 @@ Commands:
     resume   parse a resume (txt, md, pdf, docx), write a review file or apply one
     job      parse a job description, show requirements and the detected role
     interview  run one interview against a local resume, job and repositories
+    ui       open the local web UI for the whole interview flow
     serve    speak the harness JSON-lines protocol on stdin/stdout
     rank     rank finished report files with the same deterministic key
 
@@ -237,6 +238,17 @@ def cmd_rank(args) -> int:
     return 0
 
 
+def cmd_ui(args) -> int:
+    from app import ui
+
+    argv = ["--port", str(args.port)]
+    if args.runs_dir:
+        argv += ["--runs-dir", args.runs_dir]
+    if args.no_browser:
+        argv.append("--no-browser")
+    return ui.main(argv)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -269,6 +281,12 @@ def build_parser() -> argparse.ArgumentParser:
     rank_parser.add_argument("--reports", nargs="+", required=True)
     rank_parser.add_argument("--job", help="job description path (not read by rank in this version)")
     rank_parser.set_defaults(func=cmd_rank)
+
+    ui_parser = sub.add_parser("ui", help="open the local web UI for the whole interview flow")
+    ui_parser.add_argument("--port", type=int, default=8770, help="port to listen on 127.0.0.1 (0 picks a free one)")
+    ui_parser.add_argument("--runs-dir", default="", help="folder for saved UI runs (default: ui-runs/)")
+    ui_parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    ui_parser.set_defaults(func=cmd_ui)
 
     serve = sub.add_parser("serve", help="speak the harness JSON-lines protocol")
     serve.set_defaults(func=lambda _args: copilot.main() or 0)

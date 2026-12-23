@@ -1,0 +1,1347 @@
+"""Local web UI for the evidence-first interviewer.
+
+    .venv\\Scripts\\python.exe -m app.cli ui --port 8770
+
+The server binds 127.0.0.1 only, serves one offline page from `app/ui/` and
+forwards every action to the same `copilot.Interviewer` engine the harness and
+the CLI use. It adds no scoring logic: the brief, the questions, the assessment,
+the notes and the report all come from the engine.
+
+Standard library only. No network assets. Every finished interview is saved as
+a run folder (brief, notes, report, transcript, meta) under `ui-runs/`, so the
+classic `app/viewer.py` can still open it and the library lists it next to the
+harness runs in `starter-kit/runs/`.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlparse
+
+if __package__ in (None, ""):
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import copilot, viewer
+from app.engine import resume as resume_mod
+from app.engine import security
+from app.ingest import items as items_mod
+from app.ingest import roles
+from app.ingest.resume import ReviewError
+from app.ingest.split import NeedsPageRange
+
+ROOT = viewer.ROOT
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+STARTER_RUNS = os.path.join(ROOT, "starter-kit", "runs")
+MAX_BODY_BYTES = 40 * 1024 * 1024
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_FILE_BYTES = 4 * 1024 * 1024
+MAX_LOG_CHARS = 20000
+MAX_COMMIT_CHARS = 12000
+DEFAULT_PORT = 8770
+
+STATIC_FILES = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "styles.css": "text/css; charset=utf-8",
+    "favicon.svg": "image/svg+xml",
+}
+RUN_FILES = {
+    "brief.json",
+    "report.json",
+    "notes.json",
+    "transcript.json",
+    "validation.json",
+    "latency.json",
+    "meta.json",
+    "data/resume.txt",
+    "data/job_description.md",
+}
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,80}$")
+SESSION_ROUTE = re.compile(r"^/api/session/([A-Za-z0-9_-]{1,64})/([a-z]+)$")
+RUN_ROUTE = re.compile(r"^/api/runs/([A-Za-z0-9][A-Za-z0-9._-]{0,120})(/[a-z]+)?$")
+
+
+class UiError(Exception):
+    """An error the browser can show as-is."""
+
+    def __init__(self, message: str, status: int = 400, extra: dict | None = None):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.extra = extra or {}
+
+
+# --------------------------------------------------------------- small helpers
+def _now_iso() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _stamp() -> str:
+    return dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def _read_json(path: str, default):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def _write_json(path: str, value) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(value, handle, indent=2, ensure_ascii=False)
+        handle.write("\n")
+
+
+def _read_text(path: str, limit: int = 60000) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read(limit)
+    except OSError:
+        return ""
+
+
+def _slugify(text: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "-", (text or "").strip().lower()).strip("-")
+    return cleaned[:48]
+
+
+def _safe_filename(filename: str) -> str:
+    base = os.path.basename((filename or "").replace("\\", "/")).strip()
+    base = re.sub(r"[^A-Za-z0-9._ ()\-]", "_", base)
+    base = base.strip(". ") or "upload.txt"
+    stem, ext = os.path.splitext(base)
+    return (stem[:80] or "upload") + ext[:12].lower()
+
+
+def _resume_params(path: str, pages: str | None = None, review_path: str | None = None) -> dict:
+    lower = path.lower()
+    return {
+        "text_path": "" if lower.endswith((".pdf", ".docx")) else path,
+        "pdf_path": path if lower.endswith(".pdf") else "",
+        "docx_path": path if lower.endswith(".docx") else "",
+        "pages": pages or None,
+        "review_path": review_path or None,
+    }
+
+
+def _job_title(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                stripped = line.strip().lstrip("#").strip()
+                if stripped:
+                    return stripped
+    except OSError:
+        pass
+    return ""
+
+
+def _resume_payload(doc) -> dict:
+    return {
+        "name": doc.name,
+        "contact": doc.contact,
+        "source": doc.source,
+        "confidence": round(doc.confidence, 3),
+        "reviewed": doc.reviewed,
+        "warnings": list(doc.warnings),
+        "needs_confirmation": list(doc.needs_confirmation),
+        "skills": list(doc.skills),
+        "links": list(doc.links),
+        "projects": [project.to_dict() for project in doc.projects],
+        "experiences": [experience.to_dict() for experience in doc.experiences],
+        "items": [items_mod.item_summary(item) for item in doc.items],
+        "sections": {key: len(value) for key, value in doc.sections.items()},
+        "review": resume_mod.review_payload(doc),
+        "text_chars": len(doc.text or ""),
+        "text_preview": (doc.text or "")[:6000],
+    }
+
+
+def _job_payload(path: str) -> dict:
+    text = resume_mod.read_text(path)
+    requirements = resume_mod.requirement_lines(path)
+    profile = roles.detect_profile(" ".join([text] + [item.text for item in requirements]))
+    findings = security.scan_text(text, "job_description")
+    return {
+        "path": path,
+        "title": _job_title(path) or "Untitled role",
+        "role": roles.role_payload(profile),
+        "requirements": [item.to_dict() for item in requirements],
+        "injection": [
+            {"line": finding.start_line, "kind": finding.kind, "quote": finding.quote}
+            for finding in findings
+        ],
+        "text_chars": len(text),
+        "text_preview": text[:6000],
+    }
+
+
+def _inside(root: str, *parts: str) -> str | None:
+    """Resolve a path and refuse to leave `root`."""
+    parts = [part for part in parts if part]
+    for part in parts:
+        if os.path.isabs(part) or ".." in part.replace("\\", "/").split("/"):
+            return None
+    target = os.path.realpath(os.path.join(root, *parts))
+    guard = os.path.realpath(root) + os.sep
+    if not target.startswith(guard):
+        return None
+    return target
+
+
+def _claims_counts(brief: dict) -> dict:
+    counts = {"verified": 0, "contradicted": 0, "unverifiable": 0}
+    for project in brief.get("projects") or []:
+        if not isinstance(project, dict):
+            continue
+        for claim in project.get("claims") or []:
+            if not isinstance(claim, dict):
+                continue
+            status = str(claim.get("status") or "").lower()
+            if status in counts:
+                counts[status] += 1
+    return counts
+
+
+def _turn_count(transcript) -> int:
+    if isinstance(transcript, dict):
+        return sum(1 for call in transcript.get("calls") or [] if isinstance(call, dict) and call.get("method") == "record")
+    if isinstance(transcript, list):
+        return len(transcript)
+    return 0
+
+
+# ------------------------------------------------------------------- the app
+class UiApp:
+    """State for one local UI server: sessions in memory, finished runs on disk."""
+
+    def __init__(self, runs_dir: str | None = None) -> None:
+        explicit = runs_dir or os.environ.get("INTERVIEW_UI_RUNS", "").strip()
+        self.runs_dir = os.path.abspath(explicit or os.path.join(ROOT, "ui-runs"))
+        self.uploads_dir = os.path.join(self.runs_dir, "uploads")
+        self.sessions: dict[str, dict] = {}
+        self.lock = threading.RLock()
+
+    # ------------------------------------------------------------- metadata
+    def meta(self) -> dict:
+        sample_dir = os.path.join(ROOT, "starter-kit", "candidates", "candidate_01")
+        sample = {}
+        for key, name in (("resume", "resume.txt"), ("job", "job_description.md")):
+            path = os.path.join(sample_dir, name)
+            if os.path.isfile(path):
+                sample[key] = path
+        model_cmd = os.environ.get("INTERVIEW_MODEL_CMD", "").strip()
+        return {
+            "name": "Evident",
+            "tagline": "Evidence-first AI interviewer",
+            "version": "1.0",
+            "max_questions": copilot.MAX_QUESTIONS,
+            "offline": True,
+            "bind": "127.0.0.1",
+            "runs_dir": self.runs_dir,
+            "harness_dir": STARTER_RUNS if os.path.isdir(STARTER_RUNS) else "",
+            "model": {
+                "configured": bool(model_cmd),
+                "hint": (
+                    "A local model command is configured. Every model reply is validated, "
+                    "cached by content and discarded on doubt; the deterministic path is the fallback."
+                    if model_cmd
+                    else "No model is configured. Everything runs on the deterministic code path."
+                ),
+            },
+            "sample": sample,
+            "constants": {
+                "rubric_pass": 0.50,
+                "rubric_partial": 0.25,
+                "rubric_min_hits": 2,
+                "author_min_verified": 2,
+                "not_author_contradictions": 2,
+            },
+        }
+
+    # -------------------------------------------------------------- uploads
+    def upload(self, payload: dict) -> dict:
+        filename = str(payload.get("filename") or "").strip()
+        raw_value = payload.get("content_base64")
+        if not isinstance(raw_value, str) or not raw_value.strip():
+            raise UiError("no file content was sent")
+        if raw_value.startswith("data:") and "," in raw_value:
+            raw_value = raw_value.split(",", 1)[1]
+        try:
+            raw = base64.b64decode(raw_value, validate=False)
+        except (binascii.Error, ValueError):
+            raise UiError("the uploaded file is not valid base64 data")
+        if not raw:
+            raise UiError("the uploaded file is empty")
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise UiError("the uploaded file is larger than %d MB" % (MAX_UPLOAD_BYTES // (1024 * 1024)))
+        safe = _safe_filename(filename)
+        stem, ext = os.path.splitext(safe)
+        os.makedirs(self.uploads_dir, exist_ok=True)
+        target = os.path.join(self.uploads_dir, "%s-%s%s" % (stem[:60], _stamp(), ext))
+        suffix = 2
+        while os.path.exists(target):
+            target = os.path.join(self.uploads_dir, "%s-%s-%d%s" % (stem[:60], _stamp(), suffix, ext))
+            suffix += 1
+        with open(target, "wb") as handle:
+            handle.write(raw)
+        return {"path": target, "filename": safe, "bytes": len(raw)}
+
+    def _materialize_text(self, text: str, prefix: str, ext: str) -> str:
+        os.makedirs(self.uploads_dir, exist_ok=True)
+        target = os.path.join(self.uploads_dir, "%s-%s%s" % (prefix, _stamp(), ext))
+        suffix = 2
+        while os.path.exists(target):
+            target = os.path.join(self.uploads_dir, "%s-%s-%d%s" % (prefix, _stamp(), suffix, ext))
+            suffix += 1
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return target
+
+    def _input_path(self, payload: dict, prefix: str, default_ext: str = ".txt") -> str:
+        text = payload.get("text")
+        if isinstance(text, str) and text.strip():
+            return self._materialize_text(text, prefix, default_ext)
+        path = str(payload.get("path") or "").strip()
+        if not path:
+            raise UiError("provide a file path or paste the text")
+        path = os.path.abspath(os.path.expanduser(path))
+        if not os.path.isfile(path):
+            raise UiError("file not found: %s" % path)
+        return path
+
+    # ----------------------------------------------------------- parsing API
+    def parse_resume(self, payload: dict) -> dict:
+        path = self._input_path(payload, "resume")
+        pages = str(payload.get("pages") or "").strip() or None
+        review_path = str(payload.get("review_path") or "").strip() or None
+        if review_path:
+            review_path = os.path.abspath(os.path.expanduser(review_path))
+            if not os.path.isfile(review_path):
+                raise UiError("review file not found: %s" % review_path)
+        try:
+            doc = resume_mod.parse(path, review_path=review_path, pages=pages)
+        except NeedsPageRange as error:
+            raise self._page_range_error(error)
+        except (ReviewError, ValueError, OSError) as error:
+            raise UiError(str(error))
+        data = _resume_payload(doc)
+        data["path"] = path
+        data["pages"] = pages or ""
+        data["review_path"] = review_path or ""
+        return data
+
+    def parse_job(self, payload: dict) -> dict:
+        path = self._input_path(payload, "job", default_ext=".md")
+        try:
+            data = _job_payload(path)
+        except (ValueError, OSError) as error:
+            raise UiError(str(error))
+        return data
+
+    def _page_range_error(self, error: NeedsPageRange) -> UiError:
+        extra = {"needs_pages": True, "page_count": error.page_count}
+        if error.plan is not None:
+            extra["plan"] = error.plan.to_dict()
+        return UiError(str(error), 409, extra)
+
+    # ----------------------------------------------------------- start/flow
+    def start_session(self, payload: dict) -> dict:
+        amp = self._parse_start_payload(payload)
+        old_network = os.environ.get("INTERVIEW_ALLOW_NETWORK")
+        if amp["fetch"]:
+            os.environ["INTERVIEW_ALLOW_NETWORK"] = "1"
+        try:
+            interviewer = copilot.Interviewer()
+            started = time.time()
+            try:
+                brief = interviewer.start(
+                    amp["resume_params"],
+                    amp["repos"],
+                    {"path": amp["job_path"]},
+                    amp["build_results"],
+                    amp["mode"],
+                )
+            except NeedsPageRange as error:
+                raise self._page_range_error(error)
+            except (ReviewError, ValueError, OSError) as error:
+                raise UiError(str(error))
+            elapsed = round(time.time() - started, 3)
+        finally:
+            if amp["fetch"]:
+                if old_network is None:
+                    os.environ.pop("INTERVIEW_ALLOW_NETWORK", None)
+                else:
+                    os.environ["INTERVIEW_ALLOW_NETWORK"] = old_network
+        candidate = interviewer.resume.name if interviewer.resume is not None else ""
+        sid = "s-" + os.urandom(8).hex()
+        sources = {}
+        for name, facts in interviewer.repos.items():
+            sources[name] = {
+                "path": facts.path,
+                "branch": facts.branch,
+                "commit": facts.head or "",
+                "scope": facts.scope or "",
+            }
+        session = {
+            "id": sid,
+            "created": _now_iso(),
+            "status": "active",
+            "mode": amp["mode"],
+            "candidate": candidate or "candidate",
+            "interviewer": interviewer,
+            "brief": brief,
+            "turns": [],
+            "calls": [
+                {
+                    "method": "start",
+                    "params": {
+                        "resume": {"path": amp["resume_path"], "pages": amp["pages"], "review_path": amp["review_path"]},
+                        "job": {"path": amp["job_path"]},
+                        "repos": amp["repos"],
+                        "mode": amp["mode"],
+                    },
+                    "result": brief,
+                    "seconds": elapsed,
+                }
+            ],
+            "suggestion": None,
+            "current_question": "",
+            "notes": None,
+            "report": None,
+            "run_id": None,
+            "start_seconds": elapsed,
+            "inputs": {
+                "resume": {"path": amp["resume_path"], "pages": amp["pages"], "review_path": amp["review_path"]},
+                "job": {"path": amp["job_path"], "title": _job_title(amp["job_path"])},
+                "repos": amp["repos"],
+                "mode": amp["mode"],
+                "fetch": amp["fetch"],
+            },
+            "sources": sources,
+            "build_results": amp["build_results"],
+            "resume_text": interviewer.resume.text if interviewer.resume is not None else "",
+            "job_text": resume_mod.read_text(amp["job_path"]),
+            "lock": threading.Lock(),
+        }
+        with self.lock:
+            self.sessions[sid] = session
+        return self._session_view(session)
+
+    def _parse_start_payload(self, payload: dict) -> dict:
+        resume_in = payload.get("resume") or {}
+        job_in = payload.get("job") or {}
+        if not isinstance(resume_in, dict):
+            raise UiError("resume must be an object with a path")
+        if not isinstance(job_in, dict):
+            raise UiError("job must be an object with a path")
+        resume_path = str(resume_in.get("path") or "").strip()
+        if not resume_path:
+            raise UiError("a resume file is required")
+        resume_path = os.path.abspath(os.path.expanduser(resume_path))
+        if not os.path.isfile(resume_path):
+            raise UiError("resume file not found: %s" % resume_path)
+        pages = str(resume_in.get("pages") or "").strip() or None
+        review_path = str(resume_in.get("review_path") or "").strip() or None
+        if review_path:
+            review_path = os.path.abspath(os.path.expanduser(review_path))
+            if not os.path.isfile(review_path):
+                raise UiError("review file not found: %s" % review_path)
+        job_path = str(job_in.get("path") or "").strip()
+        if not job_path:
+            raise UiError("a job description file is required")
+        job_path = os.path.abspath(os.path.expanduser(job_path))
+        if not os.path.isfile(job_path):
+            raise UiError("job description file not found: %s" % job_path)
+        mode = str(payload.get("mode") or "copilot").strip()
+        if mode not in ("copilot", "ai_only"):
+            raise UiError("mode must be copilot or ai_only")
+        repos = []
+        raw_repos = payload.get("repos") or []
+        if not isinstance(raw_repos, list):
+            raise UiError("repos must be a list")
+        for index, row in enumerate(raw_repos):
+            if not isinstance(row, dict):
+                raise UiError("repository row %d is not an object" % (index + 1))
+            name = str(row.get("name") or "").strip()
+            url = str(row.get("url") or "").strip()
+            local = str(row.get("path") or "").strip() or str(row.get("target") or "").strip()
+            ref = str(row.get("ref") or "").strip() or "auto"
+            scope = str(row.get("scope") or "").strip() or None
+            if not name and not url and not local:
+                continue
+            url_is_remote = url.startswith(("http://", "https://", "ssh://", "git://", "git@"))
+            if url and not url_is_remote and not local:
+                local, url = url, ""
+            if not name:
+                source = url or local
+                leaf = source.rstrip("/\\").replace("\\", "/").split("/")[-1]
+                if leaf.endswith(".git"):
+                    leaf = leaf[:-4]
+                name = leaf
+            if not name:
+                raise UiError("repository row %d needs a name or a URL or path" % (index + 1))
+            if not url and not local:
+                raise UiError("repository %s needs a URL or a local path" % name)
+            if local:
+                local = os.path.abspath(os.path.expanduser(local))
+                if not os.path.isdir(local):
+                    raise UiError("repository %s path does not exist: %s" % (name, local))
+                repos.append({"name": name, "url": "", "path": local, "ref": ref, "scope": scope})
+            else:
+                repos.append({"name": name, "url": url, "path": "", "ref": ref, "scope": scope})
+        build_results = payload.get("build_results") or []
+        if not isinstance(build_results, list) or not all(isinstance(item, dict) for item in build_results):
+            raise UiError("build_results must be a list of objects")
+        return {
+            "resume_path": resume_path,
+            "resume_params": _resume_params(resume_path, pages, review_path),
+            "pages": pages or "",
+            "review_path": review_path or "",
+            "job_path": job_path,
+            "mode": mode,
+            "repos": repos,
+            "build_results": build_results,
+            "fetch": bool(payload.get("fetch")),
+        }
+
+    def _session(self, sid: str) -> dict:
+        with self.lock:
+            session = self.sessions.get(sid)
+        if session is None:
+            raise UiError("that interview session is not open; start a new interview", 404)
+        return session
+
+    def _session_view(self, session: dict, include_brief: bool = True) -> dict:
+        view = {
+            "id": session["id"],
+            "created": session["created"],
+            "status": session["status"],
+            "mode": session["mode"],
+            "candidate": session["candidate"],
+            "turns": list(session["turns"]),
+            "question": session["current_question"],
+            "suggestion": session["suggestion"],
+            "run_id": session["run_id"],
+            "inputs": session["inputs"],
+            "max_questions": copilot.MAX_QUESTIONS,
+            "start_seconds": session.get("start_seconds"),
+        }
+        if include_brief:
+            view["brief"] = session["brief"]
+        if session["notes"] is not None:
+            view["notes"] = session["notes"]
+        if session["report"] is not None:
+            view["report"] = session["report"]
+        return view
+
+    def session_detail(self, sid: str) -> dict:
+        return self._session_view(self._session(sid))
+
+    def sessions_list(self) -> dict:
+        with self.lock:
+            items = [
+                {
+                    "id": session["id"],
+                    "created": session["created"],
+                    "status": session["status"],
+                    "candidate": session["candidate"],
+                    "turns": len(session["turns"]),
+                    "run_id": session["run_id"],
+                }
+                for session in self.sessions.values()
+            ]
+        items.sort(key=lambda item: item["created"], reverse=True)
+        return {"sessions": items}
+
+    def suggest(self, sid: str) -> dict:
+        session = self._session(sid)
+        with session["lock"]:
+            if session["status"] == "finished":
+                raise UiError("this interview is finished; start a new one or open its report")
+            if len(session["turns"]) >= copilot.MAX_QUESTIONS:
+                return {
+                    "question": None,
+                    "reason": "The interview reached its %d-question limit. Finish to see the report."
+                    % copilot.MAX_QUESTIONS,
+                }
+            started = time.time()
+            suggestion = session["interviewer"].suggest()
+            elapsed = round(time.time() - started, 3)
+            session["suggestion"] = suggestion
+            session["calls"].append({"method": "suggest", "result": suggestion, "seconds": elapsed})
+            return suggestion
+
+    def asked(self, sid: str, payload: dict) -> dict:
+        session = self._session(sid)
+        question = str(payload.get("question") or "").strip()
+        if not question:
+            suggestion = session.get("suggestion") or {}
+            question = str(suggestion.get("question") or "").strip()
+        if not question:
+            raise UiError("ask for a suggested question first, or type a question")
+        with session["lock"]:
+            if session["status"] == "finished":
+                raise UiError("this interview is finished")
+            started = time.time()
+            session["interviewer"].asked(question)
+            elapsed = round(time.time() - started, 3)
+            session["current_question"] = question
+            session["calls"].append({"method": "asked", "params": {"question": question}, "seconds": elapsed})
+            return {"question": question}
+
+    def record(self, sid: str, payload: dict) -> dict:
+        session = self._session(sid)
+        answer = payload.get("answer")
+        if answer is None:
+            answer = ""
+        answer = str(answer)
+        with session["lock"]:
+            if session["status"] == "finished":
+                raise UiError("this interview is finished")
+            question = session["current_question"] or str((session.get("suggestion") or {}).get("question") or "")
+            if not question:
+                raise UiError("ask a question before recording an answer")
+            probe = session["interviewer"].pending or session["interviewer"].last_suggested
+            area = getattr(probe, "area", "") if probe is not None else ""
+            level = getattr(probe, "level", None) if probe is not None else None
+            project = getattr(probe, "project", "") if probe is not None else ""
+            started = time.time()
+            result = session["interviewer"].record(answer)
+            elapsed = round(time.time() - started, 3)
+            turn = {
+                "number": len(session["turns"]) + 1,
+                "question": question,
+                "answer": answer,
+                "assessment": result.get("assessment", ""),
+                "follow_up": result.get("follow_up"),
+                "evidence": result.get("evidence") or [],
+                "seconds": elapsed,
+                "area": area,
+                "level": level,
+                "project": project,
+            }
+            session["turns"].append(turn)
+            session["calls"].append(
+                {
+                    "method": "record",
+                    "params": {"candidate_answer": answer},
+                    "result": result,
+                    "seconds": elapsed,
+                    "area": area,
+                    "level": level,
+                    "project": project,
+                }
+            )
+            session["current_question"] = ""
+            session["suggestion"] = None
+            return turn
+
+    def preview_notes(self, sid: str) -> dict:
+        session = self._session(sid)
+        with session["lock"]:
+            return session["interviewer"].notes()
+
+    def finish(self, sid: str) -> dict:
+        session = self._session(sid)
+        with session["lock"]:
+            if session["status"] != "finished":
+                started = time.time()
+                notes = session["interviewer"].notes()
+                report = session["interviewer"].report()
+                elapsed = round(time.time() - started, 3)
+                session["notes"] = notes
+                session["report"] = report
+                session["calls"].append({"method": "notes", "result": notes, "seconds": elapsed})
+                session["calls"].append({"method": "report", "result": report, "seconds": elapsed})
+                session["status"] = "finished"
+                session["finished"] = _now_iso()
+                session["run_id"] = self._save_run(session)
+            return {
+                "run_id": session["run_id"],
+                "notes": session["notes"],
+                "report": session["report"],
+                "status": session["status"],
+            }
+
+    def _save_run(self, session: dict) -> str:
+        os.makedirs(self.runs_dir, exist_ok=True)
+        base = "ui-%s-%s" % (_stamp(), _slugify(session["candidate"]) or "candidate")
+        run_id = base
+        suffix = 2
+        while os.path.exists(os.path.join(self.runs_dir, run_id)):
+            run_id = "%s-%d" % (base, suffix)
+            suffix += 1
+        folder = os.path.join(self.runs_dir, run_id)
+        os.makedirs(os.path.join(folder, "data"), exist_ok=True)
+        _write_json(os.path.join(folder, "brief.json"), session["brief"])
+        _write_json(os.path.join(folder, "notes.json"), session["notes"])
+        _write_json(os.path.join(folder, "report.json"), session["report"])
+        _write_json(
+            os.path.join(folder, "transcript.json"),
+            {
+                "candidate": session["candidate"],
+                "mode": "class",
+                "interview_mode": session["mode"],
+                "calls": session["calls"],
+            },
+        )
+        meta = {
+            "version": 1,
+            "id": run_id,
+            "origin": "ui",
+            "created": session["created"],
+            "finished": session.get("finished") or _now_iso(),
+            "candidate": session["candidate"],
+            "mode": session["mode"],
+            "inputs": session["inputs"],
+            "sources": session["sources"],
+            "build_results": session["build_results"],
+            "start_seconds": session.get("start_seconds"),
+        }
+        _write_json(os.path.join(folder, "meta.json"), meta)
+        with open(os.path.join(folder, "data", "resume.txt"), "w", encoding="utf-8") as handle:
+            handle.write(session.get("resume_text") or "")
+        with open(os.path.join(folder, "data", "job_description.md"), "w", encoding="utf-8") as handle:
+            handle.write(session.get("job_text") or "")
+        return run_id
+
+    # ------------------------------------------------------------- run library
+    def _resolve_run(self, run_id: str) -> str | None:
+        if not isinstance(run_id, str) or not SAFE_ID.match(run_id):
+            return None
+        if run_id.startswith("harness--"):
+            name = run_id[len("harness--") :]
+            candidate = os.path.join(STARTER_RUNS, name)
+            return candidate if os.path.isdir(candidate) else None
+        candidate = os.path.join(self.runs_dir, run_id)
+        if os.path.isdir(candidate) and run_id != "uploads":
+            return candidate
+        candidate = os.path.join(STARTER_RUNS, run_id)
+        if os.path.isdir(candidate):
+            return candidate
+        return None
+
+    def _run_entry(self, folder: str, origin: str, run_id: str) -> dict | None:
+        if not os.path.isdir(folder):
+            return None
+        brief = _read_json(os.path.join(folder, "brief.json"), {})
+        report = _read_json(os.path.join(folder, "report.json"), {})
+        transcript = _read_json(os.path.join(folder, "transcript.json"), {})
+        meta = _read_json(os.path.join(folder, "meta.json"), {})
+        if not any(isinstance(value, dict) and value for value in (brief, report)):
+            return None
+        candidate = ""
+        if isinstance(transcript, dict):
+            candidate = transcript.get("candidate") or ""
+        name = meta.get("candidate") or candidate or os.path.basename(folder)
+        mode = ""
+        if isinstance(transcript, dict):
+            mode = transcript.get("interview_mode") or transcript.get("mode") or ""
+        if meta.get("mode"):
+            mode = meta.get("mode")
+        role = (report.get("role") or brief.get("role") or {}) if isinstance(report, dict) else {}
+        job_fit = report.get("job_fit") if isinstance(report, dict) else []
+        assessed = sum(
+            1 for item in (job_fit or []) if isinstance(item, dict) and item.get("level") is not None
+        )
+        created = meta.get("finished") or meta.get("created") or ""
+        if not created:
+            newest = max(
+                (os.path.getmtime(os.path.join(folder, name)) for name in ("report.json", "transcript.json", "brief.json") if os.path.isfile(os.path.join(folder, name))),
+                default=os.path.getmtime(folder),
+            )
+            created = dt.datetime.fromtimestamp(newest).astimezone().isoformat(timespec="seconds")
+        claims = _claims_counts(brief if isinstance(brief, dict) else {})
+        return {
+            "id": run_id,
+            "origin": origin,
+            "name": name,
+            "candidate": candidate or name,
+            "mode": mode,
+            "created": created,
+            "verdict": (report.get("verdict") if isinstance(report, dict) else "") or "",
+            "summary": ((report.get("summary") if isinstance(report, dict) else "") or (brief.get("summary") if isinstance(brief, dict) else "") or ""),
+            "role": role.get("title", "") if isinstance(role, dict) else "",
+            "turns": _turn_count(transcript),
+            "claims": claims,
+            "job_fit_assessed": assessed,
+            "job_fit_total": len(job_fit or []),
+        }
+
+    def list_runs(self) -> dict:
+        ui_names: set[str] = set()
+        runs: list[dict] = []
+        if os.path.isdir(self.runs_dir):
+            for name in sorted(os.listdir(self.runs_dir)):
+                if name == "uploads" or not SAFE_ID.match(name):
+                    continue
+                folder = os.path.join(self.runs_dir, name)
+                if not os.path.isdir(folder):
+                    continue
+                entry = self._run_entry(folder, "ui", name)
+                if entry is not None:
+                    ui_names.add(name)
+                    runs.append(entry)
+        if os.path.isdir(STARTER_RUNS):
+            for name in sorted(os.listdir(STARTER_RUNS)):
+                if not SAFE_ID.match(name):
+                    continue
+                folder = os.path.join(STARTER_RUNS, name)
+                if not os.path.isdir(folder):
+                    continue
+                run_id = name if name not in ui_names else "harness--" + name
+                entry = self._run_entry(folder, "harness", run_id)
+                if entry is not None:
+                    runs.append(entry)
+        runs.sort(key=lambda item: (item.get("created") or "", item["id"]), reverse=True)
+        return {"runs": runs}
+
+    def _load_run_payload(self, folder: str, run_id: str = "") -> dict:
+        transcript = _read_json(os.path.join(folder, "transcript.json"), {})
+        brief = _read_json(os.path.join(folder, "brief.json"), {})
+        notes = _read_json(os.path.join(folder, "notes.json"), {})
+        report = _read_json(os.path.join(folder, "report.json"), {})
+        validation = _read_json(os.path.join(folder, "validation.json"), {})
+        latency = _read_json(os.path.join(folder, "latency.json"), {})
+        meta = _read_json(os.path.join(folder, "meta.json"), {})
+        if not isinstance(brief, dict):
+            brief = {}
+        if not isinstance(notes, dict):
+            notes = {}
+        if not isinstance(report, dict):
+            report = {}
+        turns: list[dict] = []
+        candidate = ""
+        interview_mode = ""
+        mode = ""
+        failure = None
+        if isinstance(transcript, dict):
+            try:
+                turns = viewer._turns(transcript)
+            except Exception:
+                turns = []
+            record_calls = [
+                call
+                for call in transcript.get("calls") or []
+                if isinstance(call, dict) and call.get("method") == "record"
+            ]
+            for index, call in enumerate(record_calls):
+                if index >= len(turns):
+                    break
+                for key in ("area", "project"):
+                    if key in call and not turns[index].get(key):
+                        turns[index][key] = call.get(key)
+                if turns[index].get("level") is None and call.get("level") is not None:
+                    turns[index]["level"] = call.get("level")
+            candidate = transcript.get("candidate") or ""
+            interview_mode = transcript.get("interview_mode") or ""
+            mode = transcript.get("mode") or ""
+            failure = transcript.get("failure")
+        elif isinstance(transcript, list):
+            for index, item in enumerate(transcript):
+                if not isinstance(item, dict):
+                    continue
+                turns.append(
+                    {
+                        "number": item.get("turn") or index + 1,
+                        "question": item.get("question") or "",
+                        "answer": item.get("answer") or "",
+                        "assessment": item.get("assessment") or "",
+                        "follow_up": item.get("follow_up"),
+                        "evidence": item.get("evidence") or [],
+                        "level": None,
+                        "seconds": None,
+                    }
+                )
+        if not candidate:
+            candidate = meta.get("candidate") or brief.get("candidate") or os.path.basename(folder)
+        data_dir = os.path.join(folder, "data")
+        data = {
+            "run": {
+                "id": run_id or os.path.basename(folder),
+                "folder": os.path.basename(folder),
+                "candidate": candidate,
+                "interview_mode": interview_mode or meta.get("mode") or "",
+                "mode": mode,
+                "failure": failure,
+                "has_data": os.path.isdir(data_dir),
+            },
+            "validation": validation,
+            "latency": latency,
+            "brief": brief,
+            "notes": notes,
+            "report": report,
+            "turns": turns,
+            "resume": _read_text(os.path.join(data_dir, "resume.txt")),
+            "job_description": _read_text(os.path.join(data_dir, "job_description.md")),
+            "model_note": viewer._model_note(brief),
+            "meta": meta if isinstance(meta, dict) else {},
+            "sources": (meta.get("sources") if isinstance(meta.get("sources"), dict) else {}),
+            "created": meta.get("finished") or meta.get("created") or "",
+        }
+        ui_prefix = os.path.realpath(self.runs_dir) + os.sep
+        data["origin"] = "ui" if os.path.realpath(folder + os.sep).startswith(ui_prefix) else "harness"
+        return data
+
+    def run_detail(self, run_id: str) -> dict:
+        folder = self._resolve_run(run_id)
+        if folder is None:
+            raise UiError("no such run: %s" % run_id, 404)
+        return self._load_run_payload(folder, run_id)
+
+    def run_file(self, run_id: str, name: str) -> tuple[bytes, str]:
+        folder = self._resolve_run(run_id)
+        if folder is None:
+            raise UiError("no such run: %s" % run_id, 404)
+        if not name or name not in RUN_FILES:
+            raise UiError("that file is not part of a run", 404)
+        target = _inside(folder, *name.split("/"))
+        if target is None or not os.path.isfile(target):
+            raise UiError("file not found in the run: %s" % name, 404)
+        raw = _read_text(target, MAX_FILE_BYTES)
+        kind = "application/json; charset=utf-8" if name.endswith(".json") else "text/plain; charset=utf-8"
+        return raw.encode("utf-8"), kind
+
+    # -------------------------------------------------------------- evidence
+    def _repo_root(self, folder: str | None, meta: dict, repo: str) -> str | None:
+        if not repo or not SAFE_COMPONENT.match(repo) or ".." in repo:
+            return None
+        if folder:
+            candidate = os.path.join(folder, "data", "repos")
+            if os.path.isdir(candidate):
+                direct = os.path.join(candidate, repo)
+                if os.path.isdir(direct):
+                    return direct
+        sources = meta.get("sources") if isinstance(meta, dict) else None
+        if isinstance(sources, dict):
+            entry = sources.get(repo)
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                root = entry["path"]
+                if os.path.isdir(root):
+                    return root
+        return None
+
+    def session_evidence(self, sid: str, query: dict) -> dict:
+        session = self._session(sid)
+        return self._evidence_payload(None, {"sources": session.get("sources") or {}, "build_results": session.get("build_results") or []}, query)
+
+    def evidence(self, run_id: str, query: dict) -> dict:
+        folder = self._resolve_run(run_id)
+        if folder is None:
+            return {"error": "no such run: %s" % run_id}
+        meta = _read_json(os.path.join(folder, "meta.json"), {})
+        if not isinstance(meta, dict):
+            meta = {}
+        return self._evidence_payload(folder, meta, query)
+
+    def _evidence_payload(self, folder: str | None, meta: dict, query: dict) -> dict:
+        kind = (query.get("kind") or [""])[0]
+        repo = (query.get("repo") or [""])[0]
+        if kind == "code":
+            path = (query.get("path") or [""])[0]
+            try:
+                start = int((query.get("start") or ["1"])[0])
+                end = int((query.get("end") or ["1"])[0])
+            except ValueError:
+                start, end = 1, 1
+            root = self._repo_root(folder, meta, repo)
+            if root is None:
+                return {"error": "The checked-out repository %r is not available for this run." % repo}
+            target = _inside(root, path)
+            if target is None:
+                return {"error": "That path is outside the repository."}
+            if not os.path.isfile(target):
+                return {"error": "No such file in the checked-out repository: %s/%s" % (repo, path)}
+            lines = _read_text(target, MAX_FILE_BYTES).splitlines()
+            start = max(1, start)
+            end = min(max(start, end), len(lines))
+            return {
+                "kind": "code",
+                "title": "%s/%s lines %d-%d" % (repo, path, start, end),
+                "lines": [{"number": number, "text": lines[number - 1]} for number in range(start, end + 1)],
+                "highlight": [start, end],
+            }
+        if kind == "commit":
+            commit = (query.get("commit") or [""])[0]
+            root = self._repo_root(folder, meta, repo)
+            if root is None:
+                return {"error": "The checked-out repository %r is not available for this run." % repo}
+            if not re.fullmatch(r"[0-9a-f]{7,40}", commit or ""):
+                return {"error": "That is not a commit id."}
+            try:
+                done = subprocess.run(
+                    ["git", "-c", "safe.directory=*", "-C", root, "show", "--stat", "--format=%H%n%an <%ae>%n%ad%n%s", commit],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=20,
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                return {"error": "git could not run: %s" % error}
+            if done.returncode != 0:
+                return {"error": "That commit does not resolve in %r: %s" % (repo, done.stderr.strip())}
+            return {
+                "kind": "commit",
+                "title": "commit %s in %s" % (commit[:10], repo),
+                "text": done.stdout[:MAX_COMMIT_CHARS],
+            }
+        if kind == "build":
+            if not repo or not SAFE_COMPONENT.match(repo):
+                return {"error": "No build result for the repo %r." % repo}
+            root = os.path.join(folder, "data", "build_results") if folder else ""
+            target = _inside(root, repo) if root and os.path.isdir(root) else None
+            if target is not None and os.path.isdir(target):
+                pieces = []
+                for name in ("build.log", "run_output.txt"):
+                    text = _read_text(os.path.join(target, name), MAX_LOG_CHARS)
+                    if text:
+                        pieces.append("=== %s ===\n%s" % (name, text))
+                if pieces:
+                    return {"kind": "build", "title": "build output: %s" % repo, "text": "\n\n".join(pieces)}
+            results = meta.get("build_results")
+            if isinstance(results, list):
+                for item in results:
+                    if isinstance(item, dict) and item.get("repo") == repo:
+                        pieces = []
+                        for key in ("build_log", "run_output"):
+                            text = item.get(key)
+                            if isinstance(text, str) and text.strip():
+                                pieces.append("=== %s ===\n%s" % (key, text[:MAX_LOG_CHARS]))
+                        if pieces:
+                            return {"kind": "build", "title": "build output: %s" % repo, "text": "\n\n".join(pieces)}
+            return {"error": "No captured build log is stored for this run."}
+        return {"error": "Unknown evidence kind."}
+
+    # ------------------------------------------------------------------ rank
+    def rank(self, payload: dict) -> dict:
+        ids = payload.get("runs")
+        if not isinstance(ids, list) or not ids:
+            raise UiError("select at least one saved run to compare")
+        entries = []
+        info: dict[str, dict] = {}
+        seen: set[str] = set()
+        for raw in ids:
+            rid = str(raw)
+            if rid in seen:
+                continue
+            seen.add(rid)
+            folder = self._resolve_run(rid)
+            if folder is None:
+                raise UiError("no such run: %s" % rid)
+            data = self._load_run_payload(folder, rid)
+            report = data.get("report") or {}
+            if not report:
+                raise UiError("run %s has no report yet" % rid)
+            entries.append({"candidate": rid, "report": report})
+            skills = report.get("skills") or {}
+            info[rid] = {
+                "run_id": rid,
+                "name": data["run"]["candidate"] or rid,
+                "verdict": report.get("verdict") or "",
+                "origin": data.get("origin") or "",
+                "skills": {
+                    key: (skills.get(key) or {}).get("level") if isinstance(skills.get(key), dict) else None
+                    for key in ("ownership", "understanding", "design_reasoning")
+                },
+            }
+        result = copilot.Interviewer().rank({"path": str(payload.get("job") or "")}, entries)
+        ranking = []
+        for entry in result.get("ranking") or []:
+            merged = dict(info.get(entry["candidate"], {"run_id": entry["candidate"], "name": entry["candidate"]}))
+            merged["reason"] = entry.get("reason") or ""
+            ranking.append(merged)
+        return {"ranking": ranking}
+
+
+# ------------------------------------------------------------------- server
+class Handler(BaseHTTPRequestHandler):
+    app: UiApp | None = None
+    server_version = "EvidentUI/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # keep the terminal quiet
+        pass
+
+    # ------------------------------------------------------------- responses
+    def _local_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host:
+            hostname = host.split(":")[0].strip("[]")
+            if hostname not in ("127.0.0.1", "localhost", "::1"):
+                return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            parsed = urlparse(origin)
+            if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+                return False
+            if host and parsed.netloc != host:
+                return False
+        return True
+
+    def _send(self, body: bytes, kind: str, code: int = 200, extra: dict | None = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, payload, code: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send(body, "application/json; charset=utf-8", code)
+
+    def _error(self, error: Exception) -> None:
+        if isinstance(error, UiError):
+            body = {"error": error.message}
+            body.update(error.extra)
+            self._json(body, error.status)
+            return
+        traceback.print_exc(file=sys.stderr)
+        self._json({"error": "internal error: %s: %s" % (type(error).__name__, error)}, 500)
+
+    def _body(self) -> dict:
+        raw_length = self.headers.get("Content-Length")
+        try:
+            length = int(raw_length or 0)
+        except ValueError:
+            raise UiError("invalid Content-Length")
+        if length < 0 or length > MAX_BODY_BYTES:
+            self.close_connection = True
+            raise UiError("the request body is too large", 413)
+        # Read the body before any other check so an error reply never leaves
+        # unread bytes on a kept-alive connection (the client would see a reset).
+        raw = self.rfile.read(length) if length else b""
+        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if kind and kind != "application/json":
+            raise UiError("requests must be JSON")
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise UiError("the request body is not valid JSON")
+        if not isinstance(data, dict):
+            raise UiError("the request body must be a JSON object")
+        return data
+
+    def _refuse_nonlocal(self) -> None:
+        self.close_connection = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if 0 < length <= 1024 * 1024:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+        self._send(
+            json.dumps({"error": "this server only answers local requests"}).encode("utf-8"),
+            "application/json; charset=utf-8",
+            403,
+        )
+
+    def _static(self, name: str) -> None:
+        if name not in STATIC_FILES:
+            raise UiError("not found", 404)
+        path = os.path.join(STATIC_DIR, name)
+        try:
+            with open(path, "rb") as handle:
+                body = handle.read()
+        except OSError:
+            raise UiError("not found", 404)
+        extra = {"Content-Security-Policy": CSP} if name == "index.html" else None
+        self._send(body, STATIC_FILES[name], 200, extra)
+
+    # ------------------------------------------------------------------- GET
+    def do_GET(self) -> None:  # noqa: N802 - name fixed by the base class
+        if not self._local_ok():
+            self._refuse_nonlocal()
+            return
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        query = parse_qs(parsed.query)
+        app = self.app
+        try:
+            if app is None:
+                raise UiError("the UI app is not attached", 500)
+            if path in ("/", "/index.html"):
+                self._static("index.html")
+                return
+            if path == "/favicon.ico":
+                if os.path.isfile(os.path.join(STATIC_DIR, "favicon.svg")):
+                    self._static("favicon.svg")
+                else:
+                    self._send(b"", "image/svg+xml", 204)
+                return
+            if path.startswith("/static/"):
+                self._static(path[len("/static/") :])
+                return
+            if path == "/api/health":
+                self._json({"ok": True})
+                return
+            if path == "/api/meta":
+                self._json(app.meta())
+                return
+            if path == "/api/sessions":
+                self._json(app.sessions_list())
+                return
+            if path == "/api/runs":
+                self._json(app.list_runs())
+                return
+            match = re.match(r"^/api/session/([A-Za-z0-9_-]{1,64})(/[a-z]+)?$", path)
+            if match:
+                sid = match.group(1)
+                action = match.group(2) or ""
+                if not action:
+                    self._json(app.session_detail(sid))
+                    return
+                if action == "/evidence":
+                    self._json(app.session_evidence(sid, query))
+                    return
+            match = RUN_ROUTE.match(path)
+            if match:
+                run_id = match.group(1)
+                action = match.group(2) or ""
+                if not action:
+                    self._json(app.run_detail(run_id))
+                    return
+                if action == "/evidence":
+                    self._json(app.evidence(run_id, query))
+                    return
+                if action == "/file":
+                    name = (query.get("name") or [""])[0]
+                    body, kind = app.run_file(run_id, name)
+                    self._send(body, kind)
+                    return
+            raise UiError("not found", 404)
+        except Exception as error:  # noqa: BLE001 - every route returns JSON on failure
+            self._error(error)
+
+    # ------------------------------------------------------------------ POST
+    def do_POST(self) -> None:  # noqa: N802 - name fixed by the base class
+        if not self._local_ok():
+            self._refuse_nonlocal()
+            return
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        app = self.app
+        try:
+            if app is None:
+                raise UiError("the UI app is not attached", 500)
+            body = self._body()
+            if path == "/api/upload":
+                self._json(app.upload(body))
+                return
+            if path == "/api/resume/parse":
+                self._json(app.parse_resume(body))
+                return
+            if path == "/api/job/parse":
+                self._json(app.parse_job(body))
+                return
+            if path == "/api/session/start":
+                self._json(app.start_session(body))
+                return
+            match = SESSION_ROUTE.match(path)
+            if match:
+                sid, action = match.group(1), match.group(2)
+                if action == "suggest":
+                    self._json(app.suggest(sid))
+                    return
+                if action == "asked":
+                    self._json(app.asked(sid, body))
+                    return
+                if action == "record":
+                    self._json(app.record(sid, body))
+                    return
+                if action == "notes":
+                    self._json(app.preview_notes(sid))
+                    return
+                if action == "finish":
+                    self._json(app.finish(sid))
+                    return
+                if action == "discard":
+                    app.sessions.pop(sid, None)
+                    self._json({"discarded": True})
+                    return
+            if path == "/api/rank":
+                self._json(app.rank(body))
+                return
+            raise UiError("not found", 404)
+        except Exception as error:  # noqa: BLE001 - every route returns JSON on failure
+            self._error(error)
+
+
+# ------------------------------------------------------------------ lifecycle
+def make_server(port: int = 0, runs_dir: str | None = None, app: UiApp | None = None):
+    """Build a local server for tests or `main`; port 0 picks a free port."""
+    application = app or UiApp(runs_dir)
+    handler = type("BoundUiHandler", (Handler,), {"app": application})
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.daemon_threads = True
+    return server, application
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.cli ui",
+        description="Run the local evidence-first interview UI on 127.0.0.1.",
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="port to listen on (0 picks a free one)")
+    parser.add_argument("--runs-dir", default="", help="folder for saved UI runs (default: ui-runs/)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    args = parser.parse_args(argv)
+
+    app = UiApp(args.runs_dir or None)
+    server, _ = make_server(args.port, app=app)
+    url = "http://127.0.0.1:%d/" % server.server_address[1]
+    print("Evidence-first interview UI")
+    print("Open %s (Ctrl-C to stop)" % url)
+    print("Saved runs: %s" % app.runs_dir)
+    if not args.no_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:  # noqa: BLE001 - a missing browser is not fatal
+            pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

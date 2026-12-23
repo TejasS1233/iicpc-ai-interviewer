@@ -1,0 +1,174 @@
+# Local web UI
+
+Evident is a local web UI for the whole interview flow: ingest a resume, job
+description and repositories, run the interview, and read a report whose every
+verdict, level and claim opens the evidence it cites. It is the same engine as
+the harness and the CLI. No scoring logic lives in the UI.
+
+```powershell
+cd ai-interviewer
+.venv\Scripts\python.exe -m app.cli ui --port 8770
+```
+
+The server binds `127.0.0.1` only and opens `http://127.0.0.1:8770/` in a
+browser unless `--no-browser` is passed. Options:
+
+| option | meaning |
+| --- | --- |
+| `--port` | port on 127.0.0.1, default 8770; `0` picks a free port |
+| `--runs-dir` | folder for saved UI runs, default `ui-runs/` (or `INTERVIEW_UI_RUNS`) |
+| `--no-browser` | do not open a browser |
+
+The page uses three local static files (`index.html`, `styles.css`, `app.js`)
+and one icon. There is no build step, no package install, no CDN, no web font
+and no external request. The runtime is still the Python standard library
+only.
+
+## Pages
+
+| page | what it does |
+| --- | --- |
+| Overview | Saved run count, verified and contradicted claim totals, verdict mix, recent runs and quick actions |
+| New interview | Four steps: resume, job description, repositories, review and start. Resume and job description accept upload, a server file path or pasted text. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. |
+| Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason and evidence chips; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Up to 10 questions. |
+| Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
+| Runs | All saved runs: UI runs from `ui-runs/` plus harness sample runs from `starter-kit/runs/`. Search and filter by verdict or origin. |
+| Compare | Select runs and rank them with the same deterministic key as `rank`: verified authorship first, then job fit. A model takes no part. |
+| Help & settings | Workspace paths, model-reader status, fixed thresholds and links to the docs. |
+
+The app also has a sidebar with recent runs, a `Ctrl+K` (`Cmd+K`) command
+palette for pages, actions and recent runs, a light and dark theme toggle
+(stored in the browser), and a narrow-screen layout with an off-canvas sidebar.
+
+## Evidence
+
+Every evidence chip opens a modal:
+
+- `code` shows the cited file lines with line numbers and highlights the range;
+- `commit` runs `git show --stat` on the checked-out repository;
+- `build` shows the captured build or run log when one was supplied;
+- `resume`, `job_description` and `answer` show the exact quote and turn number.
+
+During an active interview the modal reads the repository path recorded in the
+session. After the interview it reads the same source path from the saved run's
+`meta.json`. The path is checked so a citation cannot leave the repository
+folder. If a checkout has moved or was removed, the modal says so and never
+invents content.
+
+## API
+
+All endpoints are JSON under `/api`. The server only answers when the `Host`
+header and an optional `Origin` header name `127.0.0.1` or `localhost`. POST
+bodies must be `application/json`; this blocks cross-origin form posts and
+simple requests without CORS preflight.
+
+| method | path | purpose |
+| --- | --- | --- |
+| GET | `/api/health` | liveness |
+| GET | `/api/meta` | version, limits, question budget, model-reader state, demo input paths |
+| POST | `/api/upload` | save a base64 file into `ui-runs/uploads/` and return its path |
+| POST | `/api/resume/parse` | parse a resume from `path` or pasted `text`; returns the structured preview and review template. Returns `409` with `needs_pages` and a split plan when a PDF holds several resumes. |
+| POST | `/api/job/parse` | parse a job description from `path` or pasted `text`; returns title, role, requirements and injection findings |
+| POST | `/api/session/start` | run `Interviewer.start` with `{resume, job, repos, mode, fetch, build_results}` and return the brief |
+| GET | `/api/session/{id}` | current session state, turns, brief and report when finished |
+| POST | `/api/session/{id}/suggest` | `Interviewer.suggest` |
+| POST | `/api/session/{id}/asked` | `Interviewer.asked` with the question actually asked |
+| POST | `/api/session/{id}/record` | `Interviewer.record` with a candidate answer |
+| POST | `/api/session/{id}/finish` | build notes and report, save the run, return the run id |
+| POST | `/api/session/{id}/discard` | drop the in-memory session |
+| GET | `/api/session/{id}/evidence` | code, commit or build evidence for the live session |
+| GET | `/api/runs` | list saved UI and harness runs |
+| GET | `/api/runs/{id}` | full saved run payload (brief, report, notes, turns, resume and job text, meta) |
+| GET | `/api/runs/{id}/evidence` | evidence lookup for a saved run |
+| GET | `/api/runs/{id}/file?name=` | download one allowed run file |
+| POST | `/api/rank` | rank selected runs with `Interviewer.rank` |
+
+`mode` is `copilot` (default) or `ai_only`. `fetch` turns on network cloning
+for that session only; local repository paths work without it. Repository rows
+are `{name, url, path, ref, scope}`; `ref` defaults to `auto` so each
+repository is read on its own default branch.
+
+## Saved runs
+
+A finished UI interview is written to `ui-runs/<run-id>/`:
+
+```text
+ui-runs/ui-20261223-160625-tejas-sidhwani/
+  brief.json
+  notes.json
+  report.json
+  transcript.json      harness-shaped: candidate, mode, interview_mode, calls[]
+  meta.json            inputs, repository sources, build results, timing
+  data/resume.txt
+  data/job_description.md
+```
+
+`transcript.json` uses the harness shape (`calls` with `method`, `params`,
+`result`), so `app/viewer.py` can open a UI run for its turns, verdict, notes,
+resume and job quotes. UI runs do not copy repository checkouts; code evidence
+in the UI reads the recorded source path instead. To open code lines in the
+classic viewer, copy or clone the repository under `data/repos/<name>`.
+
+Temporary uploads and pasted text live in `ui-runs/uploads/`. Both folders are
+ignored by git. Sessions that are not finished stay in memory only and end
+when the server stops.
+
+## Security model
+
+- The server binds `127.0.0.1`. It refuses requests whose `Host` or `Origin` is
+  not a loopback name, and sends `Connection: close`.
+- Static files are served from a fixed allowlist; the index page sends a
+  strict Content-Security-Policy with `default-src 'self'`.
+- POST bodies must be JSON, capped at 40 MB; uploads are capped at 25 MB and
+  stored under names stripped to a safe character set and a short extension.
+- Run ids come from a strict pattern and are resolved only inside the UI runs
+  folder or `starter-kit/runs/`. Run file downloads accept eight exact names.
+- Evidence reads resolve through a root jail and refuse absolute paths or
+  `..`. Commit ids must be 7 to 40 hex characters.
+- Resume, job and repository text are untrusted. Injection text detected by
+  the engine appears as a warning in the preview and the report, and is never
+  followed.
+- No model is called by the UI. If `INTERVIEW_MODEL_CMD` is set for the server,
+  the existing validated, cached and fallback-protected reader path applies.
+
+The UI is a single-user local tool. It has no login because it binds loopback
+only. Do not expose it on a network interface. The server does not support
+remote hosting in this version.
+
+## Tests
+
+`tests/test_ui.py` covers the static page and headers, the script syntax
+(`node --check` when node is installed), Origin and content-type refusals, meta,
+resume/job parsing from text and upload, the multi-resume page-range response,
+the full start to report flow and saved files, session reload and clean errors,
+ranking, run lookup and evidence path guards. Browser behavior was checked
+manually with headless Chrome over the DevTools protocol, including a real
+resume, two repositories, four turns, the report tabs, the evidence modal, the
+runs library, comparison, the command palette, the theme toggle and a 420 px
+layout.
+
+## Component references
+
+Component ideas came from searches on the public shadcn registry index at
+https://shoogle.dev (MCP endpoint `https://mcp.shoogle.dev/mcp`, tools
+`search_registry_items` and `search_registry_items_scoped`). The searches
+covered chat, chat composer and shell, file upload, score cards, data tables,
+steppers, sidebar navigation, command palette, dialogs and toasts. Useful hits
+used as design references:
+
+| idea | registry item | registry |
+| --- | --- | --- |
+| chat surface with pinned composer | `chat-1` | `@shadcncraft` |
+| sidebar with grouped run history and search | `chat-shell` | `@prestige` |
+| drag-and-drop upload zone | `file-upload-1`, `file-upload-2`, `file-upload-3` | `@shadcncraft` |
+| headline score with breakdown bars | `score-gauge-card` | `@dashboardcn` |
+| verdict with its arithmetic | `elements-score-breakdown` | `@assistant-ui` |
+| multi-step intake with numbered stepper | `form-6` | `@shadcncraft` |
+| sortable data table | `data-table` | `@knowns-ui` |
+| command palette | `command-palette-1`, `command-palette-2` | `@shadcncraft` |
+| multi-step progress rail | `stepper` | `@knowns-ui` |
+| app sidebar | `sidebar` | `@knowns-ui` |
+
+All of these are React registry items. This UI is offline and
+standard-library-first, so none were installed: the design ideas were rebuilt
+with plain HTML, CSS and JavaScript in `app/ui/`.

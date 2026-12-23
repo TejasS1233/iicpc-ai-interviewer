@@ -183,7 +183,7 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 291 collected tests (unit and harness integration) |
+| test suite | 305 collected tests (unit, UI server and harness integration) |
 | hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | preparation time | about 5.5 s per candidate in-process (limit 600 s) |
@@ -218,6 +218,7 @@ deterministic path on any doubt.
 - Python 3.11 or newer
 - `git` (repository history and authorship are evidence)
 - Windows PowerShell shown below; on macOS/Linux use `.venv/bin/python`
+- `node` is optional: only one UI test uses it to syntax-check `app/ui/app.js`
 
 The runtime itself needs **only the Python standard library**, with no packages to install, no
 network access and no GPU. `pytest` and `ruff` are development-only.
@@ -250,6 +251,35 @@ cloned repository, and writes `brief.json`, `notes.json`, `report.json`, `transc
 Every chip in the page opens what it cites: the exact file lines from the checked-out
 repository, the commit, the build log, the resume quote, or the turn of the conversation.
 The viewer reads only the files the harness wrote, so it cannot change a score.
+
+### Local web UI
+
+```powershell
+.venv\Scripts\python.exe -m app.cli ui --port 8770
+```
+
+This opens **Evident**, a local web UI for the whole flow. It binds `127.0.0.1` only,
+loads three local static files, and has no build step, no CDN and no external request.
+It is the same engine as the harness and the CLI: the UI has no scoring logic of its own.
+
+- **New interview**: upload, paste or point at a resume (PDF, DOCX, text), a job
+description and any repositories. The parsed preview shows name, confidence, warnings,
+projects, experience, tiered items and skills before you start. A multi-resume PDF asks
+for a page range instead of guessing.
+- **Interview**: up to ten questions from the plan, with editable suggestions in copilot
+mode or automatic questions in AI-only mode, per-answer assessment, follow-ups and
+evidence chips.
+- **Report**: verdict, skill gauges, project verdicts, job fit by requirement,
+resume-only entries and items, transcript, ingestion warnings and declared heuristics.
+Every chip opens code lines, a commit, a build log, a resume quote or an answer.
+- **Runs and Compare**: saved UI runs and harness sample runs in one library, and ranking
+with the same deterministic key as the `rank` method.
+- **Help**: workspace paths, model-reader status, fixed thresholds and limits.
+
+Finished UI runs are saved to `ui-runs/` (ignored by git) as `brief.json`, `notes.json`,
+`report.json`, `transcript.json`, `meta.json` and the resume and job text. The transcript
+uses the harness shape, so `app/viewer.py` can open a UI run too. See `docs/UI.md` for
+the API, the saved layout, the Shoogle component references and the security model.
 
 ### Full verification
 
@@ -345,7 +375,9 @@ app/
     pdf.py            dependency-free, layout-preserving PDF text extraction
     lexicon.py        shared technologies, section aliases, claim types and matcher
     resume.py         structured resume, confidence, review payload, text/PDF/DOCX fallback
-  cli.py              real-use command line: resume, job, interview, rank, serve
+  cli.py              real-use command line: resume, job, interview, ui, rank, serve
+  ui.py               local web UI server: sessions, saved runs, evidence API
+  ui/                 offline static front end (index.html, styles.css, app.js, icon)
     repository.py     local/remote acquisition, branch fallback, scope, fork, cache
     roles.py          strict role-config loader, detection and concept expansion
   roles/              17 validated JSON role definitions
@@ -360,12 +392,13 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (six tasks)
 calibration/          manifest, results and generated report for the labelled set
-tests/                291 unit and harness-integration tests, including reader, hold-out and persona tests
+tests/                305 unit, UI and harness-integration tests, including reader, hold-out and persona tests
 scripts/             run drivers, calibration builder, calibration runner, hold-out check and report generators
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/HOLDOUT.md       public hold-out files, per-field labels, metrics and invariants
 docs/LIMITS.md        what the checks can and cannot prove, and known parser limits
 docs/LATENCY.md       measured preparation, per-method time, memory and VRAM
+docs/UI.md            local web UI pages, API, saved runs, security model and Shoogle references
 PROOF.md              generated trust results
 Dockerfile            harness --docker-image entry point
 ```

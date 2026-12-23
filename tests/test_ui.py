@@ -1,0 +1,350 @@
+"""The local UI server: static page, guarded API, full session flow and saved runs."""
+from __future__ import annotations
+
+import base64
+import json
+import shutil
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from app import cli, ui
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "starter-kit" / "candidates" / "candidate_01"
+SAMPLE2 = ROOT / "starter-kit" / "candidates" / "candidate_02"
+
+
+@pytest.fixture()
+def server(tmp_path):
+    app = ui.UiApp(str(tmp_path / "runs"))
+    httpd, app = ui.make_server(0, app=app)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = "http://127.0.0.1:%d" % httpd.server_address[1]
+    try:
+        yield base, app
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def _request(base, path, payload=None, headers=None):
+    data = None
+    request_headers = dict(headers or {})
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        request_headers.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(base + path, data=data, headers=request_headers, method="POST" if data is not None else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
+
+
+def _json(base, path, payload=None):
+    status, _headers, body = _request(base, path, payload)
+    return status, json.loads(body.decode("utf-8"))
+
+
+def test_the_ui_command_is_registered():
+    args = cli.build_parser().parse_args(["ui", "--no-browser", "--port", "0"])
+    assert args.func is cli.cmd_ui
+    assert args.port == 0
+    assert args.no_browser is True
+
+
+def test_the_page_is_local_and_sends_a_strict_policy(server):
+    base, _app = server
+    status, headers, body = _request(base, "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    assert "Evident" in html
+    assert "/static/app.js" in html
+    assert "Content-Security-Policy" in headers
+    assert "default-src 'self'" in headers["Content-Security-Policy"]
+    assert "http://" not in html.replace("http://127.0.0.1", "")
+    assert "https://" not in html
+    for name in ("app.js", "styles.css", "favicon.svg"):
+        code, _headers, content = _request(base, "/static/" + name)
+        assert code == 200
+        assert content
+    status, _headers, body = _request(base, "/static/../../app/ui.py")
+    assert status == 404
+    status, _headers, body = _request(base, "/api/health")
+    assert status == 200 and json.loads(body)["ok"] is True
+
+
+def test_static_assets_load_no_remote_content(server):
+    base, _app = server
+    for name in ("app.js", "styles.css"):
+        _code, _headers, content = _request(base, "/static/" + name)
+        text = content.decode("utf-8")
+        assert "@import" not in text
+        assert "url(http" not in text
+        assert "fetch('http" not in text and 'fetch("http' not in text
+        assert "src=\"http" not in text and "src='http" not in text
+        assert "cdn." not in text
+
+
+def test_the_ui_script_parses():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    source = ROOT / "app" / "ui" / "app.js"
+    done = subprocess.run([node, "--check", str(source)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_foreign_origins_are_refused(server):
+    base, _app = server
+    status, _headers, body = _request(base, "/api/meta", headers={"Origin": "http://evil.example"})
+    assert status == 403
+    status, _headers, body = _request(
+        base,
+        "/api/job/parse",
+        {"text": "Requirements:\n- Python"},
+        headers={"Origin": "http://evil.example"},
+    )
+    assert status == 403
+
+
+def test_non_json_posts_are_refused(server):
+    base, _app = server
+    request = urllib.request.Request(
+        base + "/api/resume/parse",
+        data=b"text=hello",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        urllib.request.urlopen(request, timeout=30)
+    assert caught.value.code == 400
+
+
+def test_meta_lists_workspace_and_model_state(server):
+    base, app = server
+    status, meta = _json(base, "/api/meta")
+    assert status == 200
+    assert meta["max_questions"] == 10
+    assert meta["offline"] is True
+    assert meta["runs_dir"] == app.runs_dir
+    assert meta["bind"] == "127.0.0.1"
+    assert "configured" in meta["model"]
+    assert meta["constants"]["author_min_verified"] == 2
+    assert meta["sample"]["resume"].endswith("resume.txt")
+    assert meta["sample"]["job"].endswith("job_description.md")
+
+
+def test_resume_and_job_parse_from_text_and_upload(server):
+    base, app = server
+    resume_text = "Aarav Sharma\naarav@example.com\n\nPROJECTS\nLedger Tool\n- Built a Python ledger tool with SQLite storage and 12 unit tests.\n\nSKILLS\nPython, SQLite, Docker\n"
+    status, parsed = _json(base, "/api/resume/parse", {"text": resume_text})
+    assert status == 200, parsed
+    assert parsed["name"] == "Aarav Sharma"
+    assert parsed["projects"], parsed
+    assert "Python" in parsed["skills"]
+    path = parsed["path"]
+    assert path.startswith(str(Path(app.runs_dir) / "uploads"))
+
+    blob = base64.b64encode(b"Requirements:\n- Python\n- SQLite\n").decode("ascii")
+    status, uploaded = _json(base, "/api/upload", {"filename": "jd.md", "content_base64": blob})
+    assert status == 200 and uploaded["bytes"] > 0
+    status, job = _json(base, "/api/job/parse", {"path": uploaded["path"]})
+    assert status == 200
+    assert len(job["requirements"]) == 2
+    assert job["role"]["id"]
+
+
+def test_missing_files_and_empty_requests_return_clean_errors(server):
+    base, _app = server
+    status, body = _json(base, "/api/resume/parse", {"path": "does-not-exist.pdf"})
+    assert status == 400 and "not found" in body["error"].lower()
+    status, body = _json(base, "/api/resume/parse", {})
+    assert status == 400
+    status, body = _json(base, "/api/job/parse", {"text": "   "})
+    assert status == 400
+    status, body = _json(base, "/api/upload", {"filename": "x.txt", "content_base64": ""})
+    assert status == 400
+
+
+def test_multi_resume_pdf_asks_for_pages(server):
+    holdout = ROOT / "scripts" / "holdout" / "harvard.pdf"
+    if not holdout.exists():
+        pytest.skip("holdout PDFs are local only")
+    base, _app = server
+    status, body = _json(base, "/api/resume/parse", {"path": str(holdout)})
+    assert status == 409
+    assert body.get("needs_pages") is True
+    assert body.get("page_count", 0) > 1
+    assert "plan" in body
+
+
+def test_a_full_interview_flow_saves_a_runnable_report(server):
+    base, app = server
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    status, started = _json(
+        base,
+        "/api/session/start",
+        {
+            "resume": {"path": str(SAMPLE / "resume.txt")},
+            "job": {"path": str(SAMPLE / "job_description.md")},
+            "repos": [],
+            "mode": "copilot",
+        },
+    )
+    assert status == 200, started
+    sid = started["id"]
+    assert started["brief"]["summary"]
+    assert started["brief"]["role"]["id"]
+
+    status, suggestion = _json(base, "/api/session/%s/suggest" % sid, {})
+    assert status == 200 and suggestion["question"]
+    assert suggestion["reason"]
+
+    status, asked = _json(base, "/api/session/%s/asked" % sid, {"question": suggestion["question"]})
+    assert status == 200 and asked["question"] == suggestion["question"]
+
+    answer = (
+        "I built the notes tool in Python with the standard library. I chose SQLite for storage "
+        "because it keeps the tool single file and makes tests deterministic."
+    )
+    status, turn = _json(base, "/api/session/%s/record" % sid, {"answer": answer})
+    assert status == 200
+    assert turn["number"] == 1
+    assert turn["question"] == suggestion["question"]
+    assert turn["assessment"]
+    assert turn["area"]
+
+    status, detail = _json(base, "/api/session/%s" % sid)
+    assert status == 200 and len(detail["turns"]) == 1
+
+    status, finished = _json(base, "/api/session/%s/finish" % sid, {})
+    assert status == 200
+    run_id = finished["run_id"]
+    assert finished["report"]["verdict"]
+    assert finished["report"]["heuristics"]
+    assert finished["notes"]
+
+    run_dir = Path(app.runs_dir) / run_id
+    for name in ("brief.json", "report.json", "notes.json", "transcript.json", "meta.json"):
+        assert (run_dir / name).exists(), name
+    assert (run_dir / "data" / "resume.txt").exists()
+    assert (run_dir / "data" / "job_description.md").exists()
+    transcript = json.loads((run_dir / "transcript.json").read_text(encoding="utf-8"))
+    assert transcript["candidate"] and transcript["interview_mode"] == "copilot"
+
+    status, runs = _json(base, "/api/runs")
+    assert status == 200
+    ids = [item["id"] for item in runs["runs"]]
+    assert run_id in ids
+    entry = next(item for item in runs["runs"] if item["id"] == run_id)
+    assert entry["origin"] == "ui"
+    assert entry["turns"] == 1
+    assert entry["verdict"] == finished["report"]["verdict"]
+
+    status, payload = _json(base, "/api/runs/%s" % run_id)
+    assert status == 200
+    assert payload["turns"][0]["answer"] == answer
+    assert payload["report"]["verdict"] == finished["report"]["verdict"]
+    assert payload["resume"]
+    assert payload["job_description"]
+
+    status, _headers, raw = _request(base, "/api/runs/%s/file?name=report.json" % run_id)
+    assert status == 200
+    assert json.loads(raw)["verdict"] == finished["report"]["verdict"]
+    status, _headers, _raw = _request(base, "/api/runs/%s/file?name=../../app/ui.py" % run_id)
+    assert status == 404
+
+
+def test_sessions_survive_reload_and_validation_errors_are_clean(server):
+    base, _app = server
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    status, body = _json(base, "/api/session/start", {"resume": {"path": str(SAMPLE / "resume.txt")}, "job": {"path": str(SAMPLE / "job_description.md")}, "repos": [{"name": "", "url": "", "path": ""}]})
+    assert status == 200
+    sid = body["id"]
+    status, detail = _json(base, "/api/session/%s" % sid)
+    assert status == 200 and detail["id"] == sid and detail["status"] == "active"
+    status, sessions = _json(base, "/api/sessions")
+    assert status == 200 and any(item["id"] == sid for item in sessions["sessions"])
+    status, body = _json(base, "/api/session/missing-id")
+    assert status == 404
+    status, body = _json(base, "/api/session/%s/record" % sid, {"answer": "hello"})
+    assert status == 400 and "question" in body["error"].lower()
+    status, body = _json(base, "/api/session/start", {"resume": {"path": str(SAMPLE / "resume.txt")}, "job": {"path": str(SAMPLE / "job_description.md")}, "mode": "weird"})
+    assert status == 400
+
+
+def test_rank_orders_saved_runs(server):
+    base, _app = server
+    if not ((SAMPLE / "resume.txt").exists() and (SAMPLE2 / "resume.txt").exists()):
+        pytest.skip("starter-kit candidate files are missing")
+    run_ids = []
+    for sample in (SAMPLE, SAMPLE2):
+        status, started = _json(
+            base,
+            "/api/session/start",
+            {"resume": {"path": str(sample / "resume.txt")}, "job": {"path": str(sample / "job_description.md")}, "repos": [], "mode": "copilot"},
+        )
+        assert status == 200, started
+        status, finished = _json(base, "/api/session/%s/finish" % started["id"], {})
+        assert status == 200
+        run_ids.append(finished["run_id"])
+    status, result = _json(base, "/api/rank", {"runs": run_ids})
+    assert status == 200, result
+    assert len(result["ranking"]) == 2
+    for entry in result["ranking"]:
+        assert entry["run_id"] in run_ids
+        assert entry["reason"]
+        assert "skills" in entry
+    status, body = _json(base, "/api/rank", {"runs": []})
+    assert status == 400
+
+
+def test_run_lookup_and_evidence_guards(server):
+    base, _app = server
+    status, body = _json(base, "/api/runs/..%2f..%2fsecret")
+    assert status == 404
+    status, body = _json(base, "/api/runs/missing-run")
+    assert status == 404
+    run = ROOT / "starter-kit" / "runs" / "v2-01"
+    if not (run / "transcript.json").exists():
+        pytest.skip("harness runs are generated by scripts/run_all.py")
+    status, data = _json(base, "/api/runs/v2-01")
+    assert status == 200
+    assert data["report"]["verdict"] == "Author"
+    assert data["turns"]
+    evidence = None
+    for project in data["brief"].get("projects", []):
+        for statement in project.get("statements", []):
+            for item in statement.get("evidence", []):
+                if item.get("type") == "code":
+                    evidence = item
+                    break
+            if evidence:
+                break
+        if evidence:
+            break
+    assert evidence is not None
+    query = "/api/runs/v2-01/evidence?kind=code&repo=%s&path=%s&start=%d&end=%d" % (
+        evidence["repo"],
+        evidence["path"],
+        evidence["start_line"],
+        evidence["end_line"],
+    )
+    status, result = _json(base, query)
+    assert status == 200, result
+    assert "error" not in result, result
+    assert result["lines"]
+    status, result = _json(base, "/api/runs/v2-01/evidence?kind=code&repo=selfchat&path=../../resume.txt&start=1&end=2")
+    assert "error" in result
+    status, result = _json(base, "/api/runs/v2-01/evidence?kind=commit&repo=selfchat&commit=not-a-sha")
+    assert "error" in result

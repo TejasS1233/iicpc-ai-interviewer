@@ -191,6 +191,28 @@ assumes. If a result seems stronger than this list allows, trust this list.
   URL or majority-shared quote are dropped, and the resulting confidence is
   capped at 0.7. A reviewed document never calls the model.
 
+### Local web UI
+
+- The UI (`app/cli.py ui`, files in `app/ui/` and `app/ui.py`) binds
+  `127.0.0.1` only and has no login. It is a single-user local tool. Refuses
+  non-loopback `Host` and `Origin`, non-JSON POST bodies and oversized bodies.
+- Sessions that are not finished exist only in server memory and are lost when
+  the server stops. Finished runs are saved under `ui-runs/` (ignored by git).
+  Runs record the local checkout path of each repository in `meta.json`, so
+  evidence for a saved UI run needs that checkout to stay on disk unless the
+  repository is placed under `data/repos/<name>`.
+- Uploads and pasted text are stored in `ui-runs/uploads/` without virus
+  scanning or encryption. PDF, DOCX and text files are parsed untrusted and
+  the same limits as the CLI apply.
+- The UI adds no scoring logic. It calls the same `Interviewer` methods, so
+  verdicts, thresholds and ranking stay in code. The page cannot set or change
+  a threshold.
+- Classic `app/viewer.py` opens a UI run for turns, verdict, notes and quotes.
+  It does not follow the `meta.json` source paths, so code evidence in that
+  viewer needs `data/repos/<name>` inside the run folder.
+- Browser checks were made with headless Chrome on one desktop width and one
+  420 px mobile width. Other browsers and screen readers are not certified.
+
 ### Scoring and fairness
 
 - Calibration and thresholds are tuned on the six synthetic candidates in

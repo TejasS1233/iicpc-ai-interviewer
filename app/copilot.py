@@ -53,6 +53,8 @@ class Interviewer:
         self.verdicts: dict[str, list] = {}
         self.item_verdicts: dict[str, list] = {}
         self.item_probes: list[probe_mod.Probe] = []
+        self.standalone_experiences: list = []
+        self.experience_probes: list[probe_mod.Probe] = []
         self.history: dict[str, list] = {}
         self.injections: dict[str, list] = {}
         self.queue: list[probe_mod.Probe] = []
@@ -215,6 +217,40 @@ class Interviewer:
             if facts is not None:
                 self.facts_by_project[name] = facts
 
+        # For a code role, an experience entry enters the report only when a
+        # supplied repository matches it. With no repository it is still
+        # interviewed from its resume claims as a resume-only probe, and it
+        # never becomes an unlinked project report.
+        self.standalone_experiences = []
+        if self.role.code_expected:
+            used_repos = {facts.name for facts in self.facts_by_project.values()}
+            for experience in self.resume.experiences:
+                original = experience.name
+                facts, match_note = _match_repo(
+                    original, experience.url, repos, facts_by_name, experience.text()
+                )
+                if facts is not None and facts.name not in used_repos:
+                    self.ingest_warnings.append(
+                        "experience %s matched repository %s by %s"
+                        % (original, facts.name, match_note)
+                    )
+                    experience.repo = facts.name
+                    name = original
+                    while name.lower() in seen:
+                        name = "%s (%s)" % (name, facts.name)
+                    seen.add(name.lower())
+                    experience.name = name
+                    self.facts_by_project[name] = facts
+                    used_repos.add(facts.name)
+                    entries.append(experience)
+                else:
+                    if experience.url:
+                        self.ingest_warnings.append(
+                            "experience %s cites %s, but no supplied repository matched that link or name"
+                            % (original, experience.url)
+                        )
+                    self.standalone_experiences.append(experience)
+
         ordered = sorted(
             entries,
             key=lambda project: (-len(content_terms(project.text()) & requirement_terms), project.order),
@@ -270,11 +306,21 @@ class Interviewer:
             )
             self.item_verdicts[item.name] = verify.verify_project(None, item, self.resume.name)
 
-        self.queue = planner.order_questions(self.contexts, extras=self.item_probes)
+        # Resume-only experience probes come before credential item probes:
+        # work experience is closer to the job than a certificate.
+        self.experience_probes = []
+        for experience in self.standalone_experiences:
+            self.experience_probes.extend(
+                probe_mod.build_claim_probes(
+                    experience, self.requirements, self.role, self.resume.name
+                )
+            )
+        extras = self.experience_probes + self.item_probes
+        self.queue = planner.order_questions(self.contexts, extras=extras)
         self.index = 0
 
         brief_projects = [self._brief_project(context) for context in self.contexts]
-        plan = planner.plan_for_brief(self.contexts, extras=self.item_probes)
+        plan = planner.plan_for_brief(self.contexts, extras=extras)
         total_claims = sum(len(verdicts) for verdicts in self.verdicts.values())
         contradicted = sum(
             1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == CONTRADICTED
@@ -285,12 +331,21 @@ class Interviewer:
         items = list(self.resume.items)
         tier1 = sum(1 for item in items if item.tier == 1)
         tier2 = sum(1 for item in items if item.tier == 2)
+        experience_note = ""
+        if self.standalone_experiences:
+            experience_claims = sum(len(experience.claims) for experience in self.standalone_experiences)
+            count = len(self.standalone_experiences)
+            experience_note = (
+                " %d experience entr%s parsed without a linked repository (%d claim(s)); those claims "
+                "stay unverifiable and become resume-only probes when project questions leave a slot."
+                % (count, "y" if count == 1 else "ies", experience_claims)
+            )
         summary = (
             "Interviewing %s for %s (%s). %d project(s), %d claim(s): %d verified, %d contradicted, "
             "%d unverifiable. %d resume item(s) parsed (%d tier 1, %d tier 2); credentials and "
             "publications are never treated as contradictions. %d question(s) planned across %d area(s). "
             "Every score in the report is scored from rubric coverage, not from how polished an answer "
-            "sounds. %s"
+            "sounds. %s%s"
             % (
                 self.resume.name or "the candidate",
                 _job_title(job_description["path"]),
@@ -306,13 +361,22 @@ class Interviewer:
                 len(self.queue),
                 len({step["area"] for step in plan}),
                 _requirement_note(len(self.requirements), self.requirement_source),
+                experience_note,
             )
         )
+        experience_summaries = [
+            _experience_summary(
+                experience,
+                repo=experience.repo,
+            )
+            for experience in self.resume.experiences
+        ]
         return {
             "summary": _one_line(summary),
             "projects": brief_projects,
             "plan": plan,
             "resume_items": [items_mod.item_summary(item) for item in items],
+            "resume_experiences": experience_summaries,
             "role": roles.role_payload(self.role),
             "ingestion": {
                 "resume": self.ingest["resume"],
@@ -495,9 +559,29 @@ class Interviewer:
                     "text": (
                         "%d non-project resume item(s) were parsed (%d tier 1, %d tier 2, %d tier 3). "
                         "Code can neither confirm nor contradict credentials, publications, degrees or "
-                        "activities, so they are recorded as unverifiable and asked about in the interview."
+                        "activities, so they are recorded as unverifiable and used as resume-only probes "
+                        "when the question budget has room."
                     )
                     % (len(self.resume.items), tiers[1], tiers[2], tiers[3]),
+                    "evidence": [],
+                }
+            )
+        if self.standalone_experiences:
+            linked = len(self.resume.experiences) - len(self.standalone_experiences)
+            payload["unclear"].append(
+                {
+                    "text": (
+                        "%d experience entr%s parsed (%d matched to a repository, %d asked from resume "
+                        "claims only). An experience with no linked repository is never treated as a "
+                        "contradiction; its claims are reported as unverifiable and probed when the "
+                        "question budget has room."
+                    )
+                    % (
+                        len(self.resume.experiences),
+                        "y" if len(self.resume.experiences) == 1 else "ies",
+                        linked,
+                        len(self.standalone_experiences),
+                    ),
                     "evidence": [],
                 }
             )
@@ -541,6 +625,10 @@ class Interviewer:
             "summary": _one_line(summary),
             "projects": project_reports,
             "resume_items": [items_mod.item_summary(item) for item in self.resume.items],
+            "resume_experiences": [
+                _experience_summary(experience, repo=experience.repo)
+                for experience in self.resume.experiences
+            ],
             "skills": skills,
             "job_fit": job_fit,
             "heuristics": entries,
@@ -721,6 +809,16 @@ class Interviewer:
 
 
 # --------------------------------------------------------------------- helpers
+GENERIC_REPO_TOKENS = frozenset(
+    """
+    app apps application api apis backend blog bot client code data demo dev docs engine
+    frontend library main ml notes package platform program project projects repo scripts
+    server service services site software src system systems test tests tool tools web
+    website
+    """.split()
+)
+
+
 def _handles(resume) -> tuple[str, ...]:
     """Owner names from the links a candidate lists, used to tell a fork from their own repo."""
     found: list[str] = []
@@ -745,6 +843,19 @@ def _resume_quote_evidence(project) -> list[dict]:
         for claim in project.claims[:2]
         if claim.quote
     ]
+
+
+def _experience_summary(experience, repo=None) -> dict:
+    """A compact view of an experience entry for the brief and report."""
+    return {
+        "id": experience.id,
+        "name": experience.name,
+        "organization": experience.descriptor,
+        "dates": experience.dates,
+        "repo": repo,
+        "claims": [claim.text for claim in experience.claims],
+        "quotes": [claim.quote for claim in experience.claims if claim.quote],
+    }
 
 
 def _name_tokens(text: str) -> set[str]:
@@ -795,8 +906,9 @@ def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""
                     score, note = int(40 + ratio * 30), "name tokens"
         if score == 0 and repo_tokens and project_tokens:
             shared = repo_tokens & project_tokens
-            if shared and len(shared) >= 1 and len(shared) / len(repo_tokens) >= 0.6:
-                score, note = int(25 + 5 * len(shared)), "project description tokens"
+            distinctive = shared - GENERIC_REPO_TOKENS
+            if distinctive and len(shared) / len(repo_tokens) >= 0.6:
+                score, note = 40 + 5 * len(shared), "project description tokens"
         if score > 0:
             scored.append((score, note, facts))
     if not scored:

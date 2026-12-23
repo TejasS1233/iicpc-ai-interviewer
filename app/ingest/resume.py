@@ -486,11 +486,15 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
     experiences = _projects(sections.get("experience", []), "experience", heading_names.get("experience", ""))
     experiences.extend(_projects(sections.get("research", []), "research", heading_names.get("research", "")))
     experiences.extend(_projects(sections.get("writing", []), "writing", heading_names.get("writing", "")))
-    _identify(projects, "p", 0)
-    _identify(experiences, "e", 0)
     # Deduplicate by name, keeping the first. A resume sometimes repeats a heading.
     projects = _dedupe(projects, warnings)
     experiences = _dedupe(experiences, warnings)
+    # "Employer | Role" is as common as "Role - Employer". For an experience
+    # entry the role is the useful title, so put it first when the split is
+    # unambiguous; claims are identified afterwards so their project matches.
+    _prefer_role_names(experiences)
+    _identify(projects, "p", 0)
+    _identify(experiences, "e", 0)
     items = items_mod.build_items(sections, warnings)
     skills = _skills(sections.get("skills", []))
     links = tuple(_unique(match.group(0).rstrip(".,;") for line in lines for match in [URL.search(line.text)] if match))
@@ -531,6 +535,41 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
         items=items,
     )
     return doc
+
+
+_EXPERIENCE_ROLE = re.compile(
+    r"\b(?:interns?|internship|engineer|developer|programmer|researcher|scientist|analyst|"
+    r"consultant|manager|designer|architect|specialist|associate|assistant|lead|head|"
+    r"director|founder|co-?founder|fellow|mentor|instructor|teacher|tutor|writer|editor|"
+    r"freelance|contractor)\b",
+    re.IGNORECASE,
+)
+_EXPERIENCE_ORG = re.compile(
+    r"\b(?:college|university|institute|institution|school|academy|labs?|inc\.?|llc|ltd\.?|"
+    r"corp(?:oration)?|company|technologies|solutions|systems|software|services|foundation|"
+    r"hospital|bank|group|mit|iit|nit|iiit)\b",
+    re.IGNORECASE,
+)
+
+
+def _prefer_role_names(experiences: list[ResumeProject]) -> None:
+    """Use the role as the entry name when the title is written "Org | Role".
+
+    The swap is deliberately conservative: it happens only when the descriptor
+    contains a role word, the name does not, and the name looks like an
+    organisation (or the descriptor starts with the role). Projects keep their
+    own title, because "LedgerLite - personal finance backend" is not a job.
+    """
+    for entry in experiences:
+        name, descriptor = entry.name, entry.descriptor
+        if not name or not descriptor:
+            continue
+        if (
+            _EXPERIENCE_ROLE.search(descriptor)
+            and not _EXPERIENCE_ROLE.search(name)
+            and (_EXPERIENCE_ORG.search(name) or _EXPERIENCE_ROLE.match(descriptor.strip()))
+        ):
+            entry.name, entry.descriptor = descriptor, name
 
 
 def _identify(entries: list[ResumeProject], prefix: str, start: int) -> None:
@@ -713,6 +752,18 @@ def _sectionise(
             index += 1
             continue
         inline = _split_inline_heading(text)
+        if (
+            inline is not None
+            and inline[0] != current
+            and any((entry.text or "").strip() for entry in sections.get(inline[0], []))
+        ):
+            # A known heading repeated inline never reopens a different
+            # section that already has content. In an awards list, "Open
+            # Source Contribution: published packages..." is an entry, not a
+            # second Projects heading that steals the line from Achievements.
+            # The same section repeating ("Technical Skills: ..." inside
+            # Skills) is still split normally.
+            inline = None
         if inline is not None:
             alias, heading_text, remainder = inline
             headings.append(

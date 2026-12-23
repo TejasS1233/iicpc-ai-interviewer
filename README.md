@@ -75,7 +75,10 @@ roles and repository types.
   multi-resume PDFs only when page headers announce a new person; an ambiguous packet asks
   for a page range (`pages='start-end'`) instead of merging candidates. Non-project sections
   (education, certifications, publications, activities, achievements, languages and
-  coursework) become tiered items with resume-only probes. Every claim keeps a locator, a
+  coursework) become tiered items with resume-only probes. Experience entries use the role
+  as the title when the employer is written first. For a code role an experience enters the
+  report only when a supplied repository matches it; otherwise its claims stay unverifiable
+  and become resume-only probes behind project questions. Every claim keeps a locator, a
   confidence and a review state. A reviewer can keep, drop or add a claim through a
   versioned JSON payload, and an unmentioned claim is rejected rather than silently deleted.
 - **Repository ingestion** accepts a local path or a remote URL. It resolves the requested

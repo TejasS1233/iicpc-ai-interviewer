@@ -2,10 +2,13 @@
 boxes, CID fonts, multi-resume PDFs, non-project items and their probes."""
 from __future__ import annotations
 
+import shutil
+import subprocess
 import zipfile
 
 import pytest
 
+from app.copilot import Interviewer
 from app.engine import planner, probes, verify
 from app.engine import resume as engine_resume
 from app.engine.probes import Probe
@@ -502,3 +505,142 @@ def test_legal_boilerplate_is_not_a_requirement(tmp_path):
     requirements = engine_resume.requirement_lines(str(path))
     assert len(requirements) == 1
     assert "Python" in requirements[0].text
+
+
+# ---------------------------------------------------------- experience handling
+def test_inline_repeated_heading_keeps_an_award_line_in_awards(tmp_path):
+    path = tmp_path / "resume.txt"
+    path.write_text(
+        "Jane Doe\njane@example.com\n\n"
+        "Projects\n"
+        "Ledger API | Python\n"
+        "- Built an HTTP API in Python with tests.\n\n"
+        "Awards and Honours\n"
+        "Best Paper Award: National conference finalist.\n"
+        "Open Source Contribution: Published several packages on npm.\n",
+        encoding="utf-8",
+    )
+    doc = resume.parse(str(path))
+    assert [project.name for project in doc.projects] == ["Ledger API"]
+    assert all(
+        "Published several packages" not in claim.text
+        for project in doc.projects
+        for claim in project.claims
+    )
+    awards = [item for item in doc.items if item.section == "achievements"]
+    assert any("Published several packages" in item.text() for item in awards)
+
+
+def test_experience_uses_the_role_as_title_when_org_comes_first(tmp_path):
+    path = tmp_path / "resume.txt"
+    path.write_text(
+        "Jane Doe\njane@example.com\n\n"
+        "Experience\n"
+        "Thadomal Shahani Engineering College | AI/ML Research Intern June 2026 - August 2026\n"
+        "- Led development of E-JEPA, an SE (3)-equivariant world model.\n\n"
+        "Projects\n"
+        "Ledger API | Python\n"
+        "- Built an HTTP API in Python.\n",
+        encoding="utf-8",
+    )
+    doc = resume.parse(str(path))
+    assert len(doc.experiences) == 1
+    experience = doc.experiences[0]
+    assert experience.name == "AI/ML Research Intern"
+    assert "Thadomal Shahani Engineering College" in experience.descriptor
+    assert experience.claims and experience.claims[0].project == "AI/ML Research Intern"
+
+
+def test_experience_without_repo_becomes_resume_only_probe(tmp_path):
+    resume_path = tmp_path / "resume.txt"
+    resume_path.write_text(
+        "Jane Doe\njane@example.com\n\n"
+        "Experience\n"
+        "Thadomal Shahani Engineering College | AI/ML Research Intern June 2026 - August 2026\n"
+        "- Led development of E-JEPA, an SE (3)-equivariant world model.\n\n"
+        "Skills\nPython, SQL\n",
+        encoding="utf-8",
+    )
+    jd_path = tmp_path / "jd.txt"
+    jd_path.write_text(
+        "Title: Data Engineer\n\nRequirements\n"
+        "- Strong programming expertise in Python and SQL.\n"
+        "- Experience building data pipelines.\n",
+        encoding="utf-8",
+    )
+    interviewer = Interviewer()
+    brief = interviewer.start(
+        {"text_path": str(resume_path)},
+        [],
+        {"path": str(jd_path)},
+        [],
+        "copilot",
+    )
+    assert brief["projects"] == []
+    assert [entry["name"] for entry in brief["resume_experiences"]] == ["AI/ML Research Intern"]
+    assert brief["resume_experiences"][0]["organization"] == "Thadomal Shahani Engineering College"
+    assert brief["resume_experiences"][0]["repo"] is None
+    assert "without a linked repository" in brief["summary"]
+    assert interviewer.queue
+    first = interviewer.queue[0]
+    assert first.project == "AI/ML Research Intern"
+    assert first.evidence and first.evidence[0]["type"] == "resume"
+    report = interviewer.report()
+    assert report["projects"] == []
+    assert report["resume_experiences"][0]["name"] == "AI/ML Research Intern"
+    assert any("experience" in note["text"].lower() for note in interviewer.notes()["unclear"])
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
+def test_experience_with_a_matched_repo_is_a_verified_project(tmp_path):
+    repo = tmp_path / "e-jepa"
+    repo.mkdir()
+    (repo / "benchmark.py").write_text(
+        "import argparse\n\n\ndef benchmark():\n    parser = argparse.ArgumentParser()\n    return parser\n",
+        encoding="utf-8",
+    )
+    for args in (
+        ["init", "-q"],
+        ["config", "user.name", "Jane Doe"],
+        ["config", "user.email", "jane@example.com"],
+        ["add", "."],
+        ["commit", "-q", "-m", "Add benchmark CLI"],
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    resume_path = tmp_path / "resume.txt"
+    resume_path.write_text(
+        "Jane Doe\njane@example.com\n\n"
+        "Experience\n"
+        "Software Engineering Intern - E-JEPA June 2026 - August 2026\n"
+        "- Built a Python CLI for E-JEPA benchmarking with argparse.\n\n"
+        "Projects\n"
+        "Unlinked Notes | Markdown\n"
+        "- Built a note search tool in Python.\n",
+        encoding="utf-8",
+    )
+    jd_path = tmp_path / "jd.txt"
+    jd_path.write_text(
+        "Title: Data Engineer\n\nRequirements\n"
+        "- Strong programming expertise in Python.\n",
+        encoding="utf-8",
+    )
+    interviewer = Interviewer()
+    brief = interviewer.start(
+        {"text_path": str(resume_path)},
+        [{"name": "e-jepa", "path": str(repo)}],
+        {"path": str(jd_path)},
+        [],
+        "copilot",
+    )
+    names = [project["name"] for project in brief["projects"]]
+    assert "Software Engineering Intern" in names
+    assert "Unlinked Notes" in names
+    matched = next(entry for entry in brief["resume_experiences"] if entry["name"] == "Software Engineering Intern")
+    assert matched["repo"] == "e-jepa"
+    verdicts = interviewer.verdicts["Software Engineering Intern"]
+    assert verdicts and all(
+        verdict.checks for verdict in verdicts
+    )
+    assert any(verdict.status == "verified" for verdict in verdicts)
+    assert [entry["name"] for entry in brief["resume_experiences"]] == ["Software Engineering Intern"]

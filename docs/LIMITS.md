@@ -75,7 +75,9 @@ assumes. If a result seems stronger than this list allows, trust this list.
   unambiguous. Complex layouts can still interleave lines or glue a section
   heading to the previous one; a jumbled page may yield no entries or an
   entry with the wrong section. Low confidence and warnings flag this for
-  review.
+  review. A known heading repeated inline after a different section already
+  has content stays in the current section (an "Open Source Contribution:"
+  line inside Awards is an entry, not a second Projects heading).
 - Multi-resume PDFs are split only when the top lines of a page announce a
   plausible candidate name (beside contact details, in a larger font, under a
   resume title or beside a "Sample Resume N" label) that differs from the
@@ -101,6 +103,18 @@ assumes. If a result seems stronger than this list allows, trust this list.
   preferred and the Fallback branch is ignored so text is not doubled;
   `w:instrText` instructions are ignored. `altChunk` embedded objects,
   headers/footers and some template fields are still not read.
+- Experience entries: parsed into the same shape as projects. When the title
+  is written "Employer | Role", the role becomes the entry name only when the
+  swap is unambiguous (an organisation word on one side, a role word on the
+  other). For non-code roles an experience is a first-class project context.
+  For code roles it enters verification and project reports only when a
+  supplied repository matches it; an unmatched experience is kept out of
+  project reports (so it cannot block an `Author` verdict) and its claims stay
+  `unverifiable` and become resume-only claim probes, ahead of credential item
+  probes when the question budget has spare slots. A full project script is
+  never shortened for them. Repository matching is conservative token based,
+  so an experience whose project exists only under an unrelated repository
+  name may stay unmatched.
 - Non-project items: education, certifications, publications, activities,
   achievements, languages and coursework are parsed into tiered entries.
   Tier 1 is a recognised certification issuer, a licence, a peer-reviewed

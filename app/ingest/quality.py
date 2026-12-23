@@ -30,9 +30,30 @@ TRAILING_NOTES = re.compile(
 _BARE_NOTES = re.compile(r"^(?:resume\s+)?notes\s*:?\s*$", re.IGNORECASE)
 
 
+# Running page headers and footers. A repeated "Name PAGE 2 OF 2" line or a
+# footer such as "February 10, 2026 Name · Résumé 2" is page furniture, not an
+# entry title or a claim. "Name Sample Resume 2" is deliberately not matched:
+# the template label sits beside the candidate's name and is kept for identity.
+_PAGE_RUNNER = re.compile(r"\bpage\s+\d+\s+(?:of|/)\s*\d+\s*$", re.IGNORECASE)
+_FOOTER_RUNNER = re.compile(
+    r"^(?:[A-Z][a-z]+\s+\d{1,2},\s*(?:19|20)\d{2})\b.{0,80}?"
+    r"(?:·|\||-|–|—)\s*(?:r[ée]sum[ée]|curriculum\s+vitae|cv)\s+\d+\s*$",
+    re.IGNORECASE,
+)
+
+
 def is_boilerplate(text: str) -> bool:
     stripped = re.sub(r"\s+", " ", (text or "").replace("\u00a0", " ")).strip()
     return bool(TRAILING_NOTES.match(stripped) or _BARE_NOTES.match(stripped))
+
+
+def is_page_furniture(text: str) -> bool:
+    stripped = re.sub(r"\s+", " ", (text or "").replace("\u00a0", " ")).strip()
+    if not stripped:
+        return False
+    if _PAGE_RUNNER.search(stripped) and len(stripped.split()) <= 8:
+        return True
+    return bool(_FOOTER_RUNNER.match(stripped))
 
 
 def clean_lines(lines: list, warnings: list[str]) -> list:
@@ -45,6 +66,14 @@ def clean_lines(lines: list, warnings: list[str]) -> list:
             "the document looks like an unfilled template" % (len(placeholders), first[:80])
         )
         lines = [line for line in lines if not names.is_placeholder(line.text)]
+
+    furniture = [line for line in lines if is_page_furniture(line.text)]
+    if furniture:
+        warnings.append(
+            "ignored %d running page header/footer line(s), for example %r"
+            % (len(furniture), furniture[0].text.strip()[:80])
+        )
+        lines = [line for line in lines if not is_page_furniture(line.text)]
 
     for index, line in enumerate(lines):
         if is_boilerplate(line.text):

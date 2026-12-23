@@ -754,7 +754,8 @@ def resume_structure(
 
     Every project and claim must be grounded in a verbatim line of the resume.
     This task is only called when the deterministic parser found no usable
-    project; it never replaces a deterministic result.
+    project or only a low-confidence structure, and the caller never lets it
+    replace a deterministic result or second-guess a human review.
     """
     raw = text or ""
     lines = [normalize_ws(_redact(line, names)) for line in raw.splitlines() if normalize_ws(line)]

@@ -68,9 +68,20 @@ assumes. If a result seems stronger than this list allows, trust this list.
 - PDF: simple fonts, WinAnsi, ToUnicode CMaps and two-byte Type 0 / CID
   fonts are decoded. The CMap codespace decides whether codes are one or two
   bytes; a mixed or missing codespace falls back conservatively. Ligature
-  fallbacks handle common TeX control codes; symbol bullets are mapped.
-  Encrypted PDFs and scanned images are not decoded. OCR is intentionally not
-  used.
+  fallbacks handle common TeX control codes; symbol bullets are mapped. The
+  layout reader applies the `q`/`Q`/`cm` transformation stack, `Tm`/`Tlm` text
+  matrices and glyph advances to recover effective font size, width and
+  ordered lines, and joins soft hyphens. Encrypted PDFs and scanned images are
+  not decoded directly. Local OCR is opt-in with `INTERVIEW_OCR=1` and needs
+  Tesseract and Poppler on `PATH`; OCR text is unverified and its quotes should
+  be checked against the scan. Without OCR, an image-only page produces a
+  warning and an open question, not claims.
+- Undecodable PDF text: a font without a usable ToUnicode map can turn a page
+  into symbol salad. A page with at least three corrupt lines and at least 25 %
+  of its lines corrupt is dropped with a warning; isolated corrupt lines are
+  dropped individually. The warning names the page, so a manually selected page
+  range does not inherit warnings for pages it did not parse. OCR, if enabled,
+  may recover the page afterwards.
 - Two-column pages are reordered column by column only when a gutter is
   unambiguous. Complex layouts can still interleave lines or glue a section
   heading to the previous one; a jumbled page may yield no entries or an
@@ -81,23 +92,40 @@ assumes. If a result seems stronger than this list allows, trust this list.
 - Multi-resume PDFs are split only when the top lines of a page announce a
   plausible candidate name (beside contact details, in a larger font, under a
   resume title or beside a "Sample Resume N" label) that differs from the
-  current person. Unnamed continuation pages stay with the current person. If
-  several pages look like different resume titles but no name can be read, or
-  the packet cannot be split safely, the parser raises `NeedsPageRange` and
-  the caller must pass a page range (`pages='2-4'`, `"2,4"` or a pair of page
-  numbers). It never merges different people or guesses boundaries. A cover
-  page before the first named page is included in the first segment.
+  current person. Known section headings, including kerned headings such as
+  "EDUCAT ION", are never read as names. Unnamed continuation pages, including
+  a page dropped for undecodable text, stay with the current person. If several
+  pages look like different resume titles but no name can be read, or the
+  packet cannot be split safely, the parser raises `NeedsPageRange` and the
+  caller must pass a page range (`pages='2-4'`, `"2,4"`, a pair of page numbers
+  or the CLI `--pages 2-4`). It never merges different people or guesses
+  boundaries. A cover page before the first named page is included in the
+  first segment.
+- Pages and human review: `--pages` selects one segment of a packet, and
+  `--review` / `--write-review` load or create a versioned review payload. A
+  reviewed document skips the optional `resume_structure` model task, because
+  a human has already decided the structure.
 - Template handling: unfilled placeholder lines ("Email address here",
-  "Name of skill/expertise", "Bullet point of...") and trailing
-  "Resume formatting notes" blocks are dropped with a warning, while the raw
-  document text is retained. A document that needed placeholder removal has
-  confidence capped at 0.25 and a template confirmation item. This can also
-  trigger on a populated resume that uses `XXX-XXX-XXXX` as its contact line.
-- Names are extracted conservatively: template labels ("Sample Resume 2"),
-  placeholder names, locations, contact fragments, headings and job titles
-  are rejected. A page or resume with no readable name records an open
-  question and confidence is capped at 0.5. Sample names that look like real
-  names (for example a college-themed sample resume) can still be accepted.
+  "Name of skill/expertise", "Bullet point of...", including bullet-prefixed
+  template instructions), running page headers/footers such as
+  "Name PAGE 2 OF 2", and trailing "Resume formatting notes" blocks are
+  dropped with a warning, while the raw document text is retained. A document
+  that needed placeholder removal has confidence capped at 0.25 and a template
+  confirmation item. This can also trigger on a populated resume that uses
+  `XXX-XXX-XXXX` as its contact line.
+- Names and contact details are extracted conservatively across scripts:
+  template labels ("Sample Resume 2"), placeholder names, locations, contact
+  fragments, headings and job titles are rejected. Cased scripts require a
+  capital; caseless scripts (CJK, Hangul, Arabic, Devanagari and similar) may
+  be a single token of up to six characters, including two-character CJK
+  names. Name particles and titles in those scripts are still heuristic, so an
+  unusual name can be rejected. A page or resume with no readable name records
+  an open question and confidence is capped at 0.5. Sample names that look like
+  real names (for example a college-themed sample resume) can still be
+  accepted. Phone detection accepts common international formats (`+91 ...`,
+  `+44 ...`, `+81 ...`) and the country list covers many more locations, but a
+  rare country or unusual punctuation can still leave a location line
+  unrecognised.
 - DOCX: paragraphs, table rows, content controls, complex-field results and
   text boxes are read. For `mc:AlternateContent`, the Choice branch is
   preferred and the Fallback branch is ignored so text is not doubled;
@@ -110,11 +138,22 @@ assumes. If a result seems stronger than this list allows, trust this list.
   For code roles it enters verification and project reports only when a
   supplied repository matches it; an unmatched experience is kept out of
   project reports (so it cannot block an `Author` verdict) and its claims stay
-  `unverifiable` and become resume-only claim probes, ahead of credential item
-  probes when the question budget has spare slots. A full project script is
-  never shortened for them. Repository matching is conservative token based,
-  so an experience whose project exists only under an unrelated repository
-  name may stay unmatched.
+  `unverifiable` and become resume-only claim probes.
+- Unlinked projects: for code roles, a project or experience that does not
+  match any supplied repository is not placed in the `projects` list of the
+  brief or report. It is listed under `resume_projects` with `repo: null`, its
+  claims stay `unverifiable`, it never blocks an `Author` verdict, and its
+  probes fill spare question slots in order: unlinked projects first, then
+  unmatched experiences, then credential/item probes. A full project script is
+  never shortened for them. For non-code roles every project and experience
+  stays a first-class context.
+- Repository matching uses the project name, repository URL, contact links in
+  the resume header (only when the name tokens overlap) and a monorepo `scope`
+  leaf (exact leaf score 85, token score 65). Two supplied repositories that
+  score equally are reported as ambiguous and the entry stays resume-only
+  instead of being attached to the wrong repository. Matching is still lexical:
+  an entry whose project lives in an unrelated repository name may stay
+  unmatched, and a generic name can tie.
 - Non-project items: education, certifications, publications, activities,
   achievements, languages and coursework are parsed into tiered entries.
   Tier 1 is a recognised certification issuer, a licence, a peer-reviewed
@@ -146,6 +185,11 @@ assumes. If a result seems stronger than this list allows, trust this list.
 - Validation limits the model to restating or structuring the given text. It
   still can produce a weak structure on unusual input; the reader heuristics
   report model use per run so a reviewer can see it.
+- `resume_structure` runs during `start` only when the document has not been
+  reviewed and either no project was found or the parse confidence is below
+  0.6. Model entries that duplicate a deterministic project by normalised name,
+  URL or majority-shared quote are dropped, and the resulting confidence is
+  capped at 0.7. A reviewed document never calls the model.
 
 ### Scoring and fairness
 
@@ -155,8 +199,18 @@ assumes. If a result seems stronger than this list allows, trust this list.
   comparison.
 - Hold-out results on public resumes are in `docs/HOLDOUT.md`; they show the
   parser's known layout limits, not a security bypass. The labelled
-  expectations in `scripts/holdout_labels.json` cover 18 resume segments and
-  3 job descriptions.
+  expectations in `scripts/holdout_labels.json` cover 20 rows: 16 parsed resume
+  segments, one page-range packet row and 3 job descriptions. Each row records
+  the name, contact channels, project, experience, skill and item counts,
+  item tiers, confidence and (for job descriptions) requirement count.
+  `scripts/check_holdout.py --check` reports per-field accuracy and exits
+  non-zero on any mismatch or invariant violation: no parser crash or
+  suspicious template name, every claim quote verbatim in the source text, no
+  contradiction without a repository, confidence within 0..1, template
+  confidence at most 0.25, unnamed confidence at most 0.5, and no entries
+  extracted from a packet marked `needs_page_range`. A labelled corpus of
+  synthetic text, Markdown and DOCX resumes in several scripts and job
+  descriptions checks the same harness in `tests/test_holdout.py`.
 - Non-project item claims are always `unverifiable`: a repository can neither
   confirm nor contradict a certification, publication, degree, activity,
   language or coursework. They become resume-only interview probes and are

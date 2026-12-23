@@ -57,6 +57,42 @@ def test_repo_matching_uses_name_tokens_and_refuses_a_tie():
     assert matched is None
 
 
+def test_repo_matching_uses_monorepo_scope_and_contact_links():
+    class _Scoped(_Facts):
+        scope = "apps/aetheris"
+
+    scoped = _Scoped("monorepo")
+    repos = [{"name": "monorepo", "url": "https://github.com/tejas/monorepo"}]
+    matched, note = _match_repo("Aetheris", "", repos, {"monorepo": scoped})
+    assert matched is scoped
+    assert note == "monorepo scope"
+
+    service = _Facts("forge-service")
+    facts = {"forge-service": service}
+    contact_repos = [{"name": "forge-service", "url": "https://github.com/tejas/forge-service"}]
+    # A link in the header/contact block raises a name-token match above a
+    # plain name match on another repository, but it never matches an entry
+    # whose name has nothing to do with the repository.
+    matched, note = _match_repo(
+        "Forge", "", contact_repos, facts, "", repo_urls=("https://github.com/tejas/forge-service",)
+    )
+    assert matched is service
+    assert note == "contact link"
+    matched, note = _match_repo("Forge", "", contact_repos, facts, "")
+    assert matched is service and note == "name tokens"
+    matched, _note = _match_repo(
+        "Unrelated Notes", "", contact_repos, facts, "", repo_urls=("https://github.com/tejas/forge-service",)
+    )
+    assert matched is None
+
+    # A tie is never guessed, but the note says why so the warning is useful.
+    a, b = _Facts("alpha-one"), _Facts("beta-one")
+    tie_repos = [{"name": "alpha-one", "url": ""}, {"name": "beta-one", "url": ""}]
+    matched, note = _match_repo("One", "", tie_repos, {"alpha-one": a, "beta-one": b}, "")
+    assert matched is None
+    assert "ambiguous" in note and "alpha-one" in note and "beta-one" in note
+
+
 def test_new_roles_load_and_detect():
     loaded = roles.load_roles()
     for identifier in ("qa", "embedded", "cloud", "database"):

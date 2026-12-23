@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
@@ -36,17 +37,39 @@ from .lexicon import CLAIM_TYPE_PATTERNS, LANGUAGES, SECTION_ALIASES, TECHNOLOGI
 SCHEMA_VERSION = 2
 REVIEW_VERSION = 1
 
-BULLET = re.compile(r"^(?:[-*\u2022\u2013\u2014\u25aa\u25cf]|\(?\d{1,2}[.)])\s+(\S.*)")
+# "x" is what a Wingdings bullet becomes when the symbol font has no ToUnicode
+# map; the PDF readers in the wild emit it for a large share of resumes.
+BULLET = re.compile(r"^(?:[-*\u2022\u2013\u2014\u25aa\u25cf\u25e6\u00b7]|[xX\u0192\u00a3\u203a](?=\s)|\(?\d{1,2}[.)])\s+(\S.*)")
 HEADING = re.compile(r"^(?:#+[ \t]+)?([A-Z][A-Z \t&/,-]{2,}):?[ \t]*$")
 URL = re.compile(r"https?://[^\s)>\]]+")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"(?:\+\d{1,3}[\s-]?)?(?:\(\d{2,4}\)[\s-]?)?\d{3,5}[\s-]?\d{3,5}(?:[\s-]?\d{3,5})?")
+# Real resumes are full of placeholder dates ("May 20xx", "Jun 20XX") and of
+# month abbreviations with or without a period. A four-digit-only pattern
+# misses most career-centre samples and reads their titles as body text.
+_YEAR = r"(?:19|20)[0-9xX]{2}"
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
 DATE = re.compile(
-    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}\b"
-    r"|\b(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])\b"
-    r"|\b(?:0?[1-9]|1[0-2])[-/](?:19|20)\d{2}\b"
-    r"|\b(?:19|20)\d{2}\b"
+    r"\b" + _MONTH + r"\s+" + _YEAR + r"\b"
+    r"|\b" + _YEAR + r"[-/](?:0?[1-9]|1[0-2])\b"
+    r"|\b(?:0?[1-9]|1[0-2])[-/]" + _YEAR + r"\b"
+    r"|\b" + _YEAR + r"\b"
     r"|\b(?:present|current|now|ongoing)\b",
+    re.IGNORECASE,
+)
+# A single date or a range on one line, with the formats resumes use:
+# "May 20xx", "2024-01", "01/2024", "2024-01 - 2024-06", "Jan 2024 - Present".
+_DATE_ATOM = (
+    r"(?:" + _MONTH + r"\s+" + _YEAR + r"(?:,\s*" + _YEAR + r")?"
+    + r"|" + _YEAR + r"[-/](?:0?[1-9]|1[0-2])"
+    + r"|(?:0?[1-9]|1[0-2])[-/]" + _YEAR
+    + r"|" + _YEAR + r")"
+)
+# Soft hyphens (\xad) turn up as the dash between months in exported PDFs.
+_DASHES = "-\u2013\u2014\xad"
+DATE_RANGE = re.compile(
+    r"(?:Expected\s+|Earned\s+)?(?:" + _DATE_ATOM + r")"
+    r"(?:\s*[" + _DASHES + r"]\s*(?:" + _DATE_ATOM + r"|present|current|now|ongoing)(?:\s*\([^)]*\))?)?",
     re.IGNORECASE,
 )
 RESUME_WORDS = {"resume", "curriculum vitae", "cv", "profile", "personal details"}
@@ -227,6 +250,16 @@ def _pdf_lines(path: str, pages=None) -> tuple[list[SourceLine], list[str]]:
     if pages is not None:
         wanted = set(split.parse_page_spec(pages, extracted.pages))
         selected = [item for item in selected if item.page in wanted]
+        # Page-scoped extraction warnings ("page 7 had no decodable text")
+        # belong only to the pages actually parsed.
+        warnings = [
+            warning
+            for warning in warnings
+            if not (
+                (match := re.match(r"^page (\d+)\b", warning))
+                and int(match.group(1)) not in wanted
+            )
+        ]
         groups: dict[int, list] = {}
         for item in selected:
             groups.setdefault(item.page, []).append(item)
@@ -317,6 +350,34 @@ def _docx_lines(path: str) -> tuple[list[SourceLine], list[str]]:
         style_name = style.get(ns + "val", "") if style is not None else ""
         return style_name.lower().startswith("heading") or style_name.lower() == "title"
 
+    def paragraph_style(paragraph) -> tuple[bool, float | None]:
+        """Whether the paragraph text is bold, and its nominal font size."""
+        bold_runs = 0
+        text_runs = 0
+        sizes: list[float] = []
+        for run in paragraph.iter(ns + "r"):
+            text = "".join(node.text or "" for node in run.iter(ns + "t"))
+            if not text.strip():
+                continue
+            text_runs += 1
+            properties = run.find(ns + "rPr")
+            if properties is not None:
+                bold = properties.find(ns + "b")
+                if bold is not None and bold.get(ns + "val", "true").lower() not in ("0", "false", "off"):
+                    bold_runs += 1
+                size = properties.find(ns + "sz")
+                if size is not None and size.get(ns + "val"):
+                    try:
+                        sizes.append(float(size.get(ns + "val")) / 2.0)
+                    except ValueError:
+                        pass
+        bold = bool(text_runs) and bold_runs == text_runs
+        size_value = max(sizes) if sizes else None
+        return bold, size_value
+
+    def is_list_paragraph(paragraph) -> bool:
+        return paragraph.find("./%spPr/%snumPr" % (ns, ns)) is not None
+
     def paragraph_texts(paragraph) -> list[str]:
         texts: list[str] = []
         buffer: list[str] = []
@@ -380,8 +441,19 @@ def _docx_lines(path: str) -> tuple[list[SourceLine], list[str]]:
     for kind, value in blocks(body):
         if kind == "p":
             heading = heading_of(value)
+            bold, size = paragraph_style(value)
+            listed = is_list_paragraph(value)
             for text in paragraph_texts(value):
-                lines.append(SourceLine(text=text, number=len(lines) + 1, bold=True if heading else None))
+                if listed and not BULLET.match(text) and not text.startswith(("#", "•")):
+                    text = "• " + text
+                lines.append(
+                    SourceLine(
+                        text=text,
+                        number=len(lines) + 1,
+                        size=size,
+                        bold=True if (heading or bold) else None,
+                    )
+                )
         elif kind == "tbl":
             for text in table_texts(value):
                 lines.append(SourceLine(text=text, number=len(lines) + 1))
@@ -539,9 +611,10 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
 
 _EXPERIENCE_ROLE = re.compile(
     r"\b(?:interns?|internship|engineer|developer|programmer|researcher|scientist|analyst|"
-    r"consultant|manager|designer|architect|specialist|associate|assistant|lead|head|"
+    r"consultant|manager|designer|architect|specialist|associate|assistant|leader|lead|head|"
     r"director|founder|co-?founder|fellow|mentor|instructor|teacher|tutor|writer|editor|"
-    r"freelance|contractor)\b",
+    r"freelance|contractor|coordinator|treasurer|secretary|president|chair|captain|volunteer|"
+    r"webmaster|cashier|attendant|advocate|member)\b",
     re.IGNORECASE,
 )
 _EXPERIENCE_ORG = re.compile(
@@ -550,6 +623,40 @@ _EXPERIENCE_ORG = re.compile(
     r"hospital|bank|group|mit|iit|nit|iiit)\b",
     re.IGNORECASE,
 )
+
+
+_ROLE_TAIL = re.compile(
+    r"^(?P<role>(?:(?:senior|junior|lead|staff|principal|assistant|associate|executive|vice|co)[ -])*"
+    r"(?:[A-Z][A-Za-z/&+.'-]*\s+){0,4}"
+    r"[A-Za-z/&+.'-]*?(?:interns?|engineer|developer|programmer|researcher|scientist|analyst|consultant|"
+    r"manager|designer|architect|specialist|associate|assistant|leader|director|founder|fellow|"
+    r"mentor|instructor|teacher|tutor|writer|editor|representative|coordinator|treasurer|secretary|"
+    r"president|chair|captain|volunteer|webmaster|cashier|member|advocate|attendant|counselor)"
+    r"(?:/[A-Za-z/&+.'-]*)?)\b"
+    r"(?P<tail>[\s,(].*)$",
+    re.IGNORECASE,
+)
+
+
+def _trim_role_location(entry: ResumeProject) -> None:
+    """Move a trailing location out of a role title: "Teaching Assistant
+    University Park, Pennsylvania" becomes role + descriptor."""
+    match = _ROLE_TAIL.match(entry.name)
+    if match is None:
+        return
+    tail = match.group("tail").strip(" ,|-")
+    if not tail:
+        return
+    # Only a location-like tail ("University Park, Pennsylvania") is moved;
+    # a second role word belongs to the title itself. A bracketed note such as
+    # "(Mentor: Dr. John Carroll)" is not a second role even if it names one.
+    without_notes = re.sub(r"\([^)]*\)", " ", tail)
+    if _EXPERIENCE_ROLE.search(without_notes) or not (
+        "," in tail or re.search(r"\b(?:remote|hybrid|virtual|on-?site)\b", tail, re.IGNORECASE)
+    ):
+        return
+    entry.name = match.group("role").strip(" ,|-")
+    entry.descriptor = (tail + ", " + entry.descriptor).strip(" ,") if entry.descriptor else tail
 
 
 def _prefer_role_names(experiences: list[ResumeProject]) -> None:
@@ -561,15 +668,18 @@ def _prefer_role_names(experiences: list[ResumeProject]) -> None:
     own title, because "LedgerLite - personal finance backend" is not a job.
     """
     for entry in experiences:
+        _trim_role_location(entry)
         name, descriptor = entry.name, entry.descriptor
         if not name or not descriptor:
             continue
+        early_role = _EXPERIENCE_ROLE.search(" ".join(descriptor.split()[:6])) is not None
         if (
             _EXPERIENCE_ROLE.search(descriptor)
             and not _EXPERIENCE_ROLE.search(name)
-            and (_EXPERIENCE_ORG.search(name) or _EXPERIENCE_ROLE.match(descriptor.strip()))
+            and (_EXPERIENCE_ORG.search(name) or early_role)
         ):
             entry.name, entry.descriptor = descriptor, name
+            _trim_role_location(entry)
 
 
 def _identify(entries: list[ResumeProject], prefix: str, start: int) -> None:
@@ -690,11 +800,19 @@ def _split_inline_heading(text: str) -> tuple[str, str, str] | None:
             return SECTION_ALIASES[key], key, rest.strip()
     match = _TITLE_COLON.match(stripped)
     if match is not None:
-        alias = _heading_alias(match.group("head"))
-        if alias is not None:
+        head = match.group("head").strip()
+        alias = _heading_alias(head)
+        # A mixed-case "Honors:", "Certifications:", "Relevant Coursework:" or
+        # "Languages:" line inside an active section is a labelled content line,
+        # not a new section. Treating it as a heading is what made skill rows
+        # bleed into certifications and education rows into coursework. Only
+        # ALL-CAPS "TITLE: content" lines are treated as exported headings here.
+        letters = [char for char in head if char.isalpha()]
+        all_caps = bool(letters) and all(char.isupper() for char in letters)
+        if alias is not None and all_caps:
             remainder = match.group("rest").strip()
             if remainder:
-                return alias, match.group("head").strip(), remainder
+                return alias, head, remainder
     return None
 
 
@@ -751,7 +869,35 @@ def _sectionise(
             sections.setdefault(current, [])
             index += 1
             continue
+        if current == "skills":
+            # "Certifications: CompTIA A+" listed inside a skills block is a
+            # credential, not a skill keyword. Move the row to the
+            # certifications section and keep reading the rest of the block.
+            certifier = re.match(r"^certifications?\s*:\s*(\S.*)$", text, re.IGNORECASE)
+            if certifier is not None:
+                sections.setdefault("certifications", []).append(
+                    SourceLine(
+                        text=certifier.group(1).strip(),
+                        number=line.number,
+                        page=line.page,
+                        x=line.x,
+                        y=line.y,
+                        size=line.size,
+                        bold=line.bold,
+                    )
+                )
+                index += 1
+                continue
         inline = _split_inline_heading(text)
+        if inline is not None and inline[0] != current and current is not None and ":" in text:
+            # A colon-joined line inside an active section is usually a labelled
+            # content line even when the label matches a section alias
+            # ("Certifications: CompTIA A+" inside Skills). Only an ALL-CAPS
+            # heading may reopen a section that already has content.
+            if not _is_all_caps(inline[1]) and any(
+                (entry.text or "").strip() for entry in sections.get(current, [])
+            ):
+                inline = None
         if (
             inline is not None
             and inline[0] != current
@@ -802,6 +948,24 @@ def _sectionise(
     return sections, headings
 
 
+def _is_all_caps(text: str) -> bool:
+    letters = [char for char in (text or "") if char.isalpha()]
+    return bool(letters) and all(char.isupper() for char in letters)
+
+
+def _compact_heading(key: str) -> str:
+    """Fold case, spaces, "and"/"&" and kerned gaps for a heading lookup.
+
+    "Honors & Awards", "HONORS AND AWARDS" and a PDF export that split a kerned
+    word ("Hon ors & Awards") all compare equal.
+    """
+    compact = key.replace(" ", "").replace("&", "AND")
+    return compact.replace("AND", "")
+
+
+_ALIAS_COMPACT = {_compact_heading(key): alias for key, alias in SECTION_ALIASES.items()}
+
+
 def _heading_alias(text: str) -> str | None:
     key = _heading_key(text)
     if key in SECTION_ALIASES:
@@ -810,18 +974,40 @@ def _heading_alias(text: str) -> str | None:
     shortened = re.sub(r"\s*\([^)]*\)\s*$", "", key).strip()
     if shortened in SECTION_ALIASES:
         return SECTION_ALIASES[shortened]
+    # Two runs that were kerned on one line export with the space lost or
+    # moved ("Related Work and ResearchExperience", "Hon ors & Awards"), and
+    # "&" and "and" alternate. Compare the folded letters as a last resort.
+    compact = _compact_heading(shortened)
+    if compact and compact in _ALIAS_COMPACT:
+        return _ALIAS_COMPACT[compact]
     return None
 
 
 def _unknown_heading(
     text: str, source: str, body_size: float | None, line: SourceLine, lines: list[SourceLine], index: int
 ) -> bool:
+    raw = text.strip()
+    if re.match(r"^[-\u2022\u2013\u2014*\u25aa\u25cf]\s+", raw):
+        # A bullet is content, even when its label is an acronym ("• GPA:
+        # 3.5/4.0", "• AWS Certified ..."). It can never open or close a section.
+        return False
+    stripped = text.strip("# ").strip()
+    words = stripped.split()
     if source == "pdf":
-        if not (body_size and line.size and line.bold and line.size >= body_size * 1.12):
+        # Many PDF exports carry no bold flag (BaseFont has no "Bold" part) and
+        # distinguish headings only by a slightly larger size and/or all caps.
+        larger = bool(
+            body_size and line.size and line.size >= body_size * 1.08 and len(words) <= 5
+        )
+        bold = bool(line.bold and line.size and body_size and line.size >= body_size * 1.02)
+        caps = _is_all_caps(stripped) and len(words) <= 5 and len(stripped) <= 48
+        if not (larger or bold or caps):
             return False
-        if len(_heading_key(text).split()) > 5 or text.rstrip().endswith(_SENTENCE_END):
+        if len(_heading_key(text).split()) > 5 or stripped.endswith(_SENTENCE_END):
             return False
-        # A bold project title is followed by its link or its bullets; a section
+        if DATE.search(stripped) is not None or "|" in stripped:
+            return False
+        # A styled project title is followed by its link or its bullets; a section
         # heading is not. This is what keeps a styled project name from ending
         # the section it belongs to.
         look = index + 1
@@ -833,8 +1019,23 @@ def _unknown_heading(
                 return False
             if lines[look].x is not None and line.x is not None and lines[look].x > line.x + 6:
                 return False
+            if DATE.search(following) is not None and len(following.split()) <= 14:
+                return False
         return True
-    stripped = text.strip("# ").strip()
+    if line.bold and 1 <= len(words) <= 5 and len(stripped) <= 48:
+        # A styled heading in a DOCX is marked bold or with a Heading style.
+        # An entry title can be bold too, so reject a dated line and a line
+        # followed by a bullet, link or date.
+        if stripped[-1] not in _SENTENCE_END and DATE.search(stripped) is None:
+            look = index + 1
+            while look < len(lines) and not lines[look].text.strip():
+                look += 1
+            if look >= len(lines):
+                return True
+            following = lines[look].text.strip()
+            if URL.search(following) or BULLET.fullmatch(following) or DATE.search(following):
+                return False
+            return True
     if len(stripped) < 4:
         return False
     if stripped[-1] in _SENTENCE_END and stripped.upper() != stripped:
@@ -843,10 +1044,10 @@ def _unknown_heading(
     if not letters:
         return False
     upper = sum(1 for char in letters if char.isupper()) / len(letters)
-    words = stripped.split()
     # Unknown all-caps headings end the previous section, as they do in most
-    # plain-text exports. Title-case lines are far more likely to be entries.
-    if upper >= 0.85 and len(words) <= 8:
+    # plain-text exports. A row that carries a value ("GPA: 8.7/10", "AWS:
+    # certified") or digits is a content line with an acronym, not a heading.
+    if upper >= 0.85 and len(words) <= 8 and ":" not in stripped and not any(char.isdigit() for char in stripped):
         return True
     # A short Title Case line with no date/separator, standing alone between
     # blank lines, is usually an unknown section heading (e.g. "Hobbies").
@@ -860,10 +1061,18 @@ def _unknown_heading(
 
 def _heading_key(text: str) -> str:
     cleaned = text.strip().strip("#").strip()
+    cleaned = _strip_accents(cleaned)
     cleaned = re.sub(r"^[^A-Za-z]+", "", cleaned)
     cleaned = re.sub(r"\s*[:\-|]\s*$", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"[\u2013\u2014]", "-", cleaned)
     return cleaned.upper()
+
+
+def _strip_accents(text: str) -> str:
+    """Fold accents for heading/section lookup without changing stored text."""
+    normalised = unicodedata.normalize("NFKD", text or "")
+    return "".join(char for char in normalised if not unicodedata.combining(char) or char in "ß")
 
 
 def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> list[ResumeProject]:
@@ -907,9 +1116,49 @@ def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> 
             title = (title[: match.start()] + " " + title[match.end() :]).strip()
         title_line = line
         index += 1
+        # A two-line header puts the role on one line and the employer,
+        # location and dates on the next ("Teaching Assistant" / "Penn State
+        # College of IST ... Sep 20xx - Dec 20xx"). That second line is part
+        # of the title block, never a claim. Only a dated, short line directly
+        # below the title is absorbed.
+        if index < total and DATE.search(title) is None:
+            following = lines[index]
+            follow_text = normalize_ws(following.text)
+            if (
+                follow_text
+                and not BULLET.fullmatch(follow_text)
+                and not URL.fullmatch(follow_text)
+                and DATE.search(follow_text) is not None
+                and len(follow_text.split()) <= 14
+                and follow_text[-1] not in _SENTENCE_END
+                and (following.x is None or base_x <= following.x <= base_x + 6)
+                and not follow_text.startswith(("#", "|"))
+            ):
+                title = title + " | " + follow_text
+                index += 1
         if url is None:
             url = _next_url(lines, index, base_x)
         name, descriptor, dates = _split_title(title)
+        # Some templates print the organisation and dates first and the role
+        # underneath: "Penn State IT Service Desk, University Park, PA  Jan
+        # 20xx - Present" / "IT Consultant". The dated line is the header; the
+        # undated role line below it is the entry's name, not a claim.
+        if section in ("experience", "research", "writing") and index < total and DATE.search(title) is not None:
+            follow = lines[index]
+            follow_text = normalize_ws(follow.text)
+            if (
+                follow_text
+                and len(follow_text.split()) <= 9
+                and _EXPERIENCE_ROLE.search(follow_text) is not None
+                and BULLET.fullmatch(follow_text) is None
+                and follow_text[-1] not in _SENTENCE_END
+                and "|" not in follow_text
+                and DATE.search(follow_text) is None
+                and (follow.x is None or base_x <= follow.x <= base_x + 6)
+            ):
+                organisation = normalize_ws((name + " " + descriptor).strip())
+                name, descriptor = follow_text, organisation
+                index += 1
         claims: list[Claim] = []
         while index < total:
             current = lines[index]
@@ -1058,7 +1307,9 @@ def _is_title(lines: list[SourceLine], index: int, base_x: float, section: str) 
     words = text.split()
     if len(words) == 0 or len(words) > 16:
         return False
-    if text[-1] in _SENTENCE_END:
+    # A date note in brackets ("May 20xx - August 20xx (Summers)") ends the
+    # line with ")", which is not a sentence stop.
+    if text.rstrip(")")[-1:] in _SENTENCE_END:
         return False
     if URL.search(text):
         return True
@@ -1068,10 +1319,28 @@ def _is_title(lines: list[SourceLine], index: int, base_x: float, section: str) 
     while look < len(lines) and not lines[look].text.strip():
         look += 1
     if look >= len(lines):
-        return False
+        # The last line of a section can still be a one-line entry when it
+        # carries its own date or separator ("Camp Counselor ... May 20xx -
+        # August 20xx"). Body paragraphs were already rejected above.
+        return bool(
+            (DATE.search(text) is not None and any(sep in text for sep in (" \u2013 ", " - ", "|", "(")))
+            or (line.bold and len(words) <= 12)
+        )
     following = lines[look]
     follow_text = following.text.strip()
     if URL.search(follow_text) is not None or BULLET.fullmatch(follow_text) is not None:
+        return True
+    # A short, undated line whose next line carries the date is the first
+    # line of a two-line entry header, not a body paragraph.
+    if (
+        DATE.search(text) is None
+        and len(words) <= 14
+        and (line.x is None or line.x <= base_x + 6)
+        and (following.x is None or following.x <= base_x + 6)
+        and DATE.search(follow_text) is not None
+        and len(follow_text.split()) <= 14
+        and follow_text[-1] not in _SENTENCE_END
+    ):
         return True
     indented_next = (following.x is not None and line.x is not None and following.x > line.x + 6) or (
         following.x is None and following.text[:1] in (" ", "\t")
@@ -1087,19 +1356,35 @@ def _is_title(lines: list[SourceLine], index: int, base_x: float, section: str) 
 
 def _split_title(line: str) -> tuple[str, str, str]:
     dates = ""
-    match = DATE.search(line)
+    line = (line or "").replace("\xad", "-")
+    # PDF kerning splits a placeholder year into "20 xx"; put it back before
+    # matching the date so the tail does not leak into the title.
+    line = re.sub(r"\b(19|20)\s+([xX]{2})\b", r"\1\2", line)
+    line = re.sub(r"\bCo\s+-\s*(?=[A-Z])", "Co-", line)
+    match = DATE_RANGE.search(line) or DATE.search(line)
     if match is not None:
-        start = match.start()
-        dates = line[start:].strip(" ()|-\t")
-        line = line[:start].strip(" ()|-\t")
+        dates = re.sub(r"^(?:Expected|Earned)\s+", "", match.group(0).strip(), flags=re.IGNORECASE).strip(" |-\t")
+        # Remove "Expected", "Earned" and similar labels sitting just before
+        # the date so they do not become the tail of the entry name.
+        prefix = line[: match.start()]
+        prefix = re.sub(r"(?:expected|earned|graduated|started|completed|available)\s*$", "", prefix, flags=re.IGNORECASE)
+        line = (prefix + " " + line[match.end() :]).strip(" \t|-,")
     separator = TITLE_SEP.search(line)
     if separator is not None:
         name = line[: separator.start()].strip(" \t:(")
         descriptor = line[separator.end() :].strip(" \t:(")
     else:
-        name = line.strip(" \t:(")
-        descriptor = ""
-    if not name:
+        # "Role, Employer, City" and "Org, Role" are as common as pipe and
+        # dash separators. Split on the first comma when the left side is a
+        # short plausible title.
+        comma = line.find(",")
+        if 0 < comma <= 70 and len(line[:comma].split()) <= 9 and line[comma + 1 :].strip():
+            name = line[:comma].strip(" \t:(")
+            descriptor = line[comma + 1 :].strip(" \t:(")
+        else:
+            name = line.strip(" \t:(")
+            descriptor = ""
+    if not name or name == "(":
         name = line.strip()
     return normalize_ws(name), normalize_ws(descriptor), normalize_ws(dates)
 
@@ -1211,8 +1496,16 @@ def _skills(lines: list[SourceLine]) -> tuple[str, ...]:
         text = normalize_ws(text.lstrip("-*\u2022 \u25e6"))
         if not text:
             continue
+        languages_row = re.match(r"^languages?\s*:", text, re.IGNORECASE) is not None
         text = label.sub("", text, count=1)
-        for part in _split_outside_parentheses(text):
+        parts = _split_outside_parentheses(text)
+        if languages_row:
+            # "English (fluent) and Spanish (fluent)" is a list of languages.
+            split_parts: list[str] = []
+            for part in parts:
+                split_parts.extend(re.split(r"\s+(?:and|&)\s+", part, flags=re.IGNORECASE))
+            parts = split_parts
+        for part in parts:
             item = normalize_ws(part.strip(" ."))
             if 1 < len(item) <= 40:
                 found.append(item)
@@ -1347,13 +1640,32 @@ def _locator(line: SourceLine) -> Locator:
 def apply_extracted_projects(doc: ResumeDoc, payload: dict) -> ResumeDoc:
     """Add projects that a validated model reader found in an unstructured resume.
 
-    The caller uses this only when the deterministic parser found no project.
-    Every claim already carries a verbatim quote checked by the model layer;
-    its confidence is lower than a deterministic parse, and the warning says so.
+    The caller uses this when the deterministic parser found no project, or
+    found only a low-confidence structure. Every claim already carries a
+    verbatim quote checked by the model layer; its confidence is lower than a
+    deterministic parse, and the warning says so. A model entry that duplicates
+    a deterministic project (same name, same URL, or mostly the same claim
+    quotes) is dropped, so the model can only add entries, never rewrite or
+    remove them.
     """
+    from .repository import normalize_repo_url
+
     entries = payload.get("projects") if isinstance(payload, dict) else None
     if not isinstance(entries, list):
         return doc
+    had_projects = bool(doc.projects)
+
+    def name_key(value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "", normalize_ws(value or "").lower())
+
+    def quote_key(value: str) -> str:
+        return re.sub(r"\W+", "", (value or "").lower())
+
+    existing_names = {name_key(project.name) for project in doc.projects}
+    existing_urls = {normalize_repo_url(project.url) for project in doc.projects if project.url}
+    existing_quotes = {
+        quote_key(claim.quote) for project in doc.projects for claim in project.claims if claim.quote
+    }
     source_lines = doc.text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     added: list[ResumeProject] = []
     for entry in entries:
@@ -1363,6 +1675,12 @@ def apply_extracted_projects(doc: ResumeDoc, payload: dict) -> ResumeDoc:
         if not raw_name:
             continue
         name, descriptor, dates = _split_title(raw_name)
+        key = name_key(name)
+        if key and key in existing_names:
+            continue
+        entry_url = normalize_repo_url(normalize_ws(str(entry.get("url") or "")))
+        if entry_url and entry_url in existing_urls:
+            continue
         claims: list[Claim] = []
         for item in entry.get("claims") or []:
             if not isinstance(item, dict):
@@ -1389,11 +1707,16 @@ def apply_extracted_projects(doc: ResumeDoc, payload: dict) -> ResumeDoc:
                     locator=Locator(source=doc.source, line=line_number),
                 )
             )
+        claim_keys = {quote_key(claim.quote) for claim in claims if claim.quote}
+        if claim_keys and existing_quotes and len(claim_keys & existing_quotes) * 2 >= len(claim_keys):
+            # Mostly the same quotes as a deterministic entry: the model
+            # re-read an entry the parser already has under another name.
+            continue
         technologies = _technologies(" ".join([name] + [claim.text for claim in claims]))
         added.append(
             ResumeProject(
                 name=name,
-                url=normalize_ws(str(entry.get("url") or "")) or None,
+                url=entry_url or None,
                 descriptor=descriptor,
                 dates=dates,
                 claims=claims,
@@ -1402,6 +1725,11 @@ def apply_extracted_projects(doc: ResumeDoc, payload: dict) -> ResumeDoc:
                 technologies=technologies,
             )
         )
+        if key:
+            existing_names.add(key)
+        if entry_url:
+            existing_urls.add(entry_url)
+        existing_quotes.update(claim_keys)
     if not added:
         return doc
     start = len(doc.projects)
@@ -1413,10 +1741,16 @@ def apply_extracted_projects(doc: ResumeDoc, payload: dict) -> ResumeDoc:
             claim.order = claim_order
             claim.project = project.name
             claim.id = "%sc%d" % (project.id, claim_order + 1)
-    doc.warnings.append(
-        "the deterministic resume parser found no project; %d project(s) were read by the local model with a verbatim quote per claim"
-        % len(added)
-    )
+    if had_projects:
+        doc.warnings.append(
+            "the deterministic resume parse had low confidence; the local model added %d project(s) with a verbatim quote per claim"
+            % len(added)
+        )
+    else:
+        doc.warnings.append(
+            "the deterministic resume parser found no project; %d project(s) were read by the local model with a verbatim quote per claim"
+            % len(added)
+        )
     doc.confidence = min(doc.confidence, 0.7)
     return doc
 

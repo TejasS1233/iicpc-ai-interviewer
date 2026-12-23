@@ -59,7 +59,7 @@ _PREPRINT = re.compile(r"\b(?:arxiv|preprint|pre-print|submitted|under\s+review|
 _HIGH_SCHOOL = re.compile(r"\b(?:high\s+school|secondary\s+school|class\s+(?:x|xii|ix|8|9|10|11|12)|higher\s+secondary|hsc|ssc)\b", re.IGNORECASE)
 _DEGREE = re.compile(
     r"\b(?:bachelor|master|b\.?\s?tech|m\.?\s?tech|b\.?\s?sc|m\.?\s?sc|b\.?\s?a\b|m\.?\s?a\b|b\.?\s?e\b|m\.?\s?e\b|"
-    r"mba|ph\.?\s?d|doctorate|diploma|associate|degree|graduat\w*|undergraduate|postgraduate)\b",
+    r"[bm]\.\s?[a-z]{1,4}\b|mba|ph\.?\s?d|doctorate|diploma|associates?|degree)\b",
     re.IGNORECASE,
 )
 _INSTITUTION = re.compile(
@@ -81,12 +81,12 @@ _COURSE_COMPLETION = re.compile(
     re.IGNORECASE,
 )
 _DATE_RANGE = re.compile(
-    r"(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*)?\b(?:19|20)\d{2}\b"
-    r"(?:\s*(?:-|–|—|to|–)\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*)?(?:(?:19|20)\d{2}|present|current))?",
+    r"(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*)?\b(?:19|20)[0-9xX]{2}\b"
+    r"(?:\s*(?:-|-|-|to|-)\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*)?(?:(?:19|20)[0-9xX]{2}|present|current))?",
     re.IGNORECASE,
 )
-_LEADING_DATE = re.compile(r"^(?:\d{1,2}/)?(?:19|20)\d{2}\s*[-–—:|]\s*")
-_LEADING_BULLET = re.compile(r"^(?:[-*\u2022\u2013\u2014\u25aa\u25cf\u25e6\u00b7]+|\(?\d{1,2}[.)])\s*")
+_LEADING_DATE = re.compile(r"^(?:\d{1,2}/)?(?:19|20)[0-9xX]{2}\s*[-\u2013\u2014:|]\s*")
+_LEADING_BULLET = re.compile(r"^(?:[-*\u2022\u2013\u2014\u25aa\u25cf\u25e6\u00b7]+|[xX\u0192\u00a3\u203a](?=\s)|\(?\d{1,2}[.)])\s*")
 _TRAILING_PUNCT = " .;,|-\u2013\u2014"
 
 
@@ -185,11 +185,31 @@ def _new_education_entry(line: str, blank_before: bool, block_text: str) -> bool
     previous_degree = _is_education_degree(block_text)
     previous_institution = bool(_INSTITUTION.search(block_text))
     degree_line = _is_education_degree(cleaned)
+    # A line that starts with the degree ("High School Diploma", "Bachelor of
+    # Science ...") is a degree line even if the degree's name contains a
+    # school word. Only count an institution on it when there is a school
+    # name beyond the degree phrase.
+    starts_with_degree = bool(
+        re.match(
+            r"^(?:high\s+school\s+diploma|diploma|bachelor|master|associate|doctor|ph\.?\s?d|mba|"
+            r"b\.?\s?[a-z]{1,4}\b|m\.?\s?[a-z]{1,4}\b)",
+            lowered,
+        )
+    )
     institution_line = bool(_INSTITUTION.search(cleaned))
+    if degree_line and starts_with_degree and not re.search(r",|\b(?:university|college|institute|academy|polytechnic)\b", lowered.replace("high school", "")):
+        institution_line = False
     if degree_line:
-        return previous_degree or blank_before
+        # A line that carries its own institution ("Bachelor of Science in X,
+        # Oregon State University, June 20XX") starts a new entry once the
+        # block above is complete. A degree printed under its institution line
+        # belongs to that line: two degrees at one school ("Master of Science"
+        # then "Bachelor of Science") are one entry, not two.
+        if institution_line:
+            return previous_institution and previous_degree
+        return blank_before and (previous_degree or previous_institution)
     if institution_line:
-        return previous_institution
+        return previous_institution and (previous_degree or blank_before)
     if blank_before and (previous_degree or previous_institution):
         return True
     return False
@@ -230,6 +250,10 @@ def _blocks(section: str, lines: list) -> list[list]:
         elif section == "education":
             block_text = " ".join(_clean_line(item.text) for item in current)
             make_new = _new_education_entry(text, blank_before, block_text)
+            if not make_new and bullet:
+                # A bulleted degree (for example "Bachelor of Science ...")
+                # belongs to the entry above it, not to a new block.
+                make_new = False
         else:
             # activities and achievements: a bullet describes the entry above.
             if bullet:
@@ -251,7 +275,7 @@ def _base_name(section: str, block: list) -> str:
         return "Languages"
     if section == "coursework":
         return "Coursework"
-    first = _clean_line(block[0].text)
+    first = _clean_line(block[0].text).replace("\xad", "-")
     cleaned = _LEADING_DATE.sub("", first).strip()
     if section == "publications":
         # Drop a leading author list only when a year or title separator makes

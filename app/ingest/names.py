@@ -14,13 +14,19 @@ reader and the resume parser can all share it without cycles.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 URL = re.compile(
     r"(?:https?://|www\.)[^\s)>\]]+|\b(?:github|linkedin|gitlab|bitbucket|behance|dribbble|medium)\.com/[^\s)>\]]+",
     re.IGNORECASE,
 )
-PHONE = re.compile(r"(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{3,4}[\s.-]\d{3,4}(?:[\s.-]\d{3,4})?")
+PHONE = re.compile(
+    r"(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{3,4}[\s.-]\d{3,4}(?:[\s.-]\d{3,4})?"
+    # International numbers written without brackets or with variable group
+    # sizes: "+91 98765 43210", "+44 20 7946 0958", "+81 90-1234-5678".
+    r"|(?<![\w+])\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?){2,4}\d{2,4}(?!\w)"
+)
 _DOMAIN_OR_PATH = re.compile(r"[/@]|\.(?:com|org|net|io|dev|edu|gov|me)\b", re.IGNORECASE)
 
 # A name in a template, not a person. Matched against the whole normalised line
@@ -91,7 +97,13 @@ _SECTION_WORDS = frozenset(
     """.split()
 )
 _INSTITUTIONS = frozenset({"university", "college", "school", "institute", "academy", "polytechnic", "ltd", "inc", "llc"})
-_NAME_PARTICLES = frozenset({"van", "von", "de", "del", "della", "der", "den", "la", "le", "bin", "al", "da", "di", "dos", "das", "ten", "ter", "st"})
+_NAME_PARTICLES = frozenset(
+    {
+        "van", "von", "de", "del", "della", "der", "den", "la", "le", "bin", "al", "da", "di",
+        "dos", "das", "ten", "ter", "st", "binti", "binte", "ibn", "abu", "abdul", "abd", "ben",
+        "el", "y", "e",
+    }
+)
 _NOT_NAME_WORDS = frozenset(
     """
     request access download format follow must guide instructions template example placeholder
@@ -114,6 +126,11 @@ _COUNTRIES = (
     "usa", "u.s.a", "united states", "united kingdom", "uk", "india", "canada", "australia", "germany",
     "france", "singapore", "korea", "s.korea", "s. korea", "n.korea", "n. korea", "republic of korea", "japan", "china", "brazil", "mexico", "ireland",
     "netherlands", "spain", "italy", "sweden", "switzerland", "new zealand", "south africa", "nigeria",
+    "pakistan", "bangladesh", "sri lanka", "nepal", "indonesia", "malaysia", "philippines", "vietnam",
+    "thailand", "turkey", "türkiye", "poland", "portugal", "belgium", "austria", "denmark", "norway",
+    "finland", "greece", "israel", "egypt", "kenya", "ghana", "argentina", "chile", "colombia", "peru",
+    "russia", "ukraine", "czech republic", "czechia", "romania", "hungary", "hong kong", "taiwan",
+    "united arab emirates", "uae", "saudi arabia", "qatar", "iran", "iraq", "morocco", "tunisia",
 )
 _LOCATION_LINE = re.compile(
     r"^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,3},\s*(?:[A-Z]{2}\b|%s\b)" % "|".join(re.escape(item) for item in sorted(_COUNTRIES, key=len, reverse=True))
@@ -130,7 +147,28 @@ _ORG_WORDS = frozenset(
 _MONTHS = frozenset(
     "january february march april may june july august september october november december".split()
 )
-_NAME_TOKEN = re.compile(r"^[^\W\d_][\w.'\u2019-]*$")
+def _is_cased(token: str) -> bool:
+    """True when the script distinguishes upper and lower case (Latin, Greek...)."""
+    return any(char.isupper() or char.islower() for char in token)
+
+
+def _name_token_ok(token: str) -> bool:
+    """A person-name token in any script.
+
+    Latin and other cased scripts need ``_NAME_TOKEN``. Caseless scripts (CJK,
+    Hangul, Arabic, Devanagari, Thai...) may carry combining vowel marks, so
+    any letter, mark or the usual name punctuation is accepted.
+    """
+    core = token.strip(".'\u2019")
+    if not core or not core[0].isalpha():
+        return False
+    for char in core:
+        if char.isalpha() or char in ".'\u2019-":
+            continue
+        if unicodedata.category(char).startswith("M"):
+            continue
+        return False
+    return True
 
 
 def is_placeholder(text: str) -> bool:
@@ -138,6 +176,9 @@ def is_placeholder(text: str) -> bool:
     stripped = re.sub(r"\s+", " ", (text or "").replace("\u00a0", " ")).strip()
     if not stripped:
         return False
+    # A template often prints its instruction as a bullet: "• Bullet point of
+    # transferable skills ...". The marker is formatting, not content.
+    stripped = re.sub(r"^(?:[-\u2022\u2013\u2014*+\u25aa\u25cf]|\(?\d{1,2}[.)])\s+", "", stripped)
     if "name of skill" in stripped.lower() and "expertise" in stripped.lower():
         return True
     return any(pattern.search(stripped) for pattern in PLACEHOLDER_PATTERNS)
@@ -254,7 +295,7 @@ def candidate_name(text: str) -> str:
             or lowered in _MONTHS
         ):
             return ""
-        if not _NAME_TOKEN.match(token):
+        if not _name_token_ok(token):
             if tokens:
                 break
             return ""
@@ -269,10 +310,12 @@ def candidate_name(text: str) -> str:
             return ""
         first = token[0]
         is_initial = len(token.rstrip(".")) == 1 or (len(token) <= 3 and token.replace(".", "").isupper() and token.count(".") >= 1)
-        if not first.isupper() and token.lower() not in _NAME_PARTICLES and not is_initial:
+        # Only cased scripts need a capital first letter; "李", "홍길동" and
+        # "محمد" have no upper case to check.
+        if _is_cased(token) and not first.isupper() and token.lower() not in _NAME_PARTICLES and not is_initial:
             return ""
         tokens.append(token)
-    if not tokens or len(tokens) > 5:
+    if not tokens or len(tokens) > 6:
         return ""
     letters = sum(1 for char in "".join(tokens) if char.isalpha())
     if letters < 2:
@@ -289,16 +332,22 @@ def candidate_name(text: str) -> str:
     # A single lowercase word is not a name; particles only work with a surname.
     if len(tokens) == 1 and tokens[0].lower() in _NAME_PARTICLES:
         return ""
-    if len(tokens) == 1 and len(tokens[0].rstrip(".")) <= 2:
+    if len(tokens) == 1 and len(tokens[0].rstrip(".")) <= 2 and _is_cased(tokens[0]):
+        # Short Latin tokens ("Al", "Ed", "JD") are usually initials, acronyms
+        # or clipped headings. Two-character CJK names ("李伟") are full names.
         return ""
     if len(tokens) == 1:
         # A lone title-case word at the top of a page is usually a section
         # heading ("Community") or a product, not a person. One-word names
         # are accepted only when they are written as all capitals or camel
         # case (a second resume in a packet often lost its spaces:
-        # "EMILIALOPEZ").
+        # "EMILIALOPEZ"), or when the script has no case at all (CJK names
+        # are commonly a single token of two to four characters).
         only = tokens[0]
-        if not (only.isupper() or any(char.isupper() for char in only[1:])):
+        caseless = not _is_cased(only)
+        if not caseless and not (only.isupper() or any(char.isupper() for char in only[1:])):
+            return ""
+        if caseless and len(only) > 6:
             return ""
     return " ".join(tokens)
 

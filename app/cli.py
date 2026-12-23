@@ -44,7 +44,7 @@ def _resume_summary(doc) -> dict:
 
 
 def cmd_resume(args) -> int:
-    review = resume_mod.parse(args.path, review_path=args.review)
+    review = resume_mod.parse(args.path, review_path=args.review, pages=args.pages)
     if args.write_review:
         payload = resume_mod.review_payload(review)
         out = Path(args.write_review)
@@ -135,6 +135,8 @@ def cmd_interview(args) -> int:
         "text_path": "" if lower.endswith((".pdf", ".docx")) else resume_path,
         "pdf_path": resume_path if lower.endswith(".pdf") else "",
         "docx_path": resume_path if lower.endswith(".docx") else "",
+        "pages": args.pages,
+        "review_path": args.review or "",
     }
     build_results = []
     if args.build_results:
@@ -241,6 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     resume_parser = sub.add_parser("resume", help="parse a resume and print its structure")
     resume_parser.add_argument("path")
+    resume_parser.add_argument("--pages", help='PDF pages for one resume, for example "2-4" or "2,4"')
     resume_parser.add_argument("--review", help="apply a review JSON file")
     resume_parser.add_argument("--write-review", help="write a review template to this path")
     resume_parser.set_defaults(func=cmd_resume)
@@ -251,6 +254,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     interview = sub.add_parser("interview", help="run one interview")
     interview.add_argument("--resume", required=True, help="resume.txt, .md, .pdf or .docx")
+    interview.add_argument("--pages", help='PDF pages for one resume, for example "2-4" or "2,4"')
+    interview.add_argument("--review", help="apply a review JSON file to the resume")
     interview.add_argument("--job", required=True, help="job description file")
     interview.add_argument("--repo", action="append", default=[], help="local path, URL, or NAME=PATH")
     interview.add_argument("--fetch", action="store_true", help="allow cloning repository URLs from the network")

@@ -2,9 +2,12 @@
 boxes, CID fonts, multi-resume PDFs, non-project items and their probes."""
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
+import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +20,9 @@ from app.engine.verify import UNVERIFIABLE
 from app.ingest import items as items_mod
 from app.ingest import names, pdf, quality, resume, split
 from app.ingest.roles import load_roles
+
+ROOT = Path(__file__).resolve().parents[1]
+FAKE = ROOT / "tests" / "fakes" / "model.py"
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -337,7 +343,8 @@ def test_non_project_sections_become_tiered_items(tmp_path):
     # One education entry holds degree, institution and dates together.
     assert len(by_section["education"]) == 1
     assert by_section["education"][0].tier == 2
-    assert len(by_section["education"][0].claims) == 3
+    assert len(by_section["education"][0].claims) == 4
+    assert any(claim.text.startswith("CGPA") for claim in by_section["education"][0].claims)
     # Certifications: recognised issuer is tier 1, course completion and
     # in-progress entries are supporting detail.
     certs = by_section["certifications"]
@@ -635,7 +642,15 @@ def test_experience_with_a_matched_repo_is_a_verified_project(tmp_path):
     )
     names = [project["name"] for project in brief["projects"]]
     assert "Software Engineering Intern" in names
-    assert "Unlinked Notes" in names
+    # A code-role project with no linked repository is never an unlinked
+    # project report: it does not block the Author verdict of the project whose
+    # repository matched. It is still listed in resume_projects and probed
+    # from its resume claims when the project script leaves a slot.
+    assert "Unlinked Notes" not in names
+    resume_projects = brief["resume_projects"]
+    unlinked = next(entry for entry in resume_projects if entry["name"] == "Unlinked Notes")
+    assert unlinked["repo"] is None
+    assert unlinked["claims"]
     matched = next(entry for entry in brief["resume_experiences"] if entry["name"] == "Software Engineering Intern")
     assert matched["repo"] == "e-jepa"
     verdicts = interviewer.verdicts["Software Engineering Intern"]
@@ -644,3 +659,188 @@ def test_experience_with_a_matched_repo_is_a_verified_project(tmp_path):
     )
     assert any(verdict.status == "verified" for verdict in verdicts)
     assert [entry["name"] for entry in brief["resume_experiences"]] == ["Software Engineering Intern"]
+    report = interviewer.report()
+    assert "Unlinked Notes" not in [project["name"] for project in report["projects"]]
+    assert any(entry["name"] == "Unlinked Notes" for entry in report["resume_projects"])
+    assert any("project" in note["text"].lower() for note in interviewer.notes()["unclear"])
+    assert any(probe.project == "Unlinked Notes" for probe in interviewer.queue)
+
+
+# --------------------------------------------------------------- roadmap
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("홍길동", "홍길동"),
+        ("박지민", "박지민"),
+        ("李小龙", "李小龙"),
+        ("محمد بن علي", "محمد بن علي"),
+        ("अमित शर्मा", "अमित शर्मा"),
+        ("José Álvarez", "José Álvarez"),
+        ("Łukasz Żółć", "Łukasz Żółć"),
+        ("Seoul, Republic of Korea", ""),
+        ("+91 98765 43210", ""),
+    ],
+)
+def test_candidate_name_accepts_major_scripts(line, expected):
+    assert names.candidate_name(line) == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "+91 98765 43210",
+        "+44 20 7946 0958",
+        "+81 90-1234-5678",
+        "+86 138 0013 8000",
+        "+55 11 91234-5678",
+    ],
+)
+def test_international_phones_are_contact_details_not_names(line):
+    assert names.looks_like_contact(line)
+    assert names.candidate_name(line) == ""
+
+
+def test_resume_with_international_name_splits_a_packet(tmp_path):
+    path = tmp_path / "resume.txt"
+    path.write_text(
+        "홍길동\n+82 10-1234-5678\n\nPROJECTS\nLedger API | Python\n- Built a REST API in Python.\n",
+        encoding="utf-8",
+    )
+    doc = resume.parse(str(path))
+    assert doc.name == "홍길동"
+    assert [project.name for project in doc.projects] == ["Ledger API"]
+    assert "+82 10-1234-5678" in doc.contact
+
+
+def test_extracted_projects_never_duplicate_a_deterministic_entry():
+    doc = engine_resume.ResumeDoc(
+        name="Jane Doe",
+        contact="",
+        projects=[
+            engine_resume.ResumeProject(
+                name="Ledger API",
+                url="https://github.com/jane/ledger-api",
+                descriptor="",
+                dates="",
+                claims=[engine_resume.Claim("Built a REST API in Python", "Built a REST API in Python.", 0)],
+                order=0,
+                id="p1",
+            )
+        ],
+        sections={},
+        text="Built a REST API in Python.\n",
+        source="text",
+        confidence=0.9,
+    )
+    payload = {
+        "projects": [
+            {"name": "ledger-api", "url": "", "claims": []},
+            {"name": "Another Name", "url": "https://github.com/jane/ledger-api", "claims": []},
+            {
+                "name": "Re-read Of Same",
+                "url": "",
+                "claims": [{"text": "Built a REST API in Python", "quote": "Built a REST API in Python."}],
+            },
+            {
+                "name": "Notes Search",
+                "url": "",
+                "claims": [{"text": "Search notes quickly", "quote": "Built a note search tool."}],
+            },
+        ]
+    }
+    updated = resume.apply_extracted_projects(doc, payload)
+    assert [project.name for project in updated.projects] == ["Ledger API", "Notes Search"]
+    assert updated.confidence <= 0.7
+    assert any("low confidence" in warning for warning in updated.warnings)
+
+
+def test_low_confidence_parse_gets_model_projects_and_review_skips_the_model(tmp_path, monkeypatch):
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("INTERVIEW_MODEL_CMD", '"%s" "%s"' % (sys.executable, FAKE))
+    monkeypatch.setenv("INTERVIEW_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("FAKE_LOG_FILE", str(log))
+    monkeypatch.setenv("FAKE_MODE", "words")
+
+    def structure_calls():
+        if not log.exists():
+            return 0
+        return sum(
+            1
+            for line in log.read_text(encoding="utf-8").splitlines()
+            if '"task": "resume_structure"' in line
+        )
+
+    resume_path = tmp_path / "resume.txt"
+    resume_path.write_text(
+        "Sample Resume 2\njane@example.com\n\nSKILLS\nPython SQL Docker\n\nPROJECTS\n"
+        "Ledger API | Python\n- Built a REST API in Python.\n",
+        encoding="utf-8",
+    )
+    jd_path = tmp_path / "jd.txt"
+    jd_path.write_text("Title: Backend Engineer\n\nRequirements\n- Python and REST APIs.\n", encoding="utf-8")
+    interviewer = Interviewer()
+    brief = interviewer.start({"text_path": str(resume_path)}, [], {"path": str(jd_path)}, [], "copilot")
+    assert interviewer.resume.confidence < 0.6
+    names = [project["name"] for project in brief["resume_projects"]]
+    assert "Ledger API" in names
+    assert len(names) == 2
+    assert interviewer.model_usage["resume_structure"]["used"] == 1
+    assert any("low confidence" in warning for warning in interviewer.ingest_warnings)
+    assert structure_calls() == 1
+
+    # A human review is never second-guessed: the model is not even asked.
+    parsed = resume.parse(str(resume_path))
+    review_path = tmp_path / "review.json"
+    review_path.write_text(json.dumps(resume.review_payload(parsed)), encoding="utf-8")
+    reviewed = Interviewer()
+    reviewed.start(
+        {"text_path": str(resume_path), "review_path": str(review_path)},
+        [],
+        {"path": str(jd_path)},
+        [],
+        "copilot",
+    )
+    assert reviewed.resume.reviewed
+    assert "resume_structure" not in reviewed.model_usage
+    assert structure_calls() == 1
+
+
+def test_cli_and_interviewer_thread_pages_and_review(tmp_path, monkeypatch):
+    from app import cli
+
+    seen = {}
+    real_parse = engine_resume.parse
+
+    def recording_parse(path, review_path=None, pages=None):
+        seen["parse"] = (str(path), review_path, pages)
+        return real_parse(str(path))
+
+    monkeypatch.setattr(engine_resume, "parse", recording_parse)
+    sample = tmp_path / "resume.txt"
+    sample.write_text("Jane Doe\njane@example.com\n\nProjects\nLedger API | Python\n- Built an API.\n", encoding="utf-8")
+    assert cli.main(["resume", str(sample), "--pages", "2-3", "--review", "review.json"]) == 0
+    assert seen["parse"] == (str(sample), "review.json", "2-3")
+
+    resume_text = tmp_path / "plain.txt"
+    resume_text.write_text(
+        "Jane Doe\njane@example.com\n\nProjects\nLedger API | Python\n- Built an API in Python.\n", encoding="utf-8"
+    )
+    jd_path = tmp_path / "jd.txt"
+    jd_path.write_text("Title: Backend Engineer\n\nRequirements\n- Python.\n", encoding="utf-8")
+    captured = {}
+    real_fallback = engine_resume.parse_with_fallback
+
+    def recording_fallback(text_path, pdf_path=None, review_path=None, docx_path=None, pages=None):
+        captured.update(pages=pages, review_path=review_path)
+        return real_fallback(text_path, review_path=review_path, docx_path=docx_path)
+
+    monkeypatch.setattr(engine_resume, "parse_with_fallback", recording_fallback)
+    interviewer = Interviewer()
+    interviewer.start(
+        {"text_path": str(resume_text), "pages": "3", "review_path": "r.json"},
+        [],
+        {"path": str(jd_path)},
+        [],
+        "copilot",
+    )
+    assert captured == {"pages": "3", "review_path": "r.json"}

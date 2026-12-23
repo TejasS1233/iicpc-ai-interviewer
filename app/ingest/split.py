@@ -19,8 +19,19 @@ import re
 from dataclasses import dataclass, field
 
 from . import names
+from .lexicon import SECTION_ALIASES
 
 TOP_LINES = 5
+
+_COMPACT_HEADINGS = {
+    key.replace(" ", "").replace("&", "AND").replace("AND", "") for key in SECTION_ALIASES
+}
+
+
+def _is_heading(text: str) -> bool:
+    """A section heading such as "EDUCAT ION" is not a person's name."""
+    compact = re.sub(r"[^A-Z0-9]", "", text.upper())
+    return bool(compact) and compact in _COMPACT_HEADINGS
 
 
 @dataclass(frozen=True)
@@ -113,6 +124,8 @@ def page_identity(lines: list) -> str:
     )
     for position, line in enumerate(visible):
         text = re.sub(r"\s+", " ", (line.text or "").replace("\u00a0", " ")).strip()
+        if _is_heading(text):
+            continue
         candidate = names.candidate_name(text)
         if not candidate:
             continue

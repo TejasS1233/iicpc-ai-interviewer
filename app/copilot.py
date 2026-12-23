@@ -53,6 +53,8 @@ class Interviewer:
         self.verdicts: dict[str, list] = {}
         self.item_verdicts: dict[str, list] = {}
         self.item_probes: list[probe_mod.Probe] = []
+        self.standalone_projects: list = []
+        self.project_probes: list[probe_mod.Probe] = []
         self.standalone_experiences: list = []
         self.experience_probes: list[probe_mod.Probe] = []
         self.history: dict[str, list] = {}
@@ -84,13 +86,23 @@ class Interviewer:
         # The text and the PDF are two renderings of one document. The text wins
         # when both are readable because the harness checks quote evidence
         # against it; the PDF is the fallback and a disagreement is reported.
+        # A page range and an explicit review file let a candidate pick their
+        # resume out of a packet and apply a human correction.
         self.resume = resume_mod.parse_with_fallback(
-            resume.get("text_path", ""), resume.get("pdf_path"), docx_path=resume.get("docx_path")
+            resume.get("text_path", ""),
+            resume.get("pdf_path"),
+            review_path=resume.get("review_path") or resume.get("review") or None,
+            docx_path=resume.get("docx_path"),
+            pages=resume.get("pages"),
         )
-        if not self.resume.projects:
-            # A4: only when the deterministic parser found nothing, the local
-            # model may read the layout. Every project and claim is grounded
-            # in a verbatim resume line; otherwise this is discarded.
+        if not self.resume.reviewed and (
+            not self.resume.projects or self.resume.confidence < RESUME_STRUCTURE_CONFIDENCE
+        ):
+            # A4: when the deterministic parser found no project, or found only
+            # a low-confidence structure, the local model may read the layout.
+            # Every added project and claim is grounded in a verbatim resume
+            # line and duplicates of deterministic entries are dropped; a human
+            # review is never second-guessed.
             structured = llm.resume_structure(
                 self.resume.text,
                 self.resume.source,
@@ -154,6 +166,7 @@ class Interviewer:
         facts_by_name: dict[str, RepoFacts] = {}
         self.facts_by_project: dict[str, RepoFacts] = {}
         handles = _handles(self.resume)
+        resume_links = tuple(getattr(self.resume, "links", ()) or ())
         service = RepositoryService(
             cache_dir=_cache_dir(),
             allow_network=os.environ.get("INTERVIEW_ALLOW_NETWORK", "") == "1",
@@ -193,41 +206,81 @@ class Interviewer:
         # One map from project name to its repository, built once and used
         # everywhere. Project names must be unique; duplicates get a suffix.
         seen: set[str] = set()
-        entries = list(self.resume.projects)
-        if not self.role.code_expected:
-            # For a non-code role, an experience entry is a first-class project:
-            # it is the artifact the candidate can actually be asked about.
-            entries.extend(self.resume.experiences)
-        for project in entries:
-            original = project.name
-            facts, match_note = _match_repo(original, project.url, repos, facts_by_name, project.text())
-            if facts is None and project.url:
-                self.ingest_warnings.append(
-                    "project %s cites %s, but no supplied repository matched that link or name"
-                    % (original, project.url)
-                )
-            elif match_note:
-                self.ingest_warnings.append("project %s matched repository %s by %s" % (original, facts.name, match_note))
-            project.repo = facts.name if facts is not None else None
-            name = original
-            while name.lower() in seen:
-                name = "%s (%s)" % (name, facts.name if facts is not None else "project")
-            seen.add(name.lower())
-            project.name = name
-            if facts is not None:
-                self.facts_by_project[name] = facts
-
-        # For a code role, an experience entry enters the report only when a
-        # supplied repository matches it. With no repository it is still
-        # interviewed from its resume claims as a resume-only probe, and it
-        # never becomes an unlinked project report.
+        entries = []
+        self.standalone_projects = []
         self.standalone_experiences = []
-        if self.role.code_expected:
+        if not self.role.code_expected:
+            # For a non-code role, every project and experience entry is a
+            # first-class project: it is the artifact the candidate can be
+            # asked about, and no repository is expected.
+            for project in list(self.resume.projects) + list(self.resume.experiences):
+                original = project.name
+                facts, match_note = _match_repo(
+                    original, project.url, repos, facts_by_name, project.text(), repo_urls=resume_links
+                )
+                if facts is None and project.url:
+                    self.ingest_warnings.append(
+                        "project %s cites %s, but no supplied repository matched that link or name"
+                        % (original, project.url)
+                    )
+                elif match_note:
+                    self.ingest_warnings.append(
+                        "project %s matched repository %s by %s" % (original, facts.name, match_note)
+                    )
+                project.repo = facts.name if facts is not None else None
+                name = original
+                while name.lower() in seen:
+                    name = "%s (%s)" % (name, facts.name if facts is not None else "project")
+                seen.add(name.lower())
+                project.name = name
+                if facts is not None:
+                    self.facts_by_project[name] = facts
+                entries.append(project)
+        else:
+            # For a code role, a project or experience enters the report only
+            # when a supplied repository matches it. An entry with no matching
+            # repository is still parsed and interviewed from its resume
+            # claims, but as a resume-only probe: it never becomes an unlinked
+            # project report and never blocks an Author verdict for the entries
+            # whose repositories did match.
+            for project in self.resume.projects:
+                original = project.name
+                facts, match_note = _match_repo(
+                    original, project.url, repos, facts_by_name, project.text(), repo_urls=resume_links
+                )
+                if facts is None:
+                    if project.url:
+                        self.ingest_warnings.append(
+                            "project %s cites %s, but no supplied repository matched that link or name"
+                            % (original, project.url)
+                        )
+                    elif match_note:
+                        self.ingest_warnings.append("project %s was kept resume-only: %s" % (original, match_note))
+                    project.repo = None
+                    name = original
+                    while name.lower() in seen:
+                        name = "%s (project)" % name
+                    seen.add(name.lower())
+                    project.name = name
+                    self.standalone_projects.append(project)
+                else:
+                    if match_note:
+                        self.ingest_warnings.append(
+                            "project %s matched repository %s by %s" % (original, facts.name, match_note)
+                        )
+                    project.repo = facts.name
+                    name = original
+                    while name.lower() in seen:
+                        name = "%s (%s)" % (name, facts.name)
+                    seen.add(name.lower())
+                    project.name = name
+                    self.facts_by_project[name] = facts
+                    entries.append(project)
             used_repos = {facts.name for facts in self.facts_by_project.values()}
             for experience in self.resume.experiences:
                 original = experience.name
                 facts, match_note = _match_repo(
-                    original, experience.url, repos, facts_by_name, experience.text()
+                    original, experience.url, repos, facts_by_name, experience.text(), repo_urls=resume_links
                 )
                 if facts is not None and facts.name not in used_repos:
                     self.ingest_warnings.append(
@@ -244,11 +297,24 @@ class Interviewer:
                     used_repos.add(facts.name)
                     entries.append(experience)
                 else:
+                    if facts is not None and facts.name in used_repos:
+                        match_note = "another entry already used repository %s" % facts.name
                     if experience.url:
                         self.ingest_warnings.append(
                             "experience %s cites %s, but no supplied repository matched that link or name"
                             % (original, experience.url)
                         )
+                    elif match_note:
+                        self.ingest_warnings.append(
+                            "experience %s matched repository %s but was kept resume-only (%s)"
+                            % (original, facts.name, match_note)
+                        )
+                    experience.repo = None
+                    name = original
+                    while name.lower() in seen:
+                        name = "%s (experience)" % name
+                    seen.add(name.lower())
+                    experience.name = name
                     self.standalone_experiences.append(experience)
 
         ordered = sorted(
@@ -306,8 +372,16 @@ class Interviewer:
             )
             self.item_verdicts[item.name] = verify.verify_project(None, item, self.resume.name)
 
-        # Resume-only experience probes come before credential item probes:
-        # work experience is closer to the job than a certificate.
+        # Resume-only probes are ordered by closeness to the job: unlinked
+        # projects (when the project script leaves a slot), then experience,
+        # then credential items.
+        self.project_probes = []
+        for project in self.standalone_projects:
+            self.project_probes.extend(
+                probe_mod.build_claim_probes(
+                    project, self.requirements, self.role, self.resume.name
+                )
+            )
         self.experience_probes = []
         for experience in self.standalone_experiences:
             self.experience_probes.extend(
@@ -315,7 +389,7 @@ class Interviewer:
                     experience, self.requirements, self.role, self.resume.name
                 )
             )
-        extras = self.experience_probes + self.item_probes
+        extras = self.project_probes + self.experience_probes + self.item_probes
         self.queue = planner.order_questions(self.contexts, extras=extras)
         self.index = 0
 
@@ -331,11 +405,19 @@ class Interviewer:
         items = list(self.resume.items)
         tier1 = sum(1 for item in items if item.tier == 1)
         tier2 = sum(1 for item in items if item.tier == 2)
-        experience_note = ""
+        resume_note = ""
+        if self.standalone_projects:
+            count = len(self.standalone_projects)
+            claims = sum(len(project.claims) for project in self.standalone_projects)
+            resume_note += (
+                " %d project entr%s parsed without a linked repository (%d claim(s)); those claims "
+                "stay unverifiable and become resume-only probes when project questions leave a slot."
+                % (count, "y" if count == 1 else "ies", claims)
+            )
         if self.standalone_experiences:
             experience_claims = sum(len(experience.claims) for experience in self.standalone_experiences)
             count = len(self.standalone_experiences)
-            experience_note = (
+            resume_note += (
                 " %d experience entr%s parsed without a linked repository (%d claim(s)); those claims "
                 "stay unverifiable and become resume-only probes when project questions leave a slot."
                 % (count, "y" if count == 1 else "ies", experience_claims)
@@ -361,7 +443,7 @@ class Interviewer:
                 len(self.queue),
                 len({step["area"] for step in plan}),
                 _requirement_note(len(self.requirements), self.requirement_source),
-                experience_note,
+                resume_note,
             )
         )
         experience_summaries = [
@@ -371,10 +453,15 @@ class Interviewer:
             )
             for experience in self.resume.experiences
         ]
+        project_summaries = [
+            _resume_project_summary(project, repo=project.repo)
+            for project in self.resume.projects
+        ]
         return {
             "summary": _one_line(summary),
             "projects": brief_projects,
             "plan": plan,
+            "resume_projects": project_summaries,
             "resume_items": [items_mod.item_summary(item) for item in items],
             "resume_experiences": experience_summaries,
             "role": roles.role_payload(self.role),
@@ -566,6 +653,26 @@ class Interviewer:
                     "evidence": [],
                 }
             )
+        if self.standalone_projects:
+            linked = len(self.resume.projects) - len(self.standalone_projects)
+            payload["unclear"].append(
+                {
+                    "text": (
+                        "%d project entr%s parsed (%d matched to a repository, %d asked from resume "
+                        "claims only). A project with no linked repository is never treated as a "
+                        "contradiction and does not block an Author verdict for the matched projects; "
+                        "its claims are reported as unverifiable and probed when the question budget "
+                        "has room."
+                    )
+                    % (
+                        len(self.resume.projects),
+                        "y" if len(self.resume.projects) == 1 else "ies",
+                        linked,
+                        len(self.standalone_projects),
+                    ),
+                    "evidence": [],
+                }
+            )
         if self.standalone_experiences:
             linked = len(self.resume.experiences) - len(self.standalone_experiences)
             payload["unclear"].append(
@@ -624,6 +731,9 @@ class Interviewer:
             "evidence": evidence,
             "summary": _one_line(summary),
             "projects": project_reports,
+            "resume_projects": [
+                _resume_project_summary(project, repo=project.repo) for project in self.resume.projects
+            ],
             "resume_items": [items_mod.item_summary(item) for item in self.resume.items],
             "resume_experiences": [
                 _experience_summary(experience, repo=experience.repo)
@@ -809,6 +919,11 @@ class Interviewer:
 
 
 # --------------------------------------------------------------------- helpers
+# Below this deterministic parse confidence the local resume_structure reader
+# may add project entries the parser missed (never replacing parsed entries and
+# never changing a verdict).
+RESUME_STRUCTURE_CONFIDENCE = 0.6
+
 GENERIC_REPO_TOKENS = frozenset(
     """
     app apps application api apis backend blog bot client code data demo dev docs engine
@@ -858,17 +973,44 @@ def _experience_summary(experience, repo=None) -> dict:
     }
 
 
+def _resume_project_summary(project, repo=None) -> dict:
+    """A compact view of a parsed project entry, matched or resume-only."""
+    return {
+        "id": project.id,
+        "name": project.name,
+        "descriptor": project.descriptor,
+        "dates": project.dates,
+        "url": project.url,
+        "repo": repo,
+        "claims": [claim.text for claim in project.claims],
+        "quotes": [claim.quote for claim in project.claims if claim.quote],
+    }
+
+
 def _name_tokens(text: str) -> set[str]:
     return {token for token in tokens(normalize_ws(text).lower().replace("-", " ").replace("_", " ")) if len(token) >= 3}
 
 
-def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""):
-    """Match a resume entry to a supplied repository, or return (None, "").
+def _norm_repo_name(value: str) -> str:
+    return normalize_ws(value or "").lower().replace("-", " ").replace("_", " ")
+
+
+def _scope_leaf(scope: str) -> str:
+    """The directory a monorepo scope points at ("apps/aetheris" -> "aetheris")."""
+    parts = [part for part in str(scope or "").replace("\\", "/").split("/") if part]
+    return parts[-1] if parts else ""
+
+
+def _match_repo(project_name, project_url, repos, facts_by_name, project_text="", repo_urls=()):
+    """Match a resume entry to a supplied repository, or return (None, note).
 
     URL comparison uses a normalised key, so a trailing slash, ``.git`` or an
     SSH form does not hide a match. Name matching is a small, deterministic
-    score; a tie is not guessed, because a wrong repository would corrupt every
-    later check. The returned note says which rule matched, for the warnings.
+    score over the repository name, a monorepo scope leaf, a repository link
+    printed in the resume header/contact block, and the entry's own text. A
+    tie is never guessed, because a wrong repository would corrupt every later
+    check: it returns (None, "ambiguous: ...") so the caller can say so. The
+    note says which rule matched, for the warnings.
     """
     available = [(repo, facts_by_name.get(repo["name"])) for repo in repos if facts_by_name.get(repo["name"]) is not None]
     if not available:
@@ -883,12 +1025,17 @@ def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""
             slug = repo_slug(repo.get("url"))
             if wanted_slug and slug and (slug == wanted_slug or slug.endswith("/" + wanted_slug.split("/")[-1]) or wanted_slug.endswith("/" + slug.split("/")[-1])):
                 return facts, "repository slug"
-    wanted_name = normalize_ws(project_name).lower().replace("-", " ").replace("_", " ")
+    wanted_name = _norm_repo_name(project_name)
     wanted_tokens = _name_tokens(project_name)
     project_tokens = _name_tokens(project_text)
+    contact_urls = set()
+    for link in repo_urls or ():
+        normalised = normalize_repo_url(link)
+        if normalised:
+            contact_urls.add(normalised)
     scored: list[tuple[int, str, object]] = []
     for repo, facts in available:
-        repo_name = normalize_ws(repo["name"]).lower().replace("-", " ").replace("_", " ")
+        repo_name = _norm_repo_name(repo["name"])
         repo_tokens = _name_tokens(repo_name)
         score = 0
         note = ""
@@ -904,6 +1051,29 @@ def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""
                 ratio = len(shared) / len(repo_tokens | wanted_tokens)
                 if ratio >= 0.5:
                     score, note = int(40 + ratio * 30), "name tokens"
+        # A monorepo scope ("apps/aetheris") names the project directory even
+        # when the repository itself is called "monorepo".
+        scope = getattr(facts, "scope", None) or repo.get("scope")
+        if scope and score < 80:
+            scope_name = _norm_repo_name(_scope_leaf(scope))
+            if scope_name and wanted_name and scope_name == wanted_name:
+                score, note = 85, "monorepo scope"
+            elif score == 0:
+                scope_tokens = _name_tokens(_scope_leaf(scope))
+                if scope_tokens and wanted_tokens and (
+                    scope_tokens == wanted_tokens or scope_tokens <= wanted_tokens or wanted_tokens <= scope_tokens
+                ):
+                    score, note = 65, "monorepo scope"
+        # A repository URL printed in the header/contact block is evidence,
+        # but only when the entry's name also points at that repository: a
+        # profile or pinned-repo link alone is not a match. It outranks a
+        # plain name-token match below exact name/URL confidence.
+        repo_url = normalize_repo_url(repo.get("url"))
+        if repo_url and repo_url in contact_urls and repo_tokens and wanted_tokens:
+            shared = (repo_tokens & wanted_tokens) - GENERIC_REPO_TOKENS
+            if shared or repo_tokens <= wanted_tokens or wanted_tokens <= repo_tokens:
+                if score < 80:
+                    score, note = 80, "contact link"
         if score == 0 and repo_tokens and project_tokens:
             shared = repo_tokens & project_tokens
             distinctive = shared - GENERIC_REPO_TOKENS
@@ -916,7 +1086,8 @@ def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""
     scored.sort(key=lambda item: (-item[0], item[2].name))
     best = scored[0]
     if len(scored) > 1 and scored[1][0] == best[0]:
-        return None, ""
+        tied = ", ".join(item[2].name for item in scored if item[0] == best[0])
+        return None, "ambiguous: tied between %s" % tied
     if best[0] < 40:
         return None, ""
     return best[2], best[1]

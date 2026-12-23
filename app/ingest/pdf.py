@@ -20,7 +20,11 @@ The public surface is small:
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import zlib
 from dataclasses import dataclass, field, replace
 
@@ -79,7 +83,7 @@ class ExtractedPdf:
         return "\n".join(line.text for line in self.lines if line.page == page)
 
 
-def extract(path: str) -> ExtractedPdf:
+def extract(path: str, ocr: bool | None = None) -> ExtractedPdf:
     with open(path, "rb") as handle:
         data = handle.read()
     if not data.lstrip().startswith(b"%PDF"):
@@ -89,14 +93,146 @@ def extract(path: str) -> ExtractedPdf:
     document = _Document(data)
     lines: list[PdfLine] = []
     warnings = list(document.warnings)
+    page_count = document.page_count()
+    use_ocr = _ocr_enabled() if ocr is None else bool(ocr)
+    dropped_pages: list[int] = []
+    empty_pages: list[int] = []
     for number, page in enumerate(document.pages(), 1):
         runs = _page_runs(document, page)
         page_lines, page_warnings = _layout_page(runs, number, page.width)
-        lines.extend(page_lines)
+        kept = [line for line in page_lines if not _line_looks_corrupt(line.text)]
+        corrupt = len(page_lines) - len(kept)
+        if corrupt:
+            dropped_pages.append(number)
+            # When a page's font has no ToUnicode map (or a scan's OCR layer is
+            # garbage), most of its lines decode to symbol salad and a few
+            # fragments survive. Those fragments are not a partial resume: drop
+            # the whole page and let OCR or a manual page range/review handle
+            # it, rather than inventing a name and claims from the scraps.
+            if corrupt >= 3 and corrupt >= len(page_lines) * 0.25:
+                kept = []
+                warnings.append(
+                    "page %d dropped undecodable text instead of guessing at the claims" % number
+                )
+            else:
+                warnings.append(
+                    "page %d: dropped %d undecodable text line(s) instead of guessing at the claims"
+                    % (number, corrupt)
+                )
+        if not kept:
+            empty_pages.append(number)
+            if use_ocr:
+                recovered, note = _ocr_page(path, number)
+                if recovered:
+                    kept = recovered
+                    warnings.append(
+                        "page %d was read by local OCR (%d text line(s)); check the quotes against the scan"
+                        % (number, len(recovered))
+                    )
+                elif note:
+                    warnings.append("page %d could not be read by OCR: %s" % (number, note))
+        if not kept:
+            # Page-scoped warnings are worded so a caller that selects a page
+            # range can drop the warnings belonging to pages it did not use.
+            if use_ocr:
+                warnings.append(
+                    "page %d had no decodable text and no OCR text was recovered" % number
+                )
+            else:
+                warnings.append(
+                    "page %d had no decodable text (an image-only scan or a PDF font without a ToUnicode map); "
+                    "give a text copy, a manual page range or review file, or set INTERVIEW_OCR=1 where Tesseract "
+                    "and Poppler are installed" % number
+                )
+        lines.extend(kept)
         warnings.extend(page_warnings)
     if not lines:
         warnings.append("no text was found; the PDF may be a scan or use an unsupported encoding")
-    return ExtractedPdf(pages=document.page_count(), lines=lines, warnings=_unique(warnings))
+    return ExtractedPdf(pages=page_count, lines=lines, warnings=_unique(warnings))
+
+
+# Characters that show up in runs from a symbol or subset font that has no
+# ToUnicode map. Normal prose in any script does not contain them in clusters.
+_MOJIBAKE = set("\ufffd\u203a\u0152\u0178\u0161\u00b5\u00c7\u00cc\u00cd\u00ce\u00c0\u00c1\u00c2\u00c3\u00c5\u00e3\u00e2\u00c6\u00b8")
+
+
+def _line_looks_corrupt(text: str) -> bool:
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if "\ufffd" in stripped:
+        return True
+    letters = sum(1 for char in stripped if char.isalpha())
+    if letters < 4:
+        return False
+    odd = sum(1 for char in stripped if char in _MOJIBAKE)
+    if odd >= 3 and odd / max(1, letters) > 0.12:
+        return True
+    # Words made of mixed symbol clusters ("u.�Zoo›Pu]oX}u") have almost no
+    # normal alphabetic runs. A word is suspect only when it contains a
+    # mojibake character, so e-mail addresses, pipes and phone numbers in a
+    # contact line never count against it.
+    words = stripped.split()
+    bad = sum(1 for word in words if any(char in _MOJIBAKE for char in word))
+    if len(words) >= 3 and bad / len(words) >= 0.45:
+        return True
+    return False
+
+
+def _ocr_enabled() -> bool:
+    return os.environ.get("INTERVIEW_OCR", "").strip().lower() in ("1", "true", "yes", "auto")
+
+
+def _ocr_page(path: str, number: int) -> tuple[list["PdfLine"], str]:
+    """Read one page with local Tesseract, if both Tesseract and Poppler exist.
+
+    OCR is opt-in (``INTERVIEW_OCR=1``) because it is slow and its output is a
+    guess about the scan. Every OCR line carries page geometry and a warning
+    tells the reader to check quotes against the original.
+    """
+    pdftoppm = shutil.which("pdftoppm")
+    tesseract = shutil.which("tesseract")
+    if not pdftoppm or not tesseract:
+        missing = "Poppler (pdftoppm)" if not pdftoppm else "Tesseract"
+        return [], "%s is not installed" % missing
+    with tempfile.TemporaryDirectory(prefix="interview-ocr-") as folder:
+        prefix = os.path.join(folder, "page")
+        try:
+            subprocess.run(
+                [pdftoppm, "-f", str(number), "-l", str(number), "-r", "200", "-png", "-singlefile", path, prefix],
+                check=True,
+                capture_output=True,
+                timeout=120,
+            )
+            image = prefix + ".png"
+            if not os.path.exists(image):
+                return [], "the page could not be rendered"
+            result = subprocess.run(
+                [tesseract, image, "stdout", "--psm", "3", "-l", os.environ.get("INTERVIEW_OCR_LANG", "eng")],
+                check=True,
+                capture_output=True,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            return [], str(error)
+    text = result.stdout.decode("utf-8", "replace")
+    out: list[PdfLine] = []
+    for index, raw in enumerate(text.splitlines()):
+        cleaned = _WS.sub(" ", raw).strip()
+        if cleaned:
+            # OCR has no reliable geometry or font size; use the reading order
+            # and a neutral body size so headings are judged by their text.
+            out.append(
+                PdfLine(
+                    text=cleaned,
+                    page=number,
+                    x=0.0,
+                    y=float(-index * 12),
+                    size=10.0,
+                    bold=False,
+                )
+            )
+    return out, ""
 
 
 def extract_text(path: str) -> str:
@@ -447,13 +583,46 @@ class _Run:
     width: float = 0.0
 
 
+# Row-vector affine matrices (a, b, c, d, e, f) as PDF defines them:
+# (x, y) -> (a*x + c*y + e, b*x + d*y + f).
+_IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def _mul(left: tuple, right: tuple) -> tuple:
+    """Compose two PDF matrices: apply ``left`` first, then ``right``."""
+    a1, b1, c1, d1, e1, f1 = left
+    a2, b2, c2, d2, e2, f2 = right
+    return (
+        a1 * a2 + b1 * c2,
+        a1 * b2 + b1 * d2,
+        c1 * a2 + d1 * c2,
+        c1 * b2 + d1 * d2,
+        e1 * a2 + f1 * c2 + e2,
+        e1 * b2 + f1 * d2 + f2,
+    )
+
+
+def _translate(tx: float, ty: float) -> tuple:
+    return (1.0, 0.0, 0.0, 1.0, tx, ty)
+
+
 @dataclass
 class _State:
+    # Text and graphics matrices. A PDF may set the font size to 1 and carry
+    # the real size in the text matrix ("15.96 0 0 15.96 36 741 Tm"), which is
+    # what Word and LibreOffice exports do. Ignoring the matrix leaves every
+    # run at size 1 with the wrong widths, so unrelated columns collide.
+    ctm: tuple = _IDENTITY
+    tm: tuple = _IDENTITY
+    tlm: tuple = _IDENTITY
+    stack: list = field(default_factory=list)
     x: float = 0.0
     y: float = 0.0
-    line_x: float = 0.0
-    line_y: float = 0.0
     leading: float = 0.0
+    font_size: float = 10.0
+    hscale: float = 1.0
+    char_space: float = 0.0
+    word_space: float = 0.0
     size: float = 10.0
     bold: bool = False
     font: str = ""
@@ -463,8 +632,39 @@ class _State:
     run_size: float = 10.0
     run_bold: bool = False
     run_width: float = 0.0
+    _device_scale_x: float = 1.0
     parts: list[str] = field(default_factory=list)
     runs: list[_Run] = field(default_factory=list)
+
+    def _sync(self) -> None:
+        """Recompute the device position and effective font size from Tm x CTM."""
+        combined = _mul(self.tm, self.ctm)
+        self.x, self.y = combined[4], combined[5]
+        scale_x = (combined[0] ** 2 + combined[1] ** 2) ** 0.5
+        scale_y = (combined[2] ** 2 + combined[3] ** 2) ** 0.5
+        self._device_scale_x = scale_x if scale_x > 1e-9 else 1.0
+        self.size = self.font_size * (scale_y if scale_y > 1e-9 else 1.0)
+
+    def reset_matrix(self) -> None:
+        self.ctm = _IDENTITY
+        self.tm = _IDENTITY
+        self.tlm = _IDENTITY
+        self._sync()
+
+    def move_line(self, tx: float, ty: float) -> None:
+        self.tlm = _mul(_translate(tx, ty), self.tlm)
+        self.tm = self.tlm
+        self._sync()
+
+    def set_matrix(self, a: float, b: float, c: float, d: float, e: float, f: float) -> None:
+        self.tm = (a, b, c, d, e, f)
+        self.tlm = self.tm
+        self._sync()
+
+    def advance(self, text_units: float) -> None:
+        """Move the text position by ``text_units`` along the text baseline."""
+        self.tm = _mul(_translate(text_units, 0.0), self.tm)
+        self._sync()
 
     def flush(self) -> None:
         text = "".join(self.parts)
@@ -480,7 +680,7 @@ class _State:
             self.run_x, self.run_y = self.x, self.y
             self.run_size, self.run_bold = self.size, self.bold
             self.run_width = 0.0
-        elif self.size != self.run_size or self.bold != self.run_bold:
+        elif abs(self.size - self.run_size) > 1e-6 or self.bold != self.run_bold:
             self.flush()
             self.run_x, self.run_y = self.x, self.y
             self.run_size, self.run_bold = self.size, self.bold
@@ -500,18 +700,28 @@ class _State:
                 advance += self.widths[code]
             else:
                 advance += _default_advance(chunk)
-        advance *= self.size
-        self.run_width += advance
-        self.x += advance
+        text_units = (advance * self.font_size + self.char_space * len(text) + self.word_space * text.count(" ")) * self.hscale
+        self.run_width += abs(text_units) * self._device_scale_x
+        self.advance(text_units)
 
     def show_text(self, text: str) -> None:
         if not text:
             return
         self._begin()
         self.parts.append(text)
-        advance = _advance(text, self.size)
-        self.run_width += advance
-        self.x += advance
+        advance = _advance(text, self.font_size)
+        text_units = (advance + self.char_space * len(text) + self.word_space * text.count(" ")) * self.hscale
+        self.run_width += abs(text_units) * self._device_scale_x
+        self.advance(text_units)
+
+    def kern(self, amount: float) -> None:
+        """Apply a TJ numeric adjustment (thousandths of a text-space unit)."""
+        if not amount:
+            return
+        # A large negative adjustment is a word gap; keep a visible space.
+        text_units = -amount / 1000.0 * self.font_size * self.hscale
+        self.run_width += abs(text_units) * self._device_scale_x if self.parts else 0.0
+        self.advance(text_units)
 
 
 def _default_advance(text: str) -> float:
@@ -547,6 +757,7 @@ def _page_runs(document: _Document, page: _Page) -> list[_Run]:
 
 def _interpret(content: bytes, fonts: dict[str, _Font]) -> list[_Run]:
     state = _State()
+    state.reset_matrix()
     operands: list[tuple] = []
     for token in _tokenize(content):
         if token[0] != "op":
@@ -554,9 +765,21 @@ def _interpret(content: bytes, fonts: dict[str, _Font]) -> list[_Run]:
             continue
         op = token[1]
         args = [item[1] for item in operands]
-        if op == "BT":
+        if op == "q":
+            state.stack.append(state.ctm)
+        elif op == "Q":
+            if state.stack:
+                state.ctm = state.stack.pop()
+                state._sync()
+        elif op == "cm" and len(args) >= 6:
+            matrix = tuple(_number(value) for value in args[-6:])
+            state.ctm = _mul(matrix, state.ctm)
+            state._sync()
+        elif op == "BT":
             state.flush()
-            state.x = state.y = state.line_x = state.line_y = state.run_x = state.run_y = 0.0
+            state.tm = _IDENTITY
+            state.tlm = _IDENTITY
+            state._sync()
             state.parts = []
         elif op == "ET":
             state.flush()
@@ -564,40 +787,42 @@ def _interpret(content: bytes, fonts: dict[str, _Font]) -> list[_Run]:
             if isinstance(args[0], str):
                 state.font = args[0]
             if isinstance(args[1], (int, float)):
-                state.size = abs(float(args[1]))
+                state.font_size = abs(float(args[1]))
+                state._sync()
         elif op == "TL" and args:
             if isinstance(args[0], (int, float)):
                 state.leading = float(args[0])
+        elif op == "Tc" and args:
+            state.char_space = _number(args[-1])
+        elif op == "Tw" and args:
+            state.word_space = _number(args[-1])
+        elif op == "Tz" and args:
+            value = _number(args[-1])
+            state.hscale = value / 100.0 if value else 1.0
         elif op == "Td" and len(args) >= 2:
             state.flush()
-            state.line_x += _number(args[-2])
-            state.line_y += _number(args[-1])
-            state.x, state.y = state.line_x, state.line_y
+            state.move_line(_number(args[-2]), _number(args[-1]))
         elif op == "TD" and len(args) >= 2:
             state.flush()
             state.leading = -_number(args[-1])
-            state.line_x += _number(args[-2])
-            state.line_y += _number(args[-1])
-            state.x, state.y = state.line_x, state.line_y
+            state.move_line(_number(args[-2]), _number(args[-1]))
         elif op == "Tm" and len(args) >= 6:
             state.flush()
-            state.line_x, state.line_y = _number(args[-2]), _number(args[-1])
-            state.x, state.y = state.line_x, state.line_y
+            state.set_matrix(*(_number(value) for value in args[-6:]))
         elif op == "T*":
             state.flush()
-            state.line_y -= state.leading or state.size * 1.2
-            state.x, state.y = state.line_x, state.line_y
+            state.move_line(0.0, -(state.leading or state.font_size * 1.2))
         elif op == "Tj" and args and isinstance(args[-1], str):
             _show(state, args[-1], fonts)
         elif op == "'" and args and isinstance(args[-1], str):
             state.flush()
-            state.line_y -= state.leading or state.size * 1.2
-            state.x, state.y = state.line_x, state.line_y
+            state.move_line(0.0, -(state.leading or state.font_size * 1.2))
             _show(state, args[-1], fonts)
         elif op == '"' and len(args) >= 3 and isinstance(args[-1], str):
             state.flush()
-            state.line_y -= state.leading or state.size * 1.2
-            state.x, state.y = state.line_x, state.line_y
+            state.word_space = _number(args[-3])
+            state.char_space = _number(args[-2])
+            state.move_line(0.0, -(state.leading or state.font_size * 1.2))
             _show(state, args[-1], fonts)
         elif op == "TJ" and args and isinstance(args[-1], list):
             _show_array(state, args[-1], fonts)
@@ -624,9 +849,10 @@ def _show_array(state: _State, items: list, fonts: dict[str, _Font]) -> None:
     for item in items:
         if isinstance(item, str):
             state.show_codes(_decode_codes(item, font))
-        elif isinstance(item, (int, float)) and item < -120:
-            state.show_text(" ")
-            state.x += -item / 1000.0 * state.size
+        elif isinstance(item, (int, float)):
+            if item < -120:
+                state.show_text(" ")
+            state.kern(float(item))
 
 
 def _decode_codes(text: str, font: _Font) -> list[tuple[int, str]]:

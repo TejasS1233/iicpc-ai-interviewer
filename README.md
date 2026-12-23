@@ -52,7 +52,7 @@ builds once.
 
 | method | what this system does |
 | --- | --- |
-| `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts; a multi-resume PDF asks for a page range instead of guessing), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
+| `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts and transformed text matrices; a multi-resume PDF asks for a page range instead of guessing, and `--pages` selects one segment), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. A repository is matched by name, URL, contact link or a monorepo `scope`; ties stay ambiguous. Projects and experience entries with no matching supplied repository are listed under `resume_projects` with `unverifiable` claims and resume-only probes, never as verified projects. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
 | `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. With a model configured, the follow-up is written from the missing concept and the code identifiers. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. With a model configured, its area, level and rubric terms are read from the question's own content words. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
@@ -70,22 +70,34 @@ roles and repository types.
 
 - **Resume ingestion** accepts plain text, Markdown, DOCX and PDF. The PDF reader is
   dependency-free and reconstructs lines from the page content, including two-column
-  layouts and two-byte CID fonts. It reads DOCX text boxes, content controls and tables,
-  filters unfilled template lines and trailing formatting notes with warnings, and splits
-  multi-resume PDFs only when page headers announce a new person; an ambiguous packet asks
-  for a page range (`pages='start-end'`) instead of merging candidates. Non-project sections
-  (education, certifications, publications, activities, achievements, languages and
-  coursework) become tiered items with resume-only probes. Experience entries use the role
-  as the title when the employer is written first. For a code role an experience enters the
-  report only when a supplied repository matches it; otherwise its claims stay unverifiable
-  and become resume-only probes behind project questions. Every claim keeps a locator, a
+  layouts, two-byte CID fonts, `cm`/`Tm` text matrices and soft hyphens. A page whose text
+  decodes to mojibake is dropped with a warning rather than turned into fake claims; local
+  OCR is opt-in with `INTERVIEW_OCR=1` when Tesseract and Poppler are installed. It reads
+  DOCX text boxes, content controls and tables, filters unfilled template lines and
+  trailing formatting notes with warnings, and splits multi-resume PDFs only when page
+  headers announce a new person; an ambiguous packet asks for a page range
+  (`pages='start-end'` or `--pages 2-4`) instead of merging candidates. Names and phone
+  numbers work across scripts and countries (Latin, CJK, Hangul, Arabic, Devanagari and
+  international phone formats), while headings, locations and template names are rejected.
+  Non-project sections (education, certifications, publications, activities, achievements,
+  languages and coursework) become tiered items with resume-only probes. Experience entries
+  use the role as the title when the employer is written first. For a code role an
+  experience or project enters the report only when a supplied repository matches it;
+  otherwise it is listed under `resume_projects`, its claims stay unverifiable and its
+  probes fill spare slots behind project questions. Every claim keeps a locator, a
   confidence and a review state. A reviewer can keep, drop or add a claim through a
-  versioned JSON payload, and an unmentioned claim is rejected rather than silently deleted.
+  versioned JSON payload (`--write-review` / `--review`), and an unmentioned claim is
+  rejected rather than silently deleted. A low-confidence or empty parse can ask the
+  optional local model for a `resume_structure` reading; its entries are deduplicated
+  against deterministic ones, capped at confidence 0.7, and skipped when a human review
+  file is present.
 - **Repository ingestion** accepts a local path or a remote URL. It resolves the requested
   branch, then `main`, `master` or `HEAD`, so a repository that does not use `main` still
-  works. It records the exact commit, supports a monorepo `scope`, detects a fork when the
-  remote owner is not the candidate, redacts credentials from reported origins, and caches
-  remote clones with a lock. Network access is off by default.
+  works. It records the exact commit, supports a monorepo `scope`, matches a resume project
+  or experience through its name, URL, a contact link in the resume header or the scope
+  leaf (for example `packages/ledger`), and refuses to guess when two repositories tie.
+  It detects a fork when the remote owner is not the candidate, redacts credentials from
+  reported origins, and caches remote clones with a lock. Network access is off by default.
 - **Role configuration** is data, not code branches. Seventeen validated JSON configs cover
   backend, frontend, fullstack, data, ML, devops, mobile, security, design, product,
   writing, research, general, QA, embedded, cloud and database. Role detection also
@@ -171,7 +183,8 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 200 passing tests |
+| test suite | 291 collected tests (unit and harness integration) |
+| hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | preparation time | about 5.5 s per candidate in-process (limit 600 s) |
 | slowest other reply | 0.094 s (limit 20 s) |
@@ -181,14 +194,22 @@ problems and zero warnings. The ranking over the shared job description is
 
 ```bash
 python -m app.cli resume resume.pdf --write-review resume.pdf.review.json
+python -m app.cli resume packet.pdf --pages 4-7
 python -m app.cli job job_description.md
-python -m app.cli interview --resume resume.pdf --job job_description.md \n  --repo myproject=/path/to/clone --out runs/my-run
+python -m app.cli interview --resume resume.pdf --job job_description.md \
+  --repo myproject=/path/to/clone --out runs/my-run
+python -m app.cli interview --resume packet.pdf --pages 4-7 --review packet.pdf.review.json \
+  --job job_description.md --repo myproject=/path/to/clone --out runs/my-run
 ```
 
-`--repo` accepts a local clone (or `NAME=URL` with `--fetch`). Without a repository a
-project is still interviewed from its claims, but a code role stays `Inconclusive`.
-Known limits: OCR is not implemented, so scanned PDFs only warn. The local model is
-strictly checked and falls back to the deterministic path on any doubt.
+`--pages` picks one segment of a multi-resume PDF; `--review` loads an edited review
+payload and also tells the interviewer a human already reviewed the parse, so the optional
+`resume_structure` model task is skipped. `--repo` accepts a local clone (or `NAME=URL` with
+`--fetch`). Without a repository a project is still interviewed from its claims, but a code
+role stays `Inconclusive`. Known limits: scanned and undecodable PDFs warn unless local OCR
+is opted into with `INTERVIEW_OCR=1` (Tesseract and Poppler required), and any extracted
+text still needs review. The local model is strictly checked and falls back to the
+deterministic path on any doubt.
 
 ## Quickstart
 
@@ -264,7 +285,7 @@ its own strict check:
 | `judge_answer` | `record` | every concept is one from the rubric, and each carries a verbatim quote from the answer |
 | `follow_up` | `suggest` | one line, ends with `?`, at most 40 words, names a code identifier or the missing concept, repeats no earlier question, asks nothing personal or protected |
 | `classify_question` | `asked` | area in the four allowed areas, integer level 1–4, rubric terms drawn only from the question's own content terms |
-| `resume_structure` | `start` (only if the deterministic parser found no project) | every project name and link occurs in the resume; every claim quotes one verbatim resume line and is grounded in it |
+| `resume_structure` | `start` (if the parser found no project or confidence is below 0.6, and no human review was supplied) | every project name and link occurs in the resume; every claim quotes one verbatim resume line and is grounded in it; entries that duplicate a deterministic project are dropped and confidence stays capped at 0.7 |
 | `paragraph_requirements` | `start` (only if the deterministic parser found no requirement) | every requirement quotes one verbatim job line with a requirement cue, shares a term with it, adds at most three new terms, and has an allowed category |
 
 Any other reply is discarded in full and the deterministic path is used. Accepted output is
@@ -302,8 +323,9 @@ Measured, not estimated (`docs/LATENCY.md`):
 - It does not use embeddings. Verification is lexical and structural, so an exotic synonym
   can be missed; the cost of a miss is `Inconclusive`, not an accusation.
 - It does not treat PDF layout as truth. A dependency-free reader reconstructs lines,
-  including two-column pages, but a scanned or image-only PDF still falls back to supplied
-  text, and any lossy extraction is reported as a warning rather than promoted to fact.
+  including two-column pages and transformed text matrices, but a scanned or image-only PDF
+  still falls back to supplied text or opt-in local OCR, and any lossy extraction is
+  reported as a warning rather than promoted to fact.
 - It does not prove scale. Fork detection, branch fallback and monorepo scoping are
   implemented and tested, but the sample repositories are small.
 - It does not call hosted APIs and does not require a model. Every result above was produced
@@ -338,9 +360,11 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (six tasks)
 calibration/          manifest, results and generated report for the labelled set
-tests/                179 unit and harness-integration tests, including reader and persona tests
-scripts/             run drivers, calibration builder, calibration runner and report generators
+tests/                291 unit and harness-integration tests, including reader, hold-out and persona tests
+scripts/             run drivers, calibration builder, calibration runner, hold-out check and report generators
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
+docs/HOLDOUT.md       public hold-out files, per-field labels, metrics and invariants
+docs/LIMITS.md        what the checks can and cannot prove, and known parser limits
 docs/LATENCY.md       measured preparation, per-method time, memory and VRAM
 PROOF.md              generated trust results
 Dockerfile            harness --docker-image entry point

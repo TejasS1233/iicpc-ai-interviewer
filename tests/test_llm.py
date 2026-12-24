@@ -206,6 +206,7 @@ def test_scoring_math_never_imports_the_model():
         "llm.heuristic(",
         "llm.reader_heuristics(",
         "llm.judge_answer(",
+        "llm.judge_answer_options(",
         "llm.follow_up(",
         "llm.classify_question(",
         "llm.resume_structure(",

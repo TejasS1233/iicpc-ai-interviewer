@@ -31,7 +31,7 @@ only.
 | Overview | Saved run count, verified and contradicted claim totals, verdict mix, recent runs and quick actions |
 | New interview | Four steps: resume, job description, repositories, review and start. Resume and job description accept upload, a server file path or pasted text. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. |
 | Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason and evidence chips; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Up to 10 questions. |
-| Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
+| Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
 | Runs | All saved runs: UI runs from `ui-runs/` plus harness sample runs from `starter-kit/runs/`. Search and filter by verdict or origin. |
 | Compare | Select runs and rank them with the same deterministic key as `rank`: verified authorship first, then job fit. A model takes no part. |
 | Help & settings | Workspace paths, model-reader status, fixed thresholds and links to the docs. |
@@ -56,6 +56,31 @@ caches and build output), and the modal reads that copy first. If no copy was
 made, it falls back to the source path in `meta.json`. The path is checked so a
 citation cannot leave the repository folder. If a checkout has moved or was
 removed and no copy exists, the modal says so and never invents content.
+
+## Research methods
+
+The report shows the four additive methods from `docs/METHODS.md` without any
+new UI scoring logic:
+
+- Every claim badge sits next to a proof-carrying certificate badge:
+  `witness p1` for a verified claim, `refutation p1` for a contradicted
+  claim, and `open audit` for an unverifiable claim. The tooltip carries the
+  certificate schema and the first 12 characters of its digest. The full
+  certificate is in `claim.certificate` in the brief and report JSON.
+- The **Research methods** card on the report overview summarizes how many of
+  the run's certificates validate (witness, refutation and open counts), and
+  whether counterfactual probes, adaptive selection and the grounded reader
+  were active. When a grounded reader uses a gate, the card shows its alpha and
+  threshold and the calibration accepted count.
+
+The method flags below are read from the environment of the server process
+when an interview starts, so the same flags work for the CLI, the harness and
+the UI. They are stored in `brief.methods` and `report.methods`, so a saved run
+records which paths were active even if the server environment changes later.
+Older runs without these fields still open; the methods card is omitted and
+certificate badges simply do not render. The full planner trace for adaptive
+selection is available in `report.planner` and in the raw payload shown on the
+report's Integrity tab.
 
 ## API
 
@@ -140,8 +165,16 @@ and its file.
 - Resume, job and repository text are untrusted. Injection text detected by
   the engine appears as a warning in the preview and the report, and is never
   followed.
-- No model is called by the UI. If `INTERVIEW_MODEL_CMD` is set for the server,
-  the existing validated, cached and fallback-protected reader path applies.
+- No model is called by the UI code itself. If `INTERVIEW_MODEL_CMD` is set
+  for the server, the existing validated, cached and fallback-protected reader
+  path applies, including the option-constrained reader when
+  `INTERVIEW_GROUNDED_READER=1` and the gate file named by
+  `INTERVIEW_CONFORMAL_GATE`. The UI exposes no endpoint that changes a flag,
+  threshold or ranking key.
+- `INTERVIEW_COUNTERFACTUAL=1` runs the allowlisted test command on a bounded
+  temporary copy of candidate code inside the server process. It is off by
+  default; review `docs/LIMITS.md` before enabling it on untrusted
+  repositories. That runner is not an operating-system sandbox.
 
 The UI is a single-user local tool. It has no login because it binds loopback
 only. Do not expose it on a network interface. The server does not support
@@ -150,11 +183,13 @@ remote hosting in this version.
 ## Tests
 
 `tests/test_ui.py` covers the static page and headers, the script syntax
-(`node --check` when node is installed), Origin and content-type refusals, meta,
-resume/job parsing from text and upload, the multi-resume page-range response,
-the full start to report flow and saved files, session reload and clean errors,
-session restore after a restart, repo snapshot evidence after the checkout is
-removed, ranking, run lookup and evidence path guards. Browser behavior was
+(`node --check` when node is installed), the certificate badge and methods card
+scripts, Origin and content-type refusals, meta, resume/job parsing from text
+and upload, the multi-resume page-range response, the full start to report flow
+and saved files (including the methods snapshot and certificate counts),
+session reload and clean errors, session restore after a restart, repo snapshot
+evidence after the checkout is removed, ranking, run lookup and evidence path
+guards. Browser behavior was
 checked manually with headless Chrome over the DevTools protocol, including a
 real resume, two repositories, ten turns, the report tabs, the evidence modal,
 the runs library, comparison, the command palette, the theme toggle and a

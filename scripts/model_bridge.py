@@ -48,6 +48,7 @@ MAX_TOKENS = {
     "judge_answer": 400,
     "follow_up": 260,
     "classify_question": 160,
+    "judge_answer_options": 220,
     "resume_structure": 1200,
     "paragraph_requirements": 900,
 }
@@ -65,6 +66,12 @@ def user_body(request: dict) -> dict:
             "question": request.get("question", ""),
             "answer": request.get("answer", ""),
             "concepts": request.get("concepts", []),
+        }
+    if task == "judge_answer_options":
+        return {
+            "question": request.get("question", ""),
+            "answer": request.get("answer", ""),
+            "options": request.get("options", []),
         }
     if task == "follow_up":
         return {
@@ -112,6 +119,24 @@ def schema_for(request: dict) -> dict | None:
             "additionalProperties": False,
         }
         return _object({"stated": {"type": "array", "items": item}})
+    if task == "judge_answer_options":
+        ids = [
+            option["id"]
+            for option in request.get("options", [])
+            if isinstance(option, dict) and isinstance(option.get("id"), int)
+        ]
+        if not ids:
+            return None
+        item = {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer", "enum": ids},
+                "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            },
+            "required": ["id", "confidence"],
+            "additionalProperties": False,
+        }
+        return _object({"choices": {"type": "array", "items": item}})
     if task == "follow_up":
         return _object({"question": {"type": "string"}, "reason": {"type": "string"}})
     if task == "resume_structure":

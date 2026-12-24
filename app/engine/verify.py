@@ -75,9 +75,13 @@ class ClaimVerdict:
     evidence: list[dict]
     checks: list[Check]
     explanation: str
+    certificate: dict | None = None
 
     def to_brief(self) -> dict:
-        return {"claim": self.claim.text, "status": self.status, "evidence": self.evidence}
+        payload = {"claim": self.claim.text, "status": self.status, "evidence": self.evidence}
+        if self.certificate is not None:
+            payload["certificate"] = self.certificate
+        return payload
 
 
 def code_evidence(repo: RepoFacts, path: str, start: int, end: int) -> dict:
@@ -767,4 +771,12 @@ def verify_claim(
 def verify_project(
     repo: RepoFacts | None, project, candidate_name: str, build: BuildFacts | None = None
 ) -> list[ClaimVerdict]:
-    return [verify_claim(repo, claim, candidate_name, build) for claim in project.claims]
+    from .certificates import certify
+
+    verdicts = [verify_claim(repo, claim, candidate_name, build) for claim in project.claims]
+    # PCV: every verdict carries a proof or refutation certificate. This is
+    # additive: the status, evidence, checks and explanation are unchanged.
+    for verdict in verdicts:
+        if verdict.certificate is None:
+            verdict.certificate = certify(verdict)
+    return verdicts

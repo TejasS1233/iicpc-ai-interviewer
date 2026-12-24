@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "generated_by": "scripts/eval_methods.py",
+  "pcv": {
+    "candidates": 120,
+    "claims": 498,
+    "certificates": 498,
+    "valid": 498,
+    "witnesses": 138,
+    "contradictions": 42,
+    "refutations": 42,
+    "open": 318,
+    "tampered": 498,
+    "tamper_detected": 498,
+    "widest_proof": 1,
+    "coverage_claims": 51,
+    "coverage_not_contradicted": 51,
+    "contradicted_with_refutation": 42
+  },
+  "mutation": {
+    "rows": [
+      {
+        "repo": "even_guard",
+        "mutants": 1,
+        "executed": 1,
+        "killed": 1,
+        "survived": 0,
+        "probes": 1,
+        "kill_probes": 1,
+        "seconds": 1.33,
+        "cached_seconds": 0.06
+      },
+      {
+        "repo": "clamp_boundary",
+        "mutants": 2,
+        "executed": 2,
+        "killed": 2,
+        "survived": 0,
+        "probes": 2,
+        "kill_probes": 2,
+        "seconds": 1.53,
+        "cached_seconds": 0.06
+      },
+      {
+        "repo": "boolean_gate",
+        "mutants": 1,
+        "executed": 1,
+        "killed": 1,
+        "survived": 0,
+        "probes": 1,
+        "kill_probes": 1,
+        "seconds": 1.27,
+        "cached_seconds": 0.05
+      },
+      {
+        "repo": "retry_delay",
+        "mutants": 1,
+        "executed": 1,
+        "killed": 1,
+        "survived": 0,
+        "probes": 1,
+        "kill_probes": 1,
+        "seconds": 1.0,
+        "cached_seconds": 0.08
+      },
+      {
+        "repo": "none_guard",
+        "mutants": 1,
+        "executed": 1,
+        "killed": 1,
+        "survived": 0,
+        "probes": 1,
+        "kill_probes": 1,
+        "seconds": 1.02,
+        "cached_seconds": 0.05
+      }
+    ],
+    "red_oracle": [
+      "static"
+    ],
+    "red_probes": 1,
+    "static_oracle": [
+      "static"
+    ],
+    "static_probes": 2
+  },
+  "active": [
+    {
+      "policy": "fixed",
+      "world": "declared_response",
+      "trials": 600,
+      "steps": 6,
+      "mean_entropy": 5.093,
+      "prior_entropy": 6.4378,
+      "entropy_reduction": 1.3448,
+      "map_exact_rate": 0.3387,
+      "map_near_rate": 0.5758,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0
+    },
+    {
+      "policy": "active_eig",
+      "world": "declared_response",
+      "trials": 600,
+      "steps": 6,
+      "mean_entropy": 4.5065,
+      "prior_entropy": 6.4378,
+      "entropy_reduction": 1.9312,
+      "map_exact_rate": 0.4258,
+      "map_near_rate": 0.7154,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0
+    },
+    {
+      "policy": "fixed",
+      "world": "uniform_noise",
+      "trials": 600,
+      "steps": 6,
+      "mean_entropy": 5.1746,
+      "prior_entropy": 6.4378,
+      "entropy_reduction": 1.2632,
+      "map_exact_rate": 0.2017,
+      "map_near_rate": 0.4729,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0
+    },
+    {
+      "policy": "active_eig",
+      "world": "uniform_noise",
+      "trials": 600,
+      "steps": 6,
+      "mean_entropy": 4.5552,
+      "prior_entropy": 6.4378,
+      "entropy_reduction": 1.8825,
+      "map_exact_rate": 0.185,
+      "map_near_rate": 0.4971,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0
+    }
+  ],
+  "conformal": {
+    "gates": [
+      {
+        "alpha": 0.05,
+        "fit_accepted": 470,
+        "fit_total": 1200,
+        "corrected_fit_risk": 0.048832,
+        "threshold": 0.587,
+        "accepted": 424,
+        "total": 1200,
+        "coverage": 0.3533,
+        "errors": 13,
+        "selective_risk": 0.0307
+      },
+      {
+        "alpha": 0.1,
+        "fit_accepted": 621,
+        "fit_total": 1200,
+        "corrected_fit_risk": 0.099678,
+        "threshold": 0.5074,
+        "accepted": 569,
+        "total": 1200,
+        "coverage": 0.4742,
+        "errors": 40,
+        "selective_risk": 0.0703
+      },
+      {
+        "alpha": 0.2,
+        "fit_accepted": 835,
+        "fit_total": 1200,
+        "corrected_fit_risk": 0.199761,
+        "threshold": 0.3713,
+        "accepted": 831,
+        "total": 1200,
+        "coverage": 0.6925,
+        "errors": 163,
+        "selective_risk": 0.1961
+      }
+    ],
+    "naive": {
+      "threshold": 0.5,
+      "accepted": 592,
+      "total": 1200,
+      "coverage": 0.4933,
+      "errors": 45,
+      "selective_risk": 0.076
+    },
+    "prediction_sets": {
+      "alpha": 0.1,
+      "calibration": 1500,
+      "test": 2500,
+      "quantile": 0.6709,
+      "coverage": 0.8992,
+      "mean_set_size": 1.2296,
+      "singleton": 0.7704
+    }
+  }
+}

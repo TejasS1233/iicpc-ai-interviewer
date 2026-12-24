@@ -1,4 +1,4 @@
-"""Check all six reader tasks against a real local model, if one is configured.
+"""Check all seven reader tasks against a real local model, if one is configured.
 
 Run:
     INTERVIEW_MODEL_CMD='.venv/Scripts/python.exe scripts/model_bridge.py' \
@@ -57,8 +57,8 @@ def main() -> int:
         Requirement(text="Add unit tests with pytest for new code.", quote=job_lines.splitlines()[1], id="r2", category="must"),
     ]
     prose_jd = (
-        "We are looking for a backend engineer. You will build APIs in Python and "
-        "store data in PostgreSQL. You will write tests for every endpoint."
+        "We are looking for a backend engineer. You must build APIs in Python and "
+        "store data in PostgreSQL. You must write tests for every endpoint."
     )
     resume_text = (
         "Projects\n"
@@ -103,7 +103,16 @@ def main() -> int:
             config,
         ),
     )
-    print("all six accepted" if result else "one or more tasks fell back to deterministic")
+    result &= run(
+        "7 judge_answer_options",
+        lambda: llm.judge_answer_options(
+            "How does the cache store entries, and what decides expiry?",
+            "It keeps a dictionary in memory and drops an entry when its TTL expires.",
+            rubric,
+            config,
+        ),
+    )
+    print("all seven accepted" if result else "one or more tasks fell back to deterministic")
     return 0 if result else 1
 
 

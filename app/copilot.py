@@ -16,8 +16,9 @@ if __package__ in (None, ""):
     # file by path: the project root must be importable before `app.engine`.
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.engine import active as active_mod
 from app.engine import build as build_mod
-from app.engine import llm, planner, scoring, security, verify
+from app.engine import certificates, conformal, counterfactual, llm, planner, scoring, security, verify
 from app.engine import probes as probe_mod
 from app.engine import resume as resume_mod
 from app.engine.repo import RepoFacts
@@ -35,6 +36,10 @@ from app.ingest.repository import (
 
 MAX_QUESTIONS = 10
 MAX_ITEM_ENTRIES = 4
+
+
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 class Interviewer:
@@ -71,6 +76,10 @@ class Interviewer:
         self.follow_used: set[tuple[str, str]] = set()
         # Per-task counts of model reader use, for the declared heuristics.
         self.model_usage: dict[str, dict] = {}
+        # Research methods, each opt-in except the additive PCV certificates.
+        self.active: active_mod.ActiveSelector | None = None
+        self.counterfactual_count = 0
+        self.grounded_statuses: list[str] = []
 
     def _note_model(self, task: str, status: str) -> None:
         entry = self.model_usage.setdefault(task, {"used": 0, "total": 0, "states": {}})
@@ -329,6 +338,17 @@ class Interviewer:
                 probes = probe_mod.build_probes(
                     facts, project, self.requirements, self.resume.name, self.role
                 )
+                if counterfactual.enabled():
+                    # Mutation-grounded counterfactual probes go ahead of the
+                    # template "why" probes, so the planner's why slot asks a
+                    # question the repository's own tests supplied the answer
+                    # key for.
+                    synthesized = counterfactual.build_counterfactual_probes(
+                        facts, project.name, max_probes=2
+                    )
+                    if synthesized:
+                        probes = synthesized + probes
+                        self.counterfactual_count += len(synthesized)
             else:
                 # A project with no attached repository can still be
                 # interviewed from its resume claims. For a code role the
@@ -392,6 +412,11 @@ class Interviewer:
         extras = self.project_probes + self.experience_probes + self.item_probes
         self.queue = planner.order_questions(self.contexts, extras=extras)
         self.index = 0
+        self.active = (
+            active_mod.ActiveSelector(self.queue, [context.project.name for context in self.contexts])
+            if _flag("INTERVIEW_ACTIVE")
+            else None
+        )
 
         brief_projects = [self._brief_project(context) for context in self.contexts]
         plan = planner.plan_for_brief(self.contexts, extras=extras)
@@ -470,10 +495,47 @@ class Interviewer:
                 "repositories": self.ingest.get("repositories", {}),
                 "warnings": self.ingest_warnings,
             },
+            "methods": self._methods_summary(),
+        }
+
+    def _methods_summary(self) -> dict:
+        gate = conformal.load_gate() if _flag("INTERVIEW_GROUNDED_READER") else None
+        return {
+            "pcv": True,
+            "certificates": "proof-carrying verification for every claim verdict",
+            "counterfactual": {
+                "enabled": counterfactual.enabled(),
+                "probes": self.counterfactual_count,
+            },
+            "active_selection": {
+                "enabled": self.active is not None,
+                "method": "expected_information_gain" if self.active is not None else "fixed_script",
+            },
+            "grounded_reader": {
+                "enabled": _flag("INTERVIEW_GROUNDED_READER"),
+                "gate": gate.to_dict() if gate is not None else None,
+                "statuses": list(self.grounded_statuses),
+            },
         }
 
     # ---------------------------------------------------------------- suggest
     def suggest(self):
+        if self.active is not None:
+            if len(self.turns) >= MAX_QUESTIONS:
+                return {
+                    "question": None,
+                    "reason": "The plan is covered: every planned area for this candidate has been asked.",
+                }
+            probe = self._adaptive_probe()
+            if probe is None:
+                probe = self.active.choose()
+            if probe is None:
+                return {
+                    "question": None,
+                    "reason": "The plan is covered: every planned area for this candidate has been asked.",
+                }
+            self.last_suggested = probe
+            return probe.to_suggestion()
         if len(self.turns) >= MAX_QUESTIONS or self.index >= len(self.queue):
             return {
                 "question": None,
@@ -606,11 +668,20 @@ class Interviewer:
         # The local model may read which rubric concepts the answer states in
         # its own words. Each concept needs a quote from the answer; any bad
         # reply is discarded and the keyword matcher below is used instead.
-        result = llm.judge_answer(probe.question, answer_text, probe.rubric)
+        # With the grounded reader enabled, the model may only select option
+        # ids, and a fitted conformal gate can abstain back to the keyword path.
+        if _flag("INTERVIEW_GROUNDED_READER"):
+            gate = conformal.load_gate()
+            result = llm.judge_answer_options(probe.question, answer_text, probe.rubric, gate=gate)
+            self.grounded_statuses.append(result.status)
+        else:
+            result = llm.judge_answer(probe.question, answer_text, probe.rubric)
         self._note_model("judge_answer", result.status)
         stated = result.payload["stated"] if result.used else None
         turn = scoring.assess(probe, answer_text, repo, probe.question, number, stated=stated)
         self.turns.append(turn)
+        if self.active is not None:
+            self.active.observe(probe, active_mod.outcome_for(turn.level, probe.level))
         self.pending = None
         return {"assessment": turn.assessment, "follow_up": turn.follow_up, "evidence": turn.evidence}
 
@@ -725,6 +796,17 @@ class Interviewer:
 
         evidence = _report_evidence(self.turns, self.contexts, self.facts_by_project)
         summary = self._summary(verdict, project_reports, skills, job_fit)
+        certificates_by_project = {
+            name: [
+                verdict.certificate
+                for verdict in verdicts
+                if getattr(verdict, "certificate", None) is not None
+            ]
+            for name, verdicts in self.verdicts.items()
+        }
+        all_certificates = [
+            cert for items in certificates_by_project.values() for cert in items
+        ]
 
         return {
             "verdict": verdict,
@@ -748,6 +830,10 @@ class Interviewer:
                 "repositories": self.ingest.get("repositories", {}),
                 "warnings": self.ingest_warnings,
             },
+            "certificates": certificates_by_project,
+            "certificate_summary": certificates.summary(all_certificates),
+            "planner": self.active.snapshot() if self.active is not None else None,
+            "methods": self._methods_summary(),
         }
 
     def _summary(self, verdict, project_reports, skills, job_fit) -> str:

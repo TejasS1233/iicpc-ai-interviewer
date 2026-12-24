@@ -76,6 +76,10 @@ def test_the_page_is_local_and_sends_a_strict_policy(server):
         code, _headers, content = _request(base, "/static/" + name)
         assert code == 200
         assert content
+        if name == "app.js":
+            script = content.decode("utf-8")
+            assert "function certificateBadge" in script
+            assert "function methodsCard" in script
     status, _headers, body = _request(base, "/static/../../app/ui.py")
     assert status == 404
     status, _headers, body = _request(base, "/api/health")
@@ -232,6 +236,11 @@ def test_a_full_interview_flow_saves_a_runnable_report(server):
     run_id = finished["run_id"]
     assert finished["report"]["verdict"]
     assert finished["report"]["heuristics"]
+    summary = finished["report"]["certificate_summary"]
+    assert summary["schema"] == "pcv1"
+    assert summary["total"] == 0 and summary["valid"] == 0
+    assert finished["report"]["methods"]["pcv"] is True
+    assert finished["report"]["methods"]["active_selection"]["enabled"] is False
     assert finished["notes"]
 
     run_dir = Path(app.runs_dir) / run_id
@@ -360,6 +369,10 @@ def test_saved_run_keeps_its_repo_evidence_after_the_checkout_moves(tmp_path, co
     run_id = finished["run_id"]
     run_dir = Path(app.runs_dir) / run_id
     assert (run_dir / "data" / "repos" / "selfchat" / "selfchat" / "cli.py").exists()
+    summary = finished["report"]["certificate_summary"]
+    assert summary["total"] >= 1 and summary["valid"] == summary["total"]
+    assert finished["report"]["certificates"]["selfchat"]
+    assert finished["report"]["methods"]["pcv"] is True
     meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
     assert meta["snapshots"]["selfchat"] is True
 

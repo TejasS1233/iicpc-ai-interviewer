@@ -227,6 +227,62 @@ assumes. If a result seems stronger than this list allows, trust this list.
 - Browser checks were made with headless Chrome on one desktop width and one
   420 px mobile width. Other browsers and screen readers are not certified.
 
+### Research additions
+
+These four layers are opt-in or additive and are documented in
+`docs/METHODS.md`. Their limits are part of the threat model.
+
+- **Proof-carrying claim verification** certifies that a claim status follows
+  from the recorded premises under a small decision rule, and that the
+  certificate was not edited after issue (SHA-256 digest). It does not make a
+  premise true. The underlying checks still read code, manifests and captured
+  build logs within the repository limits above. `verify_certificate` needs no
+  repository, so it checks internal consistency and tamper resistance, not the
+  code lines the premises quote.
+- **Mutation-grounded counterfactual probes** execute candidate code and are
+  off unless `INTERVIEW_COUNTERFACTUAL=1`. The runner copies the repository to
+  a temporary directory (caps: 2000 files and 40 MB; VCS folders, virtualenvs,
+  `node_modules`, caches and build output skipped), runs an allowlisted
+  command (`unittest`, `pytest`, `go test`, or `npm test` when test files
+  exist) with a 12 s timeout per run, and caches by repository head, path,
+  line, mutated text and command. This is a bounded local guard, not an
+  operating-system sandbox: test commands run with the same user privileges as
+  the interviewer, network access is not blocked, and no limit beyond the
+  timeout and copy cap is enforced. Repositories over the copy limits, a red
+  baseline, a missing command, a timeout or an unsupported language fall back
+  to the static oracle, which only proposes a line whose identifiers appear in
+  test text and tags the probe `static`. A `test-kill` shows only that some
+  test in the suite distinguishes the mutated line from the original. It does
+  not show the line is correct, the test is meaningful, or the candidate wrote
+  either. Surviving mutants, which may be equivalent mutants or untested
+  lines, are dropped rather than turned into probes.
+- **Information-gain adaptive interviewing** uses a declared uniform prior and
+  monotone response model (`PRIOR`, `RESPONSE` in `active.py`), not parameters
+  fitted to human answers. Expected-information-gain scores are therefore
+  relative to that model. The method changes question order only, never a
+  level, verdict or ranking key, and stores its posterior and selection trace
+  in the report's `planner` snapshot. Rules force a warm-up `what` question
+  and at least one probe for each project with a linked repository; follow-up
+  probes do not satisfy coverage. The uniform-noise simulation in
+  `docs/METHODS.md` shows that posterior entropy can fall while MAP level
+  accuracy does not improve when the response model is wrong.
+- **Candidate-constrained reader and conformal gate.** The model may return
+  only rubric option ids with a confidence in 0..1. Invalid ids, duplicate
+  ids, wrong types, out-of-range confidences and extra keys reject the whole
+  reply, after which the one-retry rule and deterministic fallback apply. The
+  fitted gate is a selective risk rule: the finite-sample correction
+  `(errors + 1) / (accepted + 1) <= alpha` holds in expectation only if
+  calibration and deployment choices are exchangeable. That assumption can
+  fail for a different model, prompt, quantization, rubric or candidate
+  population. A gate file named by `INTERVIEW_CONFORMAL_GATE` is trusted
+  input: a missing or malformed file fails at load time instead of being
+  silently ignored. With no gate fitted, every valid option is accepted and
+  there is no risk control. The option set itself comes from the rubric, so it
+  can still omit a right concept or include a misleading one. The simulations
+  in `docs/METHODS.md` use synthetic confidences and test the calibration
+  code, not a real model's accuracy. Split-conformal prediction sets are
+  implemented and evaluated but not wired into scoring.
+
 ### Scoring and fairness
 
 - Calibration and thresholds are tuned on the six synthetic candidates in

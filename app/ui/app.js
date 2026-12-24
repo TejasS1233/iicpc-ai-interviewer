@@ -51,6 +51,45 @@
     if (value === 'unverifiable') return '<span class="badge info"><span class="dot"></span>Unverifiable</span>';
     return `<span class="badge">${esc(status || 'Unknown')}</span>`;
   }
+  function certificateBadge(claim) {
+    const cert = claim && claim.certificate;
+    if (!cert || !cert.proof) return '';
+    const from = Array.isArray(cert.proof.from) ? cert.proof.from.join(', ') : '';
+    const rule = String(cert.proof.rule || 'open');
+    const label = rule === 'witness' ? 'witness ' + from : rule === 'refutation' ? 'refutation ' + from : 'open audit';
+    const digest = String(cert.digest || '').slice(0, 12);
+    return `<span class="badge" title="Proof-carrying certificate ${esc(cert.schema || '')} digest ${esc(digest)}">${esc(label)}</span>`;
+  }
+  function methodsCard(report) {
+    const methods = report.methods;
+    if (!methods) return '';
+    const summary = report.certificate_summary || {};
+    const planner = report.planner || null;
+    const cert = summary.total
+      ? `${summary.valid}/${summary.total} valid (${summary.witnesses} witness, ${summary.refutations} refutation, ${summary.open} open)`
+      : 'no claim verdicts in this run';
+    const cf = methods.counterfactual || {};
+    const active = methods.active_selection || {};
+    const grounded = methods.grounded_reader || {};
+    const gate = grounded.gate;
+    const selections = planner && Array.isArray(planner.selections) ? planner.selections.length : 0;
+    const activeText = active.enabled ? `enabled, ${selections} information-gain selection(s)` : 'fixed script';
+    let groundedText = 'free-form reader';
+    if (grounded.enabled) {
+      groundedText = gate
+        ? `option ids only, gate alpha ${gate.alpha}, threshold ${gate.threshold} (${gate.accepted}/${gate.total} calibration accepted)`
+        : 'option ids only, no conformal gate fitted';
+    }
+    return `<div class="card">
+      <div class="card-head"><div><div class="card-title">Research methods</div><div class="card-sub">Additive and opt-in layers over the deterministic engine. Certificates are attached to every claim verdict.</div></div></div>
+      <div class="doc-list">
+        <li><strong>Proof-carrying verification:</strong> ${esc(cert)}</li>
+        <li><strong>Counterfactual probes:</strong> ${cf.enabled ? `enabled, ${esc(cf.probes)} mutation-grounded probe(s)` : 'off'}</li>
+        <li><strong>Active selection:</strong> ${esc(activeText)}</li>
+        <li><strong>Grounded reader:</strong> ${esc(groundedText)}</li>
+      </div>
+    </div>`;
+  }
   function modeLabel(mode) {
     if (mode === 'ai_only') return 'AI only';
     if (mode === 'copilot') return 'Copilot';
@@ -1328,7 +1367,7 @@
           ${verdictBadge(project.verdict || '')}
         </div>
         ${source.relevance ? `<p class="muted mt-2" style="font-size:12px;">${esc(source.relevance)}</p>` : ''}
-        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div>${claimStatusBadge(claim.status)}</div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 3)}</div>` : ''}</div>`).join('')}</div>` : ''}
+        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div><div class="row wrap">${claimStatusBadge(claim.status)}${certificateBadge(claim)}</div></div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 3)}</div>` : ''}</div>`).join('')}</div>` : ''}
         ${statements.length ? `<details class="json-details mt-2"><summary>${statements.length} checked statement(s) from the brief</summary><div class="col gap-sm mt-2">${statements.map((item) => `<div><div style="font-size:12.5px;">${esc(item.text)}</div>${evidenceChips(item.evidence, ctx, 2)}</div>`).join('')}</div></details>` : ''}
       </div>`;
     }).join('');
@@ -1364,6 +1403,7 @@
               <li>Job fit has one entry per requirement line. Unassessed lines stay null.</li>
             </div>
           </div>
+          ${methodsCard(report)}
           ${keyEvidence.length ? `<div class="card"><div class="card-head"><div><div class="card-title">Key evidence</div><div class="card-sub">${keyEvidence.length} citation(s) cited by the report.</div></div></div>${evidenceChips(keyEvidence, ctx, 10)}</div>` : ''}
           <div class="card">
             <div class="card-head"><div><div class="card-title">Saved files</div><div class="card-sub">The same files the classic viewer reads.</div></div>${icon('save', 17)}</div>
@@ -1389,7 +1429,7 @@
       return `<div class="project-card">
         <div class="project-head"><div><div class="project-name">${esc(project.name)}</div><div class="project-overview">${esc(project.overview || '')}</div></div><div class="row wrap">${project.build_status && project.build_status !== 'unknown' ? `<span class="badge ${project.build_status === 'success' ? 'good' : 'bad'}">Build ${esc(project.build_status)}</span>` : ''}${verdict.verdict ? verdictBadge(verdict.verdict) : ''}</div></div>
         ${project.relevance ? `<p class="muted mt-2" style="font-size:12px;">${esc(project.relevance)}</p>` : ''}
-        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div>${claimStatusBadge(claim.status)}</div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 5)}</div>` : ''}</div>`).join('')}</div>` : ''}
+        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div><div class="row wrap">${claimStatusBadge(claim.status)}${certificateBadge(claim)}</div></div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 5)}</div>` : ''}</div>`).join('')}</div>` : ''}
         ${statements.length ? `<div class="mt-3"><div class="field-label mb-2">Checked statements (${statements.length})</div><div class="col gap-sm">${statements.map((item) => `<div><div style="font-size:12.5px;color:var(--text-2);">${esc(item.text)}</div>${evidenceChips(item.evidence, ctx, 3)}</div>`).join('')}</div></div>` : ''}
       </div>`;
     }).join('');

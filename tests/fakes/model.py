@@ -104,6 +104,38 @@ if task == "judge_answer":
     print(json.dumps({"stated": stated}))
     sys.exit(0)
 
+if task == "judge_answer_options":
+    import re
+
+    answer = request.get("answer", "")
+    options_mode = os.environ.get("FAKE_OPTIONS_MODE", "semantic")
+    if options_mode == "bad_id":
+        print(json.dumps({"choices": [{"id": 99, "confidence": 0.9}]}))
+        sys.exit(0)
+    if options_mode == "bad_confidence":
+        print(json.dumps({"choices": [{"id": 0, "confidence": 1.7}]}))
+        sys.exit(0)
+    if options_mode == "wrong_shape":
+        print(json.dumps({"stated": []}))
+        sys.exit(0)
+    lowered = answer.lower()
+    seen = words_in(answer)
+    confidence = 0.35 if options_mode == "unsure" else 0.9
+    if options_mode == "negate" and (" not " in " " + lowered + " " or "never " in lowered):
+        print(json.dumps({"choices": []}))
+        sys.exit(0)
+    choices = []
+    for option in request.get("options", []):
+        parts = [str(option.get("label", "")).lower()]
+        parts.extend(str(word).lower() for word in option.get("words", []))
+        words = [word for part in parts for word in re.findall(r"[a-z0-9_]+", part) if len(word) >= 2]
+        for word in list(words):
+            words.extend(SYNONYMS.get(word, []))
+        if any(word in seen for word in words):
+            choices.append({"id": option["id"], "confidence": confidence})
+    print(json.dumps({"choices": choices}))
+    sys.exit(0)
+
 if task == "follow_up":
     follow_mode = os.environ.get("FAKE_FOLLOWUP_MODE", "semantic")
     if follow_mode == "flaky":

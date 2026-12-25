@@ -76,11 +76,14 @@ class ClaimVerdict:
     checks: list[Check]
     explanation: str
     certificate: dict | None = None
+    ablation: dict | None = None
 
     def to_brief(self) -> dict:
         payload = {"claim": self.claim.text, "status": self.status, "evidence": self.evidence}
         if self.certificate is not None:
             payload["certificate"] = self.certificate
+        if self.ablation is not None:
+            payload["ablation"] = self.ablation
         return payload
 
 

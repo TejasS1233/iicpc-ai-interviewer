@@ -59,7 +59,7 @@ removed and no copy exists, the modal says so and never invents content.
 
 ## Research methods
 
-The report shows the four additive methods from `docs/METHODS.md` without any
+The report shows the eight additive methods from `docs/METHODS.md` without any
 new UI scoring logic:
 
 - Every claim badge sits next to a proof-carrying certificate badge:
@@ -68,10 +68,26 @@ new UI scoring logic:
   certificate schema and the first 12 characters of its digest. The full
   certificate is in `claim.certificate` in the brief and report JSON.
 - The **Research methods** card on the report overview summarizes how many of
-  the run's certificates validate (witness, refutation and open counts), and
-  whether counterfactual probes, adaptive selection and the grounded reader
-  were active. When a grounded reader uses a gate, the card shows its alpha and
-  threshold and the calibration accepted count.
+  the run's certificates validate (witness, refutation and open counts), the
+  whole-report proof chain (valid or invalid, project premise count, overall
+  rule, digest prefix), whether counterfactual probes were active and how many
+  were built, whether evidence-necessity ablation was enabled (fragile verdict
+  count, load-bearing evidence items and targeted probes), and whether active
+  selection used expected information gain or robust cost-aware EIG (selection
+  count, skipped probes, early-stop state). When a grounded reader uses a gate
+  or conformal level calibration, the card shows the gate alpha and threshold
+  with the calibration accepted count, and the level calibration alpha,
+  quantile and calibration concept count.
+- Conformal level intervals add a badge to each transcript turn: `reader:
+  level interval committed`, `reader: level interval abstained`, `reader: gate
+  abstained` or `reader: option ids`, with the full status text in the
+  tooltip. Committed or abstained reader status is also recorded on the turn
+  in session state and saved runs.
+- The report's raw payload (Integrity tab) contains `report_certificate`,
+  `ablation_summary`, `ablation` on claim verdicts, and the robust planner
+  trace under `planner`. Compare uses the same deterministic key as `rank`;
+  the rank response and the saved run metadata keep the ranking certificate
+  produced by `Interviewer.rank`.
 
 The method flags below are read from the environment of the server process
 when an interview starts, so the same flags work for the CLI, the harness and
@@ -79,8 +95,10 @@ the UI. They are stored in `brief.methods` and `report.methods`, so a saved run
 records which paths were active even if the server environment changes later.
 Older runs without these fields still open; the methods card is omitted and
 certificate badges simply do not render. The full planner trace for adaptive
-selection is available in `report.planner` and in the raw payload shown on the
-report's Integrity tab.
+selection (single-model or robust) is available in `report.planner` and in
+the raw payload shown on the report's Integrity tab. `python -m app.cli
+verify-report <report-or-rank.json>` checks the same chain from the command
+line without opening the UI.
 
 ## API
 

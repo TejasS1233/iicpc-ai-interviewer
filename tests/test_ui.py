@@ -80,6 +80,11 @@ def test_the_page_is_local_and_sends_a_strict_policy(server):
             script = content.decode("utf-8")
             assert "function certificateBadge" in script
             assert "function methodsCard" in script
+            assert "function readerBadge" in script
+            assert "Whole-report proof chain" in script
+            assert "Evidence-necessity ablation" in script
+            assert "conformal level intervals" in script
+            assert "robust cost-aware EIG" in script
     status, _headers, body = _request(base, "/static/../../app/ui.py")
     assert status == 404
     status, _headers, body = _request(base, "/api/health")

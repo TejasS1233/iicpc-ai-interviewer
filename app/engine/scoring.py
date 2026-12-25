@@ -285,6 +285,109 @@ def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement], rol
     return entries
 
 
+def project_decision_inputs(
+    project: ResumeProject,
+    repo: RepoFacts | None,
+    verdicts: list[ClaimVerdict],
+    turns: list[TurnRecord],
+    role=None,
+) -> dict:
+    """The facts that decide a project verdict, in a serialisable form.
+
+    The same dictionary is embedded in the report next to the verdict and
+    written into the whole-report certificate, so an offline verifier can
+    re-run ``decide_project`` without the repository or the turn records.
+    """
+    verdicts = list(verdicts)
+    contradicted = [verdict for verdict in verdicts if verdict.status == CONTRADICTED]
+    verified = [verdict for verdict in verdicts if verdict.status == VERIFIED]
+    own_turns = [turn for turn in turns if turn.project == project.name]
+    answered = [turn for turn in own_turns if turn.level is not None]
+    ownership = [turn for turn in own_turns if turn.area == "ownership"]
+    ownership_level = max((turn.level or 0 for turn in ownership), default=0)
+    ownership_three = any(
+        turn.area == "ownership" and turn.level is not None and turn.level >= 3
+        for turn in own_turns
+    )
+    other_areas = {
+        turn.area
+        for turn in own_turns
+        if turn.level is not None and turn.level >= 2 and turn.area != "ownership"
+    }
+    return {
+        "project": project.name,
+        "repo_attached": repo is not None,
+        "code_expected": bool(role is None or role.code_expected),
+        "answered": len(answered),
+        "ownership_present": bool(ownership),
+        "ownership_level": ownership_level,
+        "ownership_level_three": ownership_three,
+        "other_areas_level_two": len(other_areas),
+        "specifics": sum(len(turn.specifics) for turn in ownership),
+        "verified": len(verified),
+        "contradicted": len(contradicted),
+        "serious_contradictions": sum(1 for verdict in contradicted if _serious_contradiction(verdict)),
+        "owned_claims_exist": any(verdict.status == VERIFIED for verdict in verdicts),
+        "claims": [
+            {
+                "status": verdict.status,
+                "serious": _serious_contradiction(verdict) if verdict.status == CONTRADICTED else False,
+                "digest": (
+                    verdict.certificate.get("digest")
+                    if isinstance(getattr(verdict, "certificate", None), dict)
+                    else None
+                ),
+            }
+            for verdict in verdicts
+        ],
+    }
+
+
+def decide_project(inputs: dict) -> dict:
+    """Re-derive a project verdict and its rule from ``project_decision_inputs``.
+
+    This is the single decision rule used both live in ``project_verdict`` and
+    offline by the whole-report certificate verifier. It reads only the
+    Priority 0 constants declared at the top of this module.
+    """
+    answered = int(inputs.get("answered", 0)) > 0
+    contradicted = int(inputs.get("contradicted", 0))
+    verified = int(inputs.get("verified", 0))
+    serious = int(inputs.get("serious_contradictions", 0))
+    ownership_level = int(inputs.get("ownership_level", 0))
+    if not answered and contradicted == 0:
+        rule = "no_answer" if inputs.get("repo_attached") else "no_answer_no_repo"
+        return {"verdict": "Inconclusive", "rule": rule}
+    # A role that does not expect code (design, product, writing, research)
+    # cannot verify a claim from a repository. Authorship there means the
+    # interview corroborated the claimed work across at least two areas, with
+    # the ownership question actually answered.
+    if not inputs.get("repo_attached") and not inputs.get("code_expected", True):
+        if inputs.get("ownership_level_three") and int(inputs.get("other_areas_level_two", 0)) >= 1:
+            return {"verdict": "Author", "rule": "interview_author"}
+        return {"verdict": "Inconclusive", "rule": "interview_inconclusive"}
+    # A contradiction is not excused by silence. Ownership has to be established
+    # by the ownership answer itself (its own level 3), not merely asked about.
+    # D3: one minor numeric mismatch (a test count only) without ownership
+    # corroboration stays Inconclusive instead of becoming an accusation.
+    if contradicted >= NOT_AUTHOR_CONTRADICTIONS:
+        return {"verdict": "Not Author", "rule": "not_author_contradictions"}
+    if contradicted and ownership_level < 3 and serious:
+        return {"verdict": "Not Author", "rule": "not_author_material"}
+    # One contradicted claim with ownership corroboration is not fraud, but the
+    # project cannot be called authored while part of its description is false.
+    if contradicted:
+        return {"verdict": "Inconclusive", "rule": "inconclusive_contradiction"}
+    if (
+        verified >= AUTHOR_MIN_VERIFIED
+        and inputs.get("ownership_present")
+        and ownership_level >= 3
+        and int(inputs.get("specifics", 0)) >= SPECIFIC_MIN
+    ):
+        return {"verdict": "Author", "rule": "author"}
+    return {"verdict": "Inconclusive", "rule": "inconclusive"}
+
+
 def project_verdict(
     project: ResumeProject,
     repo: RepoFacts | None,
@@ -298,7 +401,7 @@ def project_verdict(
     own_turns = [turn for turn in turns if turn.project == project.name]
     answered = [turn for turn in own_turns if turn.level is not None]
     ownership = [turn for turn in own_turns if turn.area == "ownership"]
-    specifics = sum(len(turn.specifics) for turn in ownership)
+    ownership_level = max((turn.level or 0 for turn in ownership), default=0)
 
     code_evidence: list[dict] = []
     if repo is not None and repo.commits:
@@ -310,67 +413,48 @@ def project_verdict(
         answer_evidence.extend(turn.evidence)
     evidence = _dedupe(answer_evidence + code_evidence)[:12]
 
-    if not answered and not contradicted:
-        if repo is None:
-            why = "No repository matched this project and no answer was recorded, so authorship cannot be checked."
-        else:
-            why = "No answer was recorded for this project, so authorship is not established."
-        return {
+    inputs = project_decision_inputs(project, repo, verdicts, turns, role)
+    decision = decide_project(inputs)
+    rule = decision["rule"]
+    verdict = decision["verdict"]
+    decision_payload = {"rule": rule, "inputs": inputs}
+
+    def result(extra: dict | None = None) -> dict:
+        payload = {
             "name": project.name,
             "repo": repo.name if repo is not None else None,
-            "verdict": "Inconclusive",
+            "verdict": verdict,
             "evidence": evidence,
-            "reason": why,
+            "decision": decision_payload,
         }
+        if extra:
+            payload.update(extra)
+        return payload
 
-    # A role that does not expect code (design, product, writing, research)
-    # cannot verify a claim from a repository. Authorship there means the
-    # interview corroborated the claimed work across at least two areas, with
-    # the ownership question actually answered. It is never inferred from a
-    # resume alone, and no repository-dependent contradiction is possible.
-    if repo is None and role is not None and not role.code_expected:
-        ownership_ok = any(
-            turn.area == "ownership" and turn.level is not None and turn.level >= 3
-            for turn in own_turns
+    if rule in ("no_answer", "no_answer_no_repo"):
+        why = (
+            "No repository matched this project and no answer was recorded, so authorship cannot be checked."
+            if rule == "no_answer_no_repo"
+            else "No answer was recorded for this project, so authorship is not established."
         )
-        areas = {
-            turn.area
-            for turn in own_turns
-            if turn.level is not None and turn.level >= 2 and turn.area != "ownership"
-        }
-        if ownership_ok and len(areas) >= 1:
-            return {
-                "name": project.name,
-                "repo": None,
-                "verdict": "Author",
-                "evidence": evidence,
-                "evidence_basis": "interview",
-            }
-        return {
-            "name": project.name,
-            "repo": None,
-            "verdict": "Inconclusive",
-            "evidence": evidence,
-            "evidence_basis": "interview",
-            "reason": (
-                "This role is judged from the interview, and the answers did not establish "
-                "both ownership and a second area at level 2 or above."
-            ),
-        }
+        return result({"reason": why})
 
-    ownership_level = max(
-        (turn.level or 0 for turn in own_turns if turn.area == "ownership"), default=0
-    )
-    # A contradiction is not excused by silence. Ownership has to be established
-    # by the ownership answer itself (its own level 3), not merely asked about.
-    # D3: one minor numeric mismatch (a test count only) without ownership
-    # corroboration stays Inconclusive instead of becoming an accusation.
-    serious = [verdict for verdict in contradicted if _serious_contradiction(verdict)]
-    if len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS or (
-        contradicted and ownership_level < 3 and serious
-    ):
-        details = "; ".join(verdict.explanation for verdict in contradicted[:3] if verdict.explanation)
-        if len(contradicted) >= NOT_AUTHOR_CONTRADICTIONS:
+    if rule == "interview_author":
+        return result({"evidence_basis": "interview"})
+    if rule == "interview_inconclusive":
+        return result(
+            {
+                "evidence_basis": "interview",
+                "reason": (
+                    "This role is judged from the interview, and the answers did not establish "
+                    "both ownership and a second area at level 2 or above."
+                ),
+            }
+        )
+
+    if rule in ("not_author_contradictions", "not_author_material"):
+        details = "; ".join(item.explanation for item in contradicted[:3] if item.explanation)
+        if rule == "not_author_contradictions":
             why = "%d claims are contradicted by the code (needs fewer than %d)." % (
                 len(contradicted),
                 NOT_AUTHOR_CONTRADICTIONS,
@@ -379,37 +463,15 @@ def project_verdict(
             why = "A material claim is contradicted by the code and ownership was not established (ownership level %d, needs 3)." % ownership_level
         if details:
             why = "%s %s" % (why, details)
-        return {
-            "name": project.name,
-            "repo": repo.name if repo is not None else None,
-            "verdict": "Not Author",
-            "evidence": evidence,
-            "reason": why,
-        }
+        return result({"reason": why})
 
-    # One contradicted claim with ownership corroboration is not fraud, but the
-    # project cannot be called authored while part of its description is false.
-    if contradicted:
-        return {
-            "name": project.name,
-            "repo": repo.name if repo is not None else None,
-            "verdict": "Inconclusive",
-            "evidence": evidence,
-            "reason": "One claim is contradicted by the code, so authorship is not established for this project.",
-        }
+    if rule == "inconclusive_contradiction":
+        return result(
+            {"reason": "One claim is contradicted by the code, so authorship is not established for this project."}
+        )
 
-    if (
-        len(verified) >= AUTHOR_MIN_VERIFIED
-        and ownership
-        and ownership_level >= 3
-        and specifics >= SPECIFIC_MIN
-    ):
-        return {
-            "name": project.name,
-            "repo": repo.name if repo is not None else None,
-            "verdict": "Author",
-            "evidence": evidence,
-        }
+    if rule == "author":
+        return result()
 
     why = "Ownership was not established strongly enough (needs %d identifiers from the candidate's own code)." % SPECIFIC_MIN
     if ownership and ownership_level < 3:
@@ -429,13 +491,7 @@ def project_verdict(
         why = "No repository was matched and ownership was not probed, so authorship cannot be verified."
     elif repo is None and ownership and ownership_level < 3:
         why = "No repository was matched and the ownership answer reached level %d, below level 3." % ownership_level
-    return {
-        "name": project.name,
-        "repo": repo.name if repo is not None else None,
-        "verdict": "Inconclusive",
-        "evidence": evidence,
-        "reason": why,
-    }
+    return result({"reason": why})
 
 
 def _serious_contradiction(verdict: ClaimVerdict) -> bool:
@@ -455,16 +511,22 @@ def owned_claims_exist(verdicts: list[ClaimVerdict]) -> bool:
     return any(verdict.status == VERIFIED for verdict in verdicts)
 
 
-def overall_verdict(project_reports: list[dict], turns: list[TurnRecord]) -> str:
+def decide_overall(project_verdicts: list[str], any_answered: bool) -> dict:
+    """Re-derive the overall verdict and its rule from project verdicts."""
     # A contradicted project is decisive even when the candidate gave no
     # scorable answer: silence does not cancel evidence from the repository.
-    if any(report["verdict"] == "Not Author" for report in project_reports):
-        return "Not Author"
-    if not any(turn.level is not None for turn in turns):
-        return "Inconclusive"
-    if project_reports and all(report["verdict"] == "Author" for report in project_reports):
-        return "Author"
-    return "Inconclusive"
+    if any(verdict == "Not Author" for verdict in project_verdicts):
+        return {"verdict": "Not Author", "rule": "not_author_project"}
+    if not any_answered:
+        return {"verdict": "Inconclusive", "rule": "no_answer"}
+    if project_verdicts and all(verdict == "Author" for verdict in project_verdicts):
+        return {"verdict": "Author", "rule": "all_author"}
+    return {"verdict": "Inconclusive", "rule": "inconclusive_mixed"}
+
+
+def overall_verdict(project_reports: list[dict], turns: list[TurnRecord]) -> str:
+    verdicts = [report["verdict"] for report in project_reports]
+    return decide_overall(verdicts, any(turn.level is not None for turn in turns))["verdict"]
 
 
 def notes_from(verdicts_by_project: dict[str, list[ClaimVerdict]], turns: list[TurnRecord], projects: list[ResumeProject]) -> dict:

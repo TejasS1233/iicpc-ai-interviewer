@@ -666,6 +666,8 @@ class UiApp:
                 "level": level,
                 "project": project,
             }
+            if result.get("reader"):
+                turn["reader"] = result["reader"]
             session["turns"].append(turn)
             session["calls"].append(
                 {

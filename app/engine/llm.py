@@ -676,6 +676,8 @@ def judge_answer_options(
     rubric: tuple,
     config: Config | None = None,
     gate=None,
+    level_calibration=None,
+    level_spec: dict | None = None,
 ) -> TaskResult:
     """Candidate-constrained reading: the model may only choose option ids.
 
@@ -696,6 +698,16 @@ def judge_answer_options(
     labels = _unique(_group_label(group) for group in groups if _group_label(group))
     if not labels:
         return TaskResult(None, "deterministic (the question has no rubric concepts)")
+    if level_calibration is not None and isinstance(level_spec, dict):
+        group_labels = level_spec.get("group_labels") or labels
+        concept_count = max(len(labels), len(group_labels))
+        ceiling = int(getattr(level_calibration, "max_concepts", 0) or 0)
+        if ceiling and concept_count > ceiling:
+            return TaskResult(
+                None,
+                "deterministic (conformal level calibration covers at most %d concept(s) but this question has %d)"
+                % (ceiling, concept_count),
+            )
     words_by_label: dict[str, list[str]] = {}
     for group in groups:
         label = _group_label(group)
@@ -746,6 +758,88 @@ def judge_answer_options(
     raw = _run_task("judge_answer_options", JUDGE_OPTIONS_PROMPT, body, validator, config)
     if not raw.used:
         return raw
+    if level_calibration is not None and isinstance(level_spec, dict):
+        # Conformal rubric levels: turn the option confidences into a
+        # per-concept prediction set and only commit to a level when the lower
+        # and upper bounds over the set agree. Otherwise abstain to the
+        # deterministic keyword path.
+        from . import conformal as conformal_mod
+
+        confidence_by_label = {label: 0.0 for label in labels}
+        for choice in raw.payload["choices"]:
+            confidence_by_label[labels[choice["id"]]] = choice["confidence"]
+        states = conformal_mod.concept_states(confidence_by_label, labels, level_calibration.quantile)
+        found = {labels[choice["id"]]: choice for choice in raw.payload["choices"]}
+        decisions = []
+        accepted: list[str] = []
+        ambiguous: list[str] = []
+        absent: list[str] = []
+        for label in labels:
+            confidence = float(found[label]["confidence"]) if label in found else 0.0
+            gate_ok = True if gate is None else gate.accept(confidence)
+            state = states[label]
+            if state == "present" and not gate_ok:
+                state = "ambiguous"
+            decisions.append(
+                {
+                    "label": label,
+                    "confidence": round(confidence, 4),
+                    "state": state,
+                    "accepted": state == "present",
+                    "gate_accepted": gate_ok,
+                }
+            )
+            if state == "present":
+                accepted.append(label)
+            elif state == "absent":
+                absent.append(label)
+            else:
+                ambiguous.append(label)
+        group_labels = level_spec.get("group_labels") or list(labels)
+        lower, upper = conformal_mod.level_bounds(
+            int(level_spec.get("level", 1)),
+            list(group_labels),
+            accepted,
+            ambiguous,
+            level_spec.get("pass_threshold"),
+            level_spec.get("partial_threshold"),
+            level_spec.get("min_hits"),
+        )
+        summary = "conformal levels alpha=%.2f quantile=%s, interval [%s, %s], present %d, ambiguous %d, absent %d" % (
+            level_calibration.alpha,
+            "inf" if level_calibration.quantile is None else "%.4f" % level_calibration.quantile,
+            "none" if lower is None else lower,
+            "none" if upper is None else upper,
+            len(accepted),
+            len(ambiguous),
+            len(absent),
+        )
+        if gate is not None:
+            summary += ", gate accepted %d" % sum(1 for item in decisions if item["gate_accepted"])
+        if lower != upper:
+            return TaskResult(
+                None,
+                "deterministic (conformal level interval did not collapse; %s)" % summary,
+            )
+        return TaskResult(
+            {
+                "stated": accepted,
+                "choices": decisions,
+                "abstained": ambiguous + absent,
+                "ambiguous": ambiguous,
+                "absent": absent,
+                "gate": gate.to_dict() if gate is not None else None,
+                "level_interval": {
+                    "lower": lower,
+                    "upper": upper,
+                    "committed": True,
+                    "alpha": level_calibration.alpha,
+                    "quantile": level_calibration.quantile,
+                    "calibration": level_calibration.calibration,
+                },
+            },
+            "%s (%s)" % (raw.status, summary),
+        )
     decisions = []
     accepted: list[str] = []
     abstained: list[str] = []

@@ -29,8 +29,10 @@ import os
 from dataclasses import dataclass
 
 ENV_GATE = "INTERVIEW_CONFORMAL_GATE"
+ENV_LEVELS = "INTERVIEW_CONFORMAL_LEVELS"
 DEFAULT_ALPHA = 0.05
 DEFAULT_GATE_NAME = "conformal_gate.json"
+DEFAULT_LEVELS_NAME = "conformal_levels.json"
 
 
 def conformal_quantile(nonconformity: list[float], alpha: float) -> float | None:
@@ -178,13 +180,206 @@ def load_gate(path: str | None = None) -> ConformalGate | None:
         return None
 
 
+# ------------------------------------------------- conformal rubric levels
+@dataclass(frozen=True)
+class ConformalLevelCalibration:
+    """A split-conformal quantile for per-concept binary state reading.
+
+    The reader gives every rubric concept a confidence that the answer states
+    it. For a concept with reader confidence ``p`` the two binary states have
+    nonconformity ``1 - p`` (stated) and ``p`` (not stated). The calibration
+    quantile is the split-conformal quantile of ``1 - p_true_state`` over a
+    calibration split. A concept is safe to call stated when ``1 - p <= q``,
+    safe to call absent when ``p <= q``; otherwise its state is ambiguous.
+    """
+
+    alpha: float
+    quantile: float | None
+    calibration: int
+    method: str = "split-conformal-concepts"
+    max_concepts: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "method": self.method,
+            "alpha": round(self.alpha, 6),
+            "quantile": None if self.quantile is None else round(self.quantile, 6),
+            "calibration": self.calibration,
+            "max_concepts": self.max_concepts,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict) -> "ConformalLevelCalibration":
+        if not isinstance(payload, dict):
+            raise ValueError("the conformal level calibration is not an object")
+        alpha = float(payload["alpha"])
+        if not 0.0 < alpha < 1.0:
+            raise ValueError("alpha must be between 0 and 1")
+        raw = payload.get("quantile")
+        quantile = None if raw is None else float(raw)
+        if quantile is not None and not (-1e-9 <= quantile <= 1.0 + 1e-9):
+            raise ValueError("quantile must be a nonconformity score in 0..1")
+        calibration = int(payload.get("calibration", 0))
+        if calibration < 0:
+            raise ValueError("calibration must be non-negative")
+        max_concepts = int(payload.get("max_concepts", 0))
+        if max_concepts < 0:
+            raise ValueError("max_concepts must be non-negative")
+        return cls(
+            alpha=alpha,
+            quantile=None if quantile is None else min(1.0, max(0.0, quantile)),
+            calibration=calibration,
+            method=str(payload.get("method", "split-conformal-concepts")),
+            max_concepts=max_concepts,
+        )
+
+    def save(self, path: str) -> None:
+        folder = os.path.dirname(os.path.abspath(path))
+        os.makedirs(folder, exist_ok=True)
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(self.to_dict(), handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(temporary, path)
+
+    @classmethod
+    def load(cls, path: str) -> "ConformalLevelCalibration":
+        with open(path, "r", encoding="utf-8") as handle:
+            return cls.from_dict(json.load(handle))
+
+
+def fit_level_calibration(
+    nonconformity: list[float],
+    alpha: float = DEFAULT_ALPHA,
+    max_concepts: int = 1,
+) -> ConformalLevelCalibration:
+    """Fit the per-concept quantile from calibration nonconformity scores.
+
+    ``max_concepts`` is the largest number of concepts a single question is
+    allowed to read. The quantile is fitted at ``alpha / max_concepts``, the
+    Bonferroni split, so the joint probability that every concept state is
+    covered is at least ``1 - alpha`` under exchangeability. A live question
+    with more concepts than this abstains in ``llm.judge_answer_options``.
+    When the calibration split is too small for the requested alpha the
+    quantile is ``None``, which marks every concept ambiguous and therefore
+    abstains on every answer instead of certifying an unvalidated level.
+    """
+    if int(max_concepts) < 1:
+        raise ValueError("max_concepts must be at least 1")
+    values = [min(1.0, max(0.0, float(value))) for value in nonconformity]
+    return ConformalLevelCalibration(
+        alpha=alpha,
+        quantile=conformal_quantile(values, alpha / int(max_concepts)),
+        calibration=len(values),
+        max_concepts=int(max_concepts),
+    )
+
+
+def load_level_calibration(path: str | None = None) -> ConformalLevelCalibration | None:
+    """Load level calibration from an explicit path or ``INTERVIEW_CONFORMAL_LEVELS``."""
+    candidate = (path or os.environ.get(ENV_LEVELS, "")).strip()
+    if not candidate:
+        return None
+    try:
+        return ConformalLevelCalibration.load(candidate)
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def concept_states(confidences: dict[str, float], labels, q: float | None) -> dict[str, str]:
+    """Per-concept conformal state: ``present``, ``absent`` or ``ambiguous``.
+
+    A missing label has confidence 0.0. With no finite quantile every concept
+    is ambiguous, which is the conservative abstention.
+    """
+    states: dict[str, str] = {}
+    for label in labels:
+        if q is None:
+            states[label] = "ambiguous"
+            continue
+        value = min(1.0, max(0.0, float(confidences.get(label, 0.0))))
+        present_ok = (1.0 - value) <= q + 1e-12
+        absent_ok = value <= q + 1e-12
+        if present_ok and absent_ok:
+            states[label] = "ambiguous"
+        elif present_ok:
+            states[label] = "present"
+        elif absent_ok:
+            states[label] = "absent"
+        else:
+            # Both binary states fall outside the prediction set: the reader
+            # is too unsure for this quantile, so abstain on the concept.
+            states[label] = "ambiguous"
+    return states
+
+
+def level_for_hits(
+    probe_level: int,
+    group_count: int,
+    hits: int,
+    pass_threshold: float | None = None,
+    partial_threshold: float | None = None,
+    min_hits: int | None = None,
+):
+    """The scoring rule of ``scoring._score`` as a function of hit count."""
+    if pass_threshold is None or partial_threshold is None or min_hits is None:
+        from . import scoring
+
+        pass_threshold = scoring.RUBRIC_PASS if pass_threshold is None else pass_threshold
+        partial_threshold = scoring.RUBRIC_PARTIAL if partial_threshold is None else partial_threshold
+        min_hits = scoring.RUBRIC_MIN_HITS if min_hits is None else min_hits
+    if group_count <= 0:
+        return None
+    coverage = hits / group_count
+    if coverage >= pass_threshold and hits >= min(min_hits, group_count):
+        return int(probe_level)
+    if coverage >= partial_threshold:
+        return max(1, int(probe_level) - 1)
+    return None
+
+
+def level_bounds(
+    probe_level: int,
+    group_labels: list[str] | tuple[str, ...],
+    present: set[str] | list[str],
+    ambiguous: set[str] | list[str],
+    pass_threshold: float | None = None,
+    partial_threshold: float | None = None,
+    min_hits: int | None = None,
+) -> tuple[int | None, int | None]:
+    """Lower and upper level over every concept state inside the prediction sets.
+
+    ``present`` concepts are safe to count as stated; ``ambiguous`` concepts
+    may or may not be stated; every other concept is safe to count as absent.
+    ``lower`` uses only present concepts, ``upper`` uses present plus
+    ambiguous. When they agree the reading commits to that level; otherwise
+    the caller must abstain to the deterministic keyword path.
+    """
+    groups = list(group_labels)
+    present_set = {label for label in present}
+    possible_set = present_set | {label for label in ambiguous}
+    low_hits = sum(1 for label in groups if label in present_set)
+    high_hits = sum(1 for label in groups if label in possible_set)
+    lower = level_for_hits(probe_level, len(groups), low_hits, pass_threshold, partial_threshold, min_hits)
+    upper = level_for_hits(probe_level, len(groups), high_hits, pass_threshold, partial_threshold, min_hits)
+    return lower, upper
+
+
 __all__ = [
     "DEFAULT_ALPHA",
     "DEFAULT_GATE_NAME",
+    "DEFAULT_LEVELS_NAME",
     "ENV_GATE",
+    "ENV_LEVELS",
     "ConformalGate",
+    "ConformalLevelCalibration",
+    "concept_states",
     "conformal_quantile",
     "fit_gate",
+    "fit_level_calibration",
+    "level_bounds",
+    "level_for_hits",
     "load_gate",
+    "load_level_calibration",
     "prediction_set",
 ]

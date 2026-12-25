@@ -7,6 +7,7 @@ Commands:
     ui       open the local web UI for the whole interview flow
     serve    speak the harness JSON-lines protocol on stdin/stdout
     rank     rank finished report files with the same deterministic key
+    verify-report  verify a report's proof chain or a ranking certificate offline
 
 The runtime still uses only the Python standard library.
 """
@@ -19,8 +20,8 @@ import sys
 from pathlib import Path
 
 from app import copilot
+from app.engine import report_proof, security
 from app.engine import resume as resume_mod
-from app.engine import security
 from app.ingest import roles
 from app.ingest.resume import ReviewError
 
@@ -238,6 +239,38 @@ def cmd_rank(args) -> int:
     return 0
 
 
+def cmd_verify_report(args) -> int:
+    data = json.loads(Path(args.path).read_text(encoding="utf-8"))
+    payload: dict = {}
+    ok = True
+    report = data.get("report") if isinstance(data, dict) and isinstance(data.get("report"), dict) else data
+    if isinstance(report, dict) and "report_certificate" in report:
+        valid, problems = report_proof.verify_report(report)
+        payload["report"] = {
+            "ok": valid,
+            "problems": problems,
+            "summary": report_proof.summary(report),
+        }
+        ok = ok and valid
+    if isinstance(data, dict) and isinstance(data.get("certificate"), dict):
+        cert = data["certificate"]
+        if cert.get("kind") == "ranking":
+            valid, problems = report_proof.verify_ranking_certificate(cert)
+            payload["ranking"] = {
+                "ok": valid,
+                "problems": problems,
+                "entries": len(cert.get("entries") or []),
+                "digest": cert.get("digest", ""),
+            }
+            ok = ok and valid
+    if not payload:
+        raise ValueError(
+            "no report_certificate or ranking certificate was found in %s" % args.path
+        )
+    _emit(payload)
+    return 0 if ok else 1
+
+
 def cmd_ui(args) -> int:
     from app import ui
 
@@ -281,6 +314,13 @@ def build_parser() -> argparse.ArgumentParser:
     rank_parser.add_argument("--reports", nargs="+", required=True)
     rank_parser.add_argument("--job", help="job description path (not read by rank in this version)")
     rank_parser.set_defaults(func=cmd_rank)
+
+    verify_parser = sub.add_parser(
+        "verify-report",
+        help="verify a whole-report proof chain or ranking certificate offline",
+    )
+    verify_parser.add_argument("path", help="report.json, run folder payload, or rank output JSON")
+    verify_parser.set_defaults(func=cmd_verify_report)
 
     ui_parser = sub.add_parser("ui", help="open the local web UI for the whole interview flow")
     ui_parser.add_argument("--port", type=int, default=8770, help="port to listen on 127.0.0.1 (0 picks a free one)")

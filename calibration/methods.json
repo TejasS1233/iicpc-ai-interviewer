@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "generated_by": "scripts/eval_methods.py",
   "pcv": {
     "candidates": 120,
@@ -27,7 +27,7 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.33,
+        "seconds": 1.48,
         "cached_seconds": 0.06
       },
       {
@@ -38,8 +38,8 @@
         "survived": 0,
         "probes": 2,
         "kill_probes": 2,
-        "seconds": 1.53,
-        "cached_seconds": 0.06
+        "seconds": 2.11,
+        "cached_seconds": 0.11
       },
       {
         "repo": "boolean_gate",
@@ -49,8 +49,8 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.27,
-        "cached_seconds": 0.05
+        "seconds": 1.97,
+        "cached_seconds": 0.08
       },
       {
         "repo": "retry_delay",
@@ -60,7 +60,7 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.0,
+        "seconds": 1.34,
         "cached_seconds": 0.08
       },
       {
@@ -71,8 +71,8 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.02,
-        "cached_seconds": 0.05
+        "seconds": 1.52,
+        "cached_seconds": 0.02
       }
     ],
     "red_oracle": [
@@ -194,5 +194,246 @@
       "mean_set_size": 1.2296,
       "singleton": 0.7704
     }
-  }
+  },
+  "report_chain": {
+    "candidates": 120,
+    "reports": 120,
+    "valid": 120,
+    "projects": 120,
+    "premises_valid": 120,
+    "overall_rules": {
+      "no_answer": 99,
+      "not_author_project": 21
+    },
+    "tamper_cases": 840,
+    "tamper_detected": 840,
+    "ranking_certificates": 1,
+    "ranking_valid": 1,
+    "ranking_tampered": 2,
+    "ranking_detected": 2
+  },
+  "levels": [
+    {
+      "policy": "conformal levels",
+      "alpha": 0.05,
+      "quantile": 0.7239,
+      "coverage": 0.9735,
+      "concept_coverage": 0.9467,
+      "committed": 0.403,
+      "correct_commit": 0.9646,
+      "mean_width": 1.4198
+    },
+    {
+      "policy": "conformal levels",
+      "alpha": 0.1,
+      "quantile": 0.661,
+      "coverage": 0.95,
+      "concept_coverage": 0.9012,
+      "committed": 0.533,
+      "correct_commit": 0.9442,
+      "mean_width": 1.2147
+    },
+    {
+      "policy": "conformal levels",
+      "alpha": 0.2,
+      "quantile": 0.5851,
+      "coverage": 0.897,
+      "concept_coverage": 0.8095,
+      "committed": 0.7202,
+      "correct_commit": 0.8896,
+      "mean_width": 0.9848
+    },
+    {
+      "policy": "threshold 0.5",
+      "alpha": null,
+      "quantile": 0.5,
+      "coverage": 0.7883,
+      "concept_coverage": 0.7883,
+      "committed": 1.0,
+      "correct_commit": 0.7883,
+      "mean_width": 0.0
+    }
+  ],
+  "ablation": {
+    "candidates": 120,
+    "claims": 498,
+    "tested_evidence": 246,
+    "load_bearing": 27,
+    "redundant": 219,
+    "status_changing": 27,
+    "fragile_verdicts": 27,
+    "single_points": 27,
+    "unchanged_verdicts": 498,
+    "deterministic": 498
+  },
+  "robust_active": [
+    {
+      "world": "declared",
+      "policy": "fixed",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 5.1151,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.335,
+      "map_near_rate": 0.5731,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.0,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "declared",
+      "policy": "active_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 4.4471,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.4188,
+      "map_near_rate": 0.7156,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.6619,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "declared",
+      "policy": "robust_cost_aware_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 4.9691,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.3625,
+      "map_near_rate": 0.6581,
+      "project_coverage": 1.0,
+      "mean_questions": 4.885,
+      "mean_cost": 6.1825,
+      "stopped_early": 0.565
+    },
+    {
+      "world": "lenient",
+      "policy": "fixed",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 5.1377,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.3506,
+      "map_near_rate": 0.6112,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.0,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "lenient",
+      "policy": "active_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 4.5096,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.395,
+      "map_near_rate": 0.7275,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.6544,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "lenient",
+      "policy": "robust_cost_aware_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 5.0094,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.3987,
+      "map_near_rate": 0.6837,
+      "project_coverage": 1.0,
+      "mean_questions": 4.6575,
+      "mean_cost": 5.9013,
+      "stopped_early": 0.64
+    },
+    {
+      "world": "strict",
+      "policy": "fixed",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 5.0851,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.3231,
+      "map_near_rate": 0.535,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.0,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "strict",
+      "policy": "active_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 4.4155,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.3912,
+      "map_near_rate": 0.6763,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.6481,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "strict",
+      "policy": "robust_cost_aware_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 5.0068,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.3825,
+      "map_near_rate": 0.6494,
+      "project_coverage": 1.0,
+      "mean_questions": 4.96,
+      "mean_cost": 6.2713,
+      "stopped_early": 0.575
+    },
+    {
+      "world": "uniform_noise",
+      "policy": "fixed",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 5.1801,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.1756,
+      "map_near_rate": 0.4725,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.0,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "uniform_noise",
+      "policy": "active_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 4.5617,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.2013,
+      "map_near_rate": 0.53,
+      "project_coverage": 1.0,
+      "mean_questions": 6.0,
+      "mean_cost": 7.5975,
+      "stopped_early": 0.0
+    },
+    {
+      "world": "uniform_noise",
+      "policy": "robust_cost_aware_eig",
+      "trials": 400,
+      "steps": 6,
+      "mean_entropy": 5.1947,
+      "prior_entropy": 6.4378,
+      "map_exact_rate": 0.1925,
+      "map_near_rate": 0.5069,
+      "project_coverage": 1.0,
+      "mean_questions": 5.4825,
+      "mean_cost": 6.8681,
+      "stopped_early": 0.3475
+    }
+  ]
 }

@@ -16,9 +16,21 @@ if __package__ in (None, ""):
     # file by path: the project root must be importable before `app.engine`.
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.engine import (
+    ablation,
+    certificates,
+    conformal,
+    counterfactual,
+    llm,
+    planner,
+    report_proof,
+    robust_active,
+    scoring,
+    security,
+    verify,
+)
 from app.engine import active as active_mod
 from app.engine import build as build_mod
-from app.engine import certificates, conformal, counterfactual, llm, planner, scoring, security, verify
 from app.engine import probes as probe_mod
 from app.engine import resume as resume_mod
 from app.engine.repo import RepoFacts
@@ -76,9 +88,12 @@ class Interviewer:
         self.follow_used: set[tuple[str, str]] = set()
         # Per-task counts of model reader use, for the declared heuristics.
         self.model_usage: dict[str, dict] = {}
-        # Research methods, each opt-in except the additive PCV certificates.
+        # Research methods, each opt-in except the additive proof certificates.
         self.active: active_mod.ActiveSelector | None = None
+        self.robust: robust_active.RobustActiveSelector | None = None
         self.counterfactual_count = 0
+        self.ablation_fragile = 0
+        self.ablation_probes = 0
         self.grounded_statuses: list[str] = []
 
     def _note_model(self, task: str, status: str) -> None:
@@ -357,13 +372,22 @@ class Interviewer:
                 probes = probe_mod.build_claim_probes(
                     project, self.requirements, self.role, self.resume.name
                 )
+            build = self.build_facts.get(facts.name) if facts is not None and facts.name else None
+            verdicts = verify.verify_project(facts, project, self.resume.name, build)
+            if _flag(ablation.ENV_FLAG) and facts is not None:
+                # Evidence-necessity ablation: every cited item is removed in
+                # memory and the claim checks are re-run. Fragile verdicts
+                # become targeted probes in this project's probe list.
+                for verdict in verdicts:
+                    verdict.ablation = ablation.analyze_verdict(facts, verdict, self.resume.name, build)
+                    if verdict.ablation.get("fragile"):
+                        self.ablation_fragile += 1
+                synthesized_ablation = ablation.build_ablation_probes(project, verdicts, facts, limit=2)
+                if synthesized_ablation:
+                    probes = probes + synthesized_ablation
+                    self.ablation_probes += len(synthesized_ablation)
             self.contexts.append(planner.ProjectContext(project=project, repo=facts, probes=probes))
-            self.verdicts[project.name] = verify.verify_project(
-                facts,
-                project,
-                self.resume.name,
-                self.build_facts.get(facts.name) if facts is not None else None,
-            )
+            self.verdicts[project.name] = verdicts
             self.history[project.name] = verify.history_checks(facts, self.resume.name) if facts else []
             self.injections[project.name] = security.scan(facts) if facts is not None else []
 
@@ -412,9 +436,15 @@ class Interviewer:
         extras = self.project_probes + self.experience_probes + self.item_probes
         self.queue = planner.order_questions(self.contexts, extras=extras)
         self.index = 0
+        project_names = [context.project.name for context in self.contexts]
+        self.robust = (
+            robust_active.RobustActiveSelector(self.queue, project_names)
+            if _flag(robust_active.ENV_FLAG)
+            else None
+        )
         self.active = (
-            active_mod.ActiveSelector(self.queue, [context.project.name for context in self.contexts])
-            if _flag("INTERVIEW_ACTIVE")
+            active_mod.ActiveSelector(self.queue, project_names)
+            if _flag("INTERVIEW_ACTIVE") and self.robust is None
             else None
         )
 
@@ -500,27 +530,47 @@ class Interviewer:
 
     def _methods_summary(self) -> dict:
         gate = conformal.load_gate() if _flag("INTERVIEW_GROUNDED_READER") else None
+        levels = conformal.load_level_calibration() if _flag("INTERVIEW_GROUNDED_READER") else None
+        selector = self.robust or self.active
+        if self.robust is not None:
+            selection_method = robust_active.METHOD
+        elif self.active is not None:
+            selection_method = "expected_information_gain"
+        else:
+            selection_method = "fixed_script"
         return {
             "pcv": True,
-            "certificates": "proof-carrying verification for every claim verdict",
+            "certificates": "proof-carrying verification for every claim verdict, project verdict, overall verdict and ranking order",
             "counterfactual": {
                 "enabled": counterfactual.enabled(),
                 "probes": self.counterfactual_count,
             },
+            "ablation": {
+                "enabled": _flag(ablation.ENV_FLAG),
+                "fragile_verdicts": self.ablation_fragile,
+                "probes": self.ablation_probes,
+            },
+            "report_proof": {
+                "enabled": True,
+                "method": "whole-report proof chain with offline verifier",
+            },
             "active_selection": {
-                "enabled": self.active is not None,
-                "method": "expected_information_gain" if self.active is not None else "fixed_script",
+                "enabled": selector is not None,
+                "method": selection_method,
+                "cost_aware": self.robust is not None,
             },
             "grounded_reader": {
                 "enabled": _flag("INTERVIEW_GROUNDED_READER"),
                 "gate": gate.to_dict() if gate is not None else None,
+                "level_calibration": levels.to_dict() if levels is not None else None,
                 "statuses": list(self.grounded_statuses),
             },
         }
 
     # ---------------------------------------------------------------- suggest
     def suggest(self):
-        if self.active is not None:
+        selector = self.robust or self.active
+        if selector is not None:
             if len(self.turns) >= MAX_QUESTIONS:
                 return {
                     "question": None,
@@ -528,8 +578,18 @@ class Interviewer:
                 }
             probe = self._adaptive_probe()
             if probe is None:
-                probe = self.active.choose()
+                probe = selector.choose()
             if probe is None:
+                if (
+                    self.robust is not None
+                    and self.robust.stopped
+                    and self.robust.stop_reason not in ("", "no_probes")
+                ):
+                    return {
+                        "question": None,
+                        "reason": "Stopped early by the cost-aware planner: %s."
+                        % self.robust.stop_reason,
+                    }
                 return {
                     "question": None,
                     "reason": "The plan is covered: every planned area for this candidate has been asked.",
@@ -670,20 +730,43 @@ class Interviewer:
         # reply is discarded and the keyword matcher below is used instead.
         # With the grounded reader enabled, the model may only select option
         # ids, and a fitted conformal gate can abstain back to the keyword path.
+        reader_status = None
         if _flag("INTERVIEW_GROUNDED_READER"):
             gate = conformal.load_gate()
-            result = llm.judge_answer_options(probe.question, answer_text, probe.rubric, gate=gate)
+            level_calibration = conformal.load_level_calibration()
+            level_spec = None
+            if level_calibration is not None:
+                groups = probe.rubric or (tuple(scoring.AREA_FALLBACK.get(probe.area, ())),)
+                level_spec = {
+                    "level": probe.level,
+                    "group_labels": [str(group[0]) for group in groups if group and isinstance(group[0], str)],
+                }
+            result = llm.judge_answer_options(
+                probe.question,
+                answer_text,
+                probe.rubric,
+                gate=gate,
+                level_calibration=level_calibration,
+                level_spec=level_spec,
+            )
             self.grounded_statuses.append(result.status)
+            reader_status = result.status
         else:
             result = llm.judge_answer(probe.question, answer_text, probe.rubric)
         self._note_model("judge_answer", result.status)
         stated = result.payload["stated"] if result.used else None
         turn = scoring.assess(probe, answer_text, repo, probe.question, number, stated=stated)
         self.turns.append(turn)
-        if self.active is not None:
-            self.active.observe(probe, active_mod.outcome_for(turn.level, probe.level))
+        outcome = active_mod.outcome_for(turn.level, probe.level)
+        if self.robust is not None:
+            self.robust.observe(probe, outcome)
+        elif self.active is not None:
+            self.active.observe(probe, outcome)
         self.pending = None
-        return {"assessment": turn.assessment, "follow_up": turn.follow_up, "evidence": turn.evidence}
+        reply = {"assessment": turn.assessment, "follow_up": turn.follow_up, "evidence": turn.evidence}
+        if reader_status is not None:
+            reply["reader"] = reader_status
+        return reply
 
     # ------------------------------------------------------------------ notes
     def notes(self):
@@ -807,8 +890,14 @@ class Interviewer:
         all_certificates = [
             cert for items in certificates_by_project.values() for cert in items
         ]
-
-        return {
+        planner_snapshot = None
+        if self.robust is not None:
+            planner_snapshot = self.robust.snapshot()
+        elif self.active is not None:
+            planner_snapshot = self.active.snapshot()
+        answers_graded = sum(1 for turn in self.turns if turn.level is not None)
+        ablation_summary = ablation.summarize(self.verdicts)
+        payload = {
             "verdict": verdict,
             "evidence": evidence,
             "summary": _one_line(summary),
@@ -830,11 +919,20 @@ class Interviewer:
                 "repositories": self.ingest.get("repositories", {}),
                 "warnings": self.ingest_warnings,
             },
+            "answers_graded": answers_graded,
             "certificates": certificates_by_project,
             "certificate_summary": certificates.summary(all_certificates),
-            "planner": self.active.snapshot() if self.active is not None else None,
+            "ablation_summary": ablation_summary,
+            "planner": planner_snapshot,
             "methods": self._methods_summary(),
         }
+        # Whole-report proof chain: claim certificates decide project
+        # verdicts, project verdicts decide the overall verdict, and the
+        # certificate digest binds the skills and job-fit summary that the
+        # ranking key reads. verify_report re-derives all of it offline.
+        payload["report_certificate"] = report_proof.certify_report(payload)
+        payload["report_certificate_summary"] = report_proof.summary(payload)
+        return payload
 
     def _summary(self, verdict, project_reports, skills, job_fit) -> str:
         parts = ["Verdict: %s." % verdict]
@@ -867,7 +965,8 @@ class Interviewer:
             "ranking": [
                 {"candidate": entry["candidate"], "reason": _one_line(scoring.ranking_reason(entry["report"]))}
                 for entry in ordered
-            ]
+            ],
+            "certificate": report_proof.certify_ranking(ordered),
         }
 
     # ------------------------------------------------------------------ brief

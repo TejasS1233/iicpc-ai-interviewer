@@ -60,19 +60,27 @@ def normalize(weights: dict[int, float]) -> dict[int, float]:
     return {key: value / total for key, value in weights.items()}
 
 
-def response_distribution(theta: int, level: int) -> dict[str, float]:
-    """P(outcome | theta, probe level). Monotone in theta and in level."""
+def response_distribution(
+    theta: int, level: int, params: dict[str, float] | None = None
+) -> dict[str, float]:
+    """P(outcome | theta, probe level). Monotone in theta and in level.
+
+    ``params`` defaults to the declared ``RESPONSE`` so every existing caller
+    is unchanged. Alternative parameter sets are used by the robust selector to
+    score a probe under several plausible response models.
+    """
+    values = RESPONSE if params is None else params
     level = max(1, min(4, int(level)))
     theta = max(0, min(4, int(theta)))
     if theta >= level:
-        met = RESPONSE["meet"]
-        partial = RESPONSE["meet_partial"] if level > 1 else 0.0
+        met = values["meet"]
+        partial = values["meet_partial"] if level > 1 else 0.0
     elif theta == level - 1 and level > 1:
-        met = RESPONSE["near_meet"]
-        partial = RESPONSE["near_partial"]
+        met = values["near_meet"]
+        partial = values["near_partial"]
     else:
         met = 0.0
-        partial = RESPONSE["far_partial"] if level > 1 else 0.0
+        partial = values["far_partial"] if level > 1 else 0.0
     return {"met": met, "partial": partial, "fail": max(0.0, 1.0 - met - partial)}
 
 

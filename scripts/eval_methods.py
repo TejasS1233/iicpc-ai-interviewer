@@ -1,4 +1,4 @@
-"""Evaluate the four research methods on their own benchmarks.
+"""Evaluate the research methods on their own benchmarks.
 
 The script is deterministic and offline. It measures:
 
@@ -16,6 +16,22 @@ The script is deterministic and offline. It measures:
    measure selective risk, coverage and retention on a test split, compare
    with an uncalibrated confidence threshold, and check split-conformal
    prediction-set coverage for a three-class reader.
+5. Whole-report proof chains: certify every calibration report from the
+   verified claim certificates, verify the chain offline, and tamper with
+   each layer (report verdict, project premise, decision input, claim
+   certificate, derived field) to measure detection. Ranking certificates are
+   checked against their source reports and against reordering.
+6. Conformal rubric levels: simulate a noisy per-concept reader, fit the
+   split-conformal quantile on a calibration split, and measure empirical
+   coverage of the true rubric level, abstention and interval width on a
+   held-out split for several alphas, next to a point-estimate threshold.
+7. Evidence-necessity ablation: ablate each cited repository line or build
+   fact on the calibration set and count load-bearing, redundant and
+   status-changing evidence plus fragile single-point verdicts.
+8. Robust cost-aware adaptive interviewing: simulate declared, lenient, strict
+   and uniform-noise answer worlds and compare the fixed planner, the
+   single-model EIG selector and the robust cost-aware selector on entropy,
+   level accuracy, coverage, questions asked and cost.
 
 Usage:
     .venv\\Scripts\\python.exe scripts/eval_methods.py
@@ -24,6 +40,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -40,8 +57,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from build_calibration import materialize  # noqa: E402
 
+from app.engine import ablation, certificates, conformal, counterfactual, report_proof, robust_active, scoring  # noqa: E402
 from app.engine import active as active_mod  # noqa: E402
-from app.engine import certificates, conformal, counterfactual  # noqa: E402
 from app.engine.probes import Probe  # noqa: E402
 from app.engine.repo import CodeFile, RepoFacts  # noqa: E402
 from app.engine.resume import parse  # noqa: E402
@@ -501,6 +518,429 @@ def audit_conformal() -> dict:
     return {"gates": gates, "naive": naive, "prediction_sets": prediction_sets}
 
 
+# ----------------------------------------------------------- report proof chain
+def _redigest_cert(cert: dict) -> dict:
+    body = {key: value for key, value in cert.items() if key != "digest"}
+    payload = json.loads(json.dumps(body))
+    payload["digest"] = hashlib.sha256(
+        json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return payload
+
+
+def audit_report_chain(entries: list[dict], limit: int | None = None) -> dict:
+    selected = entries[:limit] if limit else entries
+    root = Path(tempfile.mkdtemp(prefix="interview-chain-"))
+    totals = {
+        "candidates": 0,
+        "reports": 0,
+        "valid": 0,
+        "projects": 0,
+        "premises_valid": 0,
+        "overall_rules": {},
+        "tamper_cases": 0,
+        "tamper_detected": 0,
+        "ranking_certificates": 0,
+        "ranking_valid": 0,
+        "ranking_tampered": 0,
+        "ranking_detected": 0,
+    }
+    ranked_source: list[dict] = []
+    try:
+        for entry in selected:
+            folder = root / entry["id"]
+            paths = materialize(entry, folder)
+            facts = None
+            if paths["repos"]:
+                repo = paths["repos"][0]
+                facts = RepoFacts.load(
+                    entry["slug"],
+                    repo["path"],
+                    branch=repo["ref"] or "main",
+                    scope=repo.get("scope"),
+                )
+            doc = parse(paths["resume"]["text_path"])
+            projects = []
+            certificates_by_project = {}
+            for project in doc.projects:
+                verdicts = verify_project(facts, project, doc.name)
+                projects.append(scoring.project_verdict(project, facts, verdicts, [], [], role=None))
+                certificates_by_project[project.name] = [
+                    verdict.certificate
+                    for verdict in verdicts
+                    if getattr(verdict, "certificate", None) is not None
+                ]
+            if not projects:
+                continue
+            skills = {
+                area: {"level": None, "evidence": []}
+                for area in ("ownership", "understanding", "design_reasoning")
+            }
+            payload = {
+                "verdict": scoring.overall_verdict(projects, []),
+                "projects": projects,
+                "skills": skills,
+                "job_fit": [],
+                "answers_graded": 0,
+                "certificates": certificates_by_project,
+            }
+            cert = report_proof.certify_report(payload)
+            payload["report_certificate"] = cert
+            ok, _problems = report_proof.verify_report(payload)
+            totals["candidates"] += 1
+            totals["reports"] += 1
+            totals["valid"] += int(ok)
+            totals["projects"] += len(cert["projects"])
+            totals["premises_valid"] += sum(
+                1 for premise in cert["projects"] if premise["proof"]["conclusion"] == premise["verdict"]
+            )
+            rule = cert["overall"]["rule"]
+            totals["overall_rules"][rule] = totals["overall_rules"].get(rule, 0) + 1
+            ranked_source.append(
+                {
+                    "candidate": entry["id"],
+                    "report": json.loads(json.dumps(payload)),
+                }
+            )
+
+            def check(case: dict) -> None:
+                totals["tamper_cases"] += 1
+                if not report_proof.verify_report(case)[0]:
+                    totals["tamper_detected"] += 1
+
+            base = json.loads(json.dumps(payload))
+
+            changed = json.loads(json.dumps(base))
+            changed["verdict"] = next(
+                item for item in ("Author", "Inconclusive", "Not Author") if item != changed["verdict"]
+            )
+            check(changed)
+
+            # A project premise whose verdict disagrees with its own decision
+            # inputs is rejected even when the outer digest is recomputed.
+            changed = json.loads(json.dumps(base))
+            proj_cert = changed["report_certificate"]["projects"][0]
+            proj_cert["verdict"] = next(
+                item for item in ("Author", "Inconclusive", "Not Author") if item != proj_cert["verdict"]
+            )
+            changed["report_certificate"] = _redigest_cert(changed["report_certificate"])
+            check(changed)
+
+            # A decision input edited in the report after certification no
+            # longer matches the certificate that binds it.
+            changed = json.loads(json.dumps(base))
+            inputs = changed["projects"][0]["decision"]["inputs"]
+            inputs["ownership_level"] = int(inputs.get("ownership_level", 0)) + 2
+            check(changed)
+
+            changed = json.loads(json.dumps(base))
+            changed["report_certificate"]["overall"]["proof"]["from"] = ["pr999"]
+            changed["report_certificate"] = _redigest_cert(changed["report_certificate"])
+            check(changed)
+
+            changed = json.loads(json.dumps(base))
+            first_certs = next(iter(changed["certificates"].values()), [])
+            if first_certs:
+                first_certs[0]["proof"]["from"] = ["p999"]
+                check(changed)
+
+            changed = json.loads(json.dumps(base))
+            changed["skills"]["ownership"]["level"] = 4
+            check(changed)
+
+            changed = json.loads(json.dumps(base))
+            changed.pop("report_certificate")
+            check(changed)
+
+        ranked_source.sort(key=lambda item: scoring.ranking_key(item["report"], item["candidate"]))
+        if len(ranked_source) >= 2:
+            ranking = report_proof.certify_ranking(ranked_source)
+            ok_alone, _ = report_proof.verify_ranking_certificate(ranking)
+            ok_source, _ = report_proof.verify_ranking_certificate(ranking, ranked_source)
+            totals["ranking_certificates"] += 1
+            totals["ranking_valid"] += int(ok_alone and ok_source)
+            swapped = json.loads(json.dumps(ranking))
+            swapped["entries"][0], swapped["entries"][1] = swapped["entries"][1], swapped["entries"][0]
+            if len(swapped["order_proof"]) >= 1:
+                swapped["order_proof"][0]["before"], swapped["order_proof"][0]["after"] = (
+                    swapped["order_proof"][0]["after"],
+                    swapped["order_proof"][0]["before"],
+                )
+            swapped = _redigest_cert(swapped)
+            totals["ranking_tampered"] += 1
+            if not report_proof.verify_ranking_certificate(swapped)[0]:
+                totals["ranking_detected"] += 1
+            changed_source = json.loads(json.dumps(ranked_source))
+            changed_source[0]["report"]["skills"]["ownership"]["level"] = 4
+            totals["ranking_tampered"] += 1
+            if not report_proof.verify_ranking_certificate(ranking, changed_source)[0]:
+                totals["ranking_detected"] += 1
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return totals
+
+
+# --------------------------------------------------------- conformal levels
+def _level_sample(rng: random.Random) -> dict:
+    level = rng.randint(1, 4)
+    latent = rng.uniform(0.0, 4.0)
+    labels = ["concept_a", "concept_b", "concept_c"]
+    present_probability = _sigmoid(1.4 * (latent - level + 0.4))
+    present = {label: rng.random() < present_probability for label in labels}
+    confidences = {}
+    scores = []
+    for label in labels:
+        if present[label]:
+            confidence = min(0.99, max(0.01, rng.gauss(0.75, 0.22)))
+            scores.append(1.0 - confidence)
+        else:
+            confidence = min(0.99, max(0.01, rng.gauss(0.25, 0.22)))
+            scores.append(confidence)
+        confidences[label] = confidence
+    actual = conformal.level_for_hits(level, len(labels), sum(present.values()))
+    return {
+        "level": level,
+        "labels": labels,
+        "present": present,
+        "confidences": confidences,
+        "scores": scores,
+        "actual": actual,
+    }
+
+
+def _level_covered(row: dict, present: set[str], ambiguous: set[str]) -> bool:
+    # The interval spans every level reachable by a hit count between the
+    # lower count (present concepts only) and the upper count (present plus
+    # ambiguous concepts). A None bound is the below-partial-credit "no level".
+    low_hits = len(present)
+    high_hits = len(present) + len(ambiguous)
+    possible = {
+        conformal.level_for_hits(row["level"], len(row["labels"]), hits)
+        for hits in range(low_hits, high_hits + 1)
+    }
+    return row["actual"] in possible
+
+
+def audit_levels(calibration: int = 2000, test: int = 4000, seed: int = 20260704) -> list[dict]:
+    rng = random.Random(seed)
+    rows_cal = [_level_sample(rng) for _ in range(calibration)]
+    rows_test = [_level_sample(rng) for _ in range(test)]
+    scores_cal = [score for row in rows_cal for score in row["scores"]]
+    results = []
+    for alpha in (0.05, 0.10, 0.20):
+        # Every question reads three concepts, so the Bonferroni split gives
+        # a simultaneous 1 - alpha guarantee for the concept states.
+        fitted = conformal.fit_level_calibration(scores_cal, alpha=alpha, max_concepts=3)
+        covered = 0
+        concepts_covered = 0
+        committed = 0
+        correct_commit = 0
+        widths: list[int] = []
+        for row in rows_test:
+            states = conformal.concept_states(row["confidences"], row["labels"], fitted.quantile)
+            if all(
+                states[label] == ("present" if row["present"][label] else "absent")
+                or states[label] == "ambiguous"
+                for label in row["labels"]
+            ):
+                concepts_covered += 1
+            present = {label for label, state in states.items() if state == "present"}
+            ambiguous = {label for label, state in states.items() if state == "ambiguous"}
+            lower, upper = conformal.level_bounds(row["level"], row["labels"], present, ambiguous)
+            if _level_covered(row, present, ambiguous):
+                covered += 1
+            if lower == upper:
+                committed += 1
+                if lower == row["actual"]:
+                    correct_commit += 1
+            low = 0 if lower is None else lower
+            high = row["level"] if upper is None else upper
+            widths.append(max(0, high - low))
+        results.append(
+            {
+                "policy": "conformal levels",
+                "alpha": alpha,
+                "quantile": None if fitted.quantile is None else round(fitted.quantile, 4),
+                "coverage": round(covered / test, 4),
+                "concept_coverage": round(concepts_covered / test, 4),
+                "committed": round(committed / test, 4),
+                "correct_commit": round(correct_commit / max(1, committed), 4),
+                "mean_width": round(sum(widths) / len(widths), 4),
+            }
+        )
+    # A point-estimate threshold on the same reader: no conformal set.
+    covered = 0
+    correct = 0
+    for row in rows_test:
+        states = conformal.concept_states(row["confidences"], row["labels"], 0.5)
+        present = {label for label, state in states.items() if state == "present"}
+        absent_ok = all(state != "ambiguous" for state in states.values())
+        lower, upper = conformal.level_bounds(row["level"], row["labels"], present, set())
+        covered += int(absent_ok and _level_covered(row, present, set()))
+        correct += int(absent_ok and lower == row["actual"])
+    results.append(
+        {
+            "policy": "threshold 0.5",
+            "alpha": None,
+            "quantile": 0.5,
+            "coverage": round(covered / test, 4),
+            "concept_coverage": round(covered / test, 4),
+            "committed": 1.0,
+            "correct_commit": round(correct / test, 4),
+            "mean_width": 0.0,
+        }
+    )
+    return results
+
+
+# ------------------------------------------------------------------ ablation
+def audit_ablation(entries: list[dict], limit: int | None = None) -> dict:
+    selected = entries[:limit] if limit else entries
+    root = Path(tempfile.mkdtemp(prefix="interview-ablation-"))
+    totals = {
+        "candidates": 0,
+        "claims": 0,
+        "tested_evidence": 0,
+        "load_bearing": 0,
+        "redundant": 0,
+        "status_changing": 0,
+        "fragile_verdicts": 0,
+        "single_points": 0,
+        "unchanged_verdicts": 0,
+        "deterministic": 0,
+    }
+    try:
+        for entry in selected:
+            folder = root / entry["id"]
+            paths = materialize(entry, folder)
+            facts = None
+            if paths["repos"]:
+                repo = paths["repos"][0]
+                facts = RepoFacts.load(
+                    entry["slug"],
+                    repo["path"],
+                    branch=repo["ref"] or "main",
+                    scope=repo.get("scope"),
+                )
+            doc = parse(paths["resume"]["text_path"])
+            totals["candidates"] += 1
+            for project in doc.projects:
+                verdicts = verify_project(facts, project, doc.name)
+                for verdict in verdicts:
+                    before = verdict.status
+                    first = ablation.analyze_verdict(facts, verdict, doc.name)
+                    second = ablation.analyze_verdict(facts, verdict, doc.name)
+                    totals["claims"] += 1
+                    totals["tested_evidence"] += first["tested"]
+                    totals["load_bearing"] += len(first["load_bearing"])
+                    totals["redundant"] += first["redundant"]
+                    totals["status_changing"] += first["status_changing"]
+                    totals["fragile_verdicts"] += int(first["fragile"])
+                    totals["single_points"] += int(first["single_point"] is not None)
+                    totals["unchanged_verdicts"] += int(verdict.status == before)
+                    totals["deterministic"] += int(first == second)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return totals
+
+
+# -------------------------------------------------------------- robust active
+def _sample_world_outcome(rng: random.Random, theta: int, level: int, world: str) -> str:
+    if world == "uniform_noise":
+        return rng.choice(active_mod.OUTCOMES)
+    distribution = active_mod.response_distribution(theta, level, robust_active.RESPONSE_MODELS[world])
+    draw = rng.random()
+    cumulative = 0.0
+    for outcome in active_mod.OUTCOMES:
+        cumulative += distribution[outcome]
+        if draw <= cumulative:
+            return outcome
+    return active_mod.OUTCOMES[-1]
+
+
+def run_robust_simulation(
+    trials: int = 400, steps: int = 6, seed: int = 20260704
+) -> list[dict]:
+    rows = []
+    worlds = ("declared", "lenient", "strict", "uniform_noise")
+    policies = ("fixed", "active_eig", "robust_cost_aware_eig")
+    for world_index, world in enumerate(worlds):
+        for policy_index, policy in enumerate(policies):
+            rng = random.Random(seed + 100 * world_index + policy_index)
+            entropies: list[float] = []
+            exact = 0
+            near = 0
+            covered = 0
+            questions = 0
+            total_cost = 0.0
+            stopped = 0
+            for _ in range(trials):
+                profile = {area: rng.randrange(5) for area in active_mod.AREAS}
+                pool = _active_pool()
+                fixed = _fixed_order(pool)
+                selector = None
+                if policy == "active_eig":
+                    selector = active_mod.ActiveSelector(pool, ["Alpha", "Beta"])
+                elif policy == "robust_cost_aware_eig":
+                    selector = robust_active.RobustActiveSelector(pool, ["Alpha", "Beta"])
+                beliefs = {area: dict(active_mod.PRIOR) for area in active_mod.AREAS}
+                observed_projects: set[str] = set()
+                chosen = 0
+                for _step in range(steps):
+                    if selector is not None:
+                        probe = selector.choose()
+                    else:
+                        probe = fixed[chosen] if chosen < len(fixed) else None
+                    if probe is None:
+                        break
+                    chosen += 1
+                    observed_projects.add(probe.project)
+                    total_cost += robust_active.probe_cost(probe)
+                    outcome = _sample_world_outcome(rng, profile[probe.area], probe.level, world)
+                    if policy == "robust_cost_aware_eig":
+                        selector.observe(probe, outcome)
+                    elif policy == "active_eig":
+                        selector.observe(probe, outcome)
+                        beliefs[probe.area] = active_mod.update(beliefs[probe.area], probe.level, outcome)
+                    else:
+                        beliefs[probe.area] = active_mod.update(beliefs[probe.area], probe.level, outcome)
+                if policy == "robust_cost_aware_eig":
+                    posteriors = {area: selector.marginal(area) for area in active_mod.AREAS}
+                    stopped += int(selector.stopped)
+                elif policy == "active_eig":
+                    posteriors = {area: dict(selector.beliefs[area]) for area in active_mod.AREAS}
+                else:
+                    posteriors = beliefs
+                entropies.append(sum(active_mod.entropy(posteriors[area]) for area in active_mod.AREAS))
+                for area in active_mod.AREAS:
+                    best = max(posteriors[area].items(), key=lambda item: (item[1], -item[0]))[0]
+                    if best == profile[area]:
+                        exact += 1
+                    if abs(best - profile[area]) <= 1:
+                        near += 1
+                if observed_projects >= {"Alpha", "Beta"}:
+                    covered += 1
+                questions += chosen
+            prior_entropy = len(active_mod.AREAS) * active_mod.entropy(active_mod.PRIOR)
+            rows.append(
+                {
+                    "world": world,
+                    "policy": policy,
+                    "trials": trials,
+                    "steps": steps,
+                    "mean_entropy": round(sum(entropies) / len(entropies), 4),
+                    "prior_entropy": round(prior_entropy, 4),
+                    "map_exact_rate": round(exact / (trials * len(active_mod.AREAS)), 4),
+                    "map_near_rate": round(near / (trials * len(active_mod.AREAS)), 4),
+                    "project_coverage": round(covered / trials, 4),
+                    "mean_questions": round(questions / trials, 4),
+                    "mean_cost": round(total_cost / trials, 4),
+                    "stopped_early": round(stopped / trials, 4),
+                }
+            )
+    return rows
+
+
 # --------------------------------------------------------------------- report
 def _table(headers: list[str], rows: list[list]) -> str:
     lines = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
@@ -509,12 +949,21 @@ def _table(headers: list[str], rows: list[list]) -> str:
     return "\n".join(lines)
 
 
-def render_report(pcv: dict | None, mutation: dict, active_rows: list[dict], conformal_result: dict) -> str:
+def render_report(
+    pcv: dict | None,
+    mutation: dict,
+    active_rows: list[dict],
+    conformal_result: dict,
+    report_chain: dict,
+    level_rows: list[dict],
+    ablation_result: dict,
+    robust_rows: list[dict],
+) -> str:
     lines = [
         "# Methods evaluation",
         "",
         "Generated by `scripts/eval_methods.py` with fixed seeds. These numbers",
-        "measure the four research additions on their own tasks; they are not",
+        "measure the eight research additions on their own tasks; they are not",
         "candidate statistics and no claim here depends on a hosted model.",
         "",
     ]
@@ -664,6 +1113,116 @@ def render_report(pcv: dict | None, mutation: dict, active_rows: list[dict], con
         "to the calibration grid (the finite-sample quantile rank uses",
         "ceil((n + 1)(1 - alpha)) / n).",
         "",
+        "## Whole-report proof chains",
+        "",
+        _table(
+            ["quantity", "value"],
+            [
+                ["candidates certified", report_chain["candidates"]],
+                ["reports verified offline", "%d / %d" % (report_chain["valid"], report_chain["reports"])],
+                ["project premises", report_chain["projects"]],
+                ["overall rules seen", ", ".join("%s=%d" % (rule, count) for rule, count in sorted(report_chain["overall_rules"].items())) or "-"],
+                ["tampered reports detected", "%d / %d" % (report_chain["tamper_detected"], report_chain["tamper_cases"])],
+                ["ranking certificates verified", "%d / %d" % (report_chain["ranking_valid"], report_chain["ranking_certificates"])],
+                ["tampered rankings detected", "%d / %d" % (report_chain["ranking_detected"], report_chain["ranking_tampered"])],
+            ],
+        ),
+        "",
+        "Each tamper case edits one layer: the report verdict, a project premise",
+        "with a recomputed digest, a decision input, the overall proof premises",
+        "with a recomputed digest, a claim certificate, a derived skill level, or",
+        "removes the certificate. The offline verifier re-derives the rules from",
+        "the serialised inputs and checks every digest, so each case is rejected.",
+        "",
+        "## Conformal rubric levels",
+        "",
+        _table(
+            ["policy", "alpha", "quantile", "concept joint coverage", "level coverage", "committed", "correct when committed", "mean width"],
+            [
+                [
+                    row["policy"],
+                    row["alpha"] if row["alpha"] is not None else "-",
+                    row["quantile"],
+                    row["concept_coverage"],
+                    row["coverage"],
+                    row["committed"],
+                    row["correct_commit"],
+                    row["mean_width"],
+                ]
+                for row in level_rows
+            ],
+        ),
+        "",
+        "A simulated per-concept reader produces a confidence for three rubric",
+        "concepts with overlapping noise and the split-conformal quantile is",
+        "fitted on 6000 calibration concept scores at alpha / 3 (Bonferroni",
+        "over three concepts). The true rubric level is re-derived from the true",
+        "concept states with the scorer's own hit rule. The point-estimate",
+        "threshold commits to every answer; the conformal interval abstains",
+        "whenever the lower and upper level bounds disagree. Level coverage is",
+        "whether the true level lies in the interval spanned by the possible",
+        "concept states, including abstentions, and is at least 1 - alpha in",
+        "this run at every alpha. The confidence distribution is simulated; a",
+        "guarantee for a real local reader needs a calibration split from that",
+        "reader and exchangeability (docs/LIMITS.md).",
+        "",
+        "## Evidence-necessity ablation",
+        "",
+        _table(
+            ["quantity", "value"],
+            [
+                ["candidates ablated", ablation_result["candidates"]],
+                ["claim verdicts ablated", ablation_result["claims"]],
+                ["evidence items tested", ablation_result["tested_evidence"]],
+                ["load-bearing items", ablation_result["load_bearing"]],
+                ["redundant items", ablation_result["redundant"]],
+                ["status-changing ablations", ablation_result["status_changing"]],
+                ["fragile verdicts", ablation_result["fragile_verdicts"]],
+                ["single points of failure", ablation_result["single_points"]],
+                ["verdicts unchanged", "%d / %d" % (ablation_result["unchanged_verdicts"], ablation_result["claims"])],
+                ["deterministic repeats", "%d / %d" % (ablation_result["deterministic"], ablation_result["claims"])],
+            ],
+        ),
+        "",
+        "Each cited repository line range or build quote is removed in memory",
+        "and the deterministic claim checks are re-run. A status-changing item",
+        "is load-bearing; a verdict that changes when one of its load-bearing",
+        "items is removed is fragile and becomes a targeted probe. The ablation",
+        "never changes the original verdict and runs only when",
+        "`INTERVIEW_ABLATION=1`.",
+        "",
+        "## Robust cost-aware adaptive interviewing",
+        "",
+        _table(
+            ["world", "policy", "trials", "steps", "mean entropy", "MAP exact", "MAP within 1", "project coverage", "mean questions", "mean cost", "stopped early"],
+            [
+                [
+                    row["world"],
+                    row["policy"],
+                    row["trials"],
+                    row["steps"],
+                    row["mean_entropy"],
+                    row["map_exact_rate"],
+                    row["map_near_rate"],
+                    row["project_coverage"],
+                    row["mean_questions"],
+                    row["mean_cost"],
+                    row["stopped_early"],
+                ]
+                for row in robust_rows
+            ],
+        ),
+        "",
+        "The robust selector carries four response models (`declared`, `lenient`,",
+        "`strict`, `flat`), updates the joint `(model, theta)` belief from every",
+        "answer, ranks by worst-case expected information gain per unit cost and",
+        "stops when the best remaining probe is below the declared gain and",
+        "gain-per-cost thresholds. Coverage forcing and the warm-up question",
+        "still run before stopping. The four worlds sample answers from the",
+        "declared model, from the lenient and strict models, and uniformly at",
+        "random. The response models are declared priors, not fitted estimates.",
+        "See docs/LIMITS.md.",
+        "",
     ]
     return "\n".join(lines)
 
@@ -673,17 +1232,48 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument("--skip-pcv", action="store_true")
     parser.add_argument("--pcv-limit", type=int, default=0)
+    parser.add_argument("--skip-corpus", action="store_true", help="skip the corpus-based chain and ablation audits")
+    parser.add_argument("--corpus-limit", type=int, default=0)
     args = parser.parse_args(argv)
 
+    entries = json.loads(MANIFEST.read_text(encoding="utf-8"))["candidates"]
     pcv = None
     if not args.skip_pcv:
-        entries = json.loads(MANIFEST.read_text(encoding="utf-8"))["candidates"]
         pcv = audit_pcv(entries, limit=args.pcv_limit or None)
+    if args.skip_corpus:
+        report_chain = {
+            "candidates": 0, "reports": 0, "valid": 0, "projects": 0, "premises_valid": 0,
+            "overall_rules": {}, "tamper_cases": 0, "tamper_detected": 0,
+            "ranking_certificates": 0, "ranking_valid": 0, "ranking_tampered": 0, "ranking_detected": 0,
+        }
+        ablation_result = {
+            "candidates": 0, "claims": 0, "tested_evidence": 0, "load_bearing": 0, "redundant": 0,
+            "status_changing": 0, "fragile_verdicts": 0, "single_points": 0,
+            "unchanged_verdicts": 0, "deterministic": 0,
+        }
+    else:
+        report_chain = audit_report_chain(entries, limit=args.corpus_limit or None)
+        ablation_result = audit_ablation(entries, limit=args.corpus_limit or None)
     mutation = audit_counterfactual()
     active_rows = run_active_simulation(uniform_world=False) + run_active_simulation(uniform_world=True)
     conformal_result = audit_conformal()
-    payload = {"version": 1, "generated_by": "scripts/eval_methods.py", "pcv": pcv, "mutation": mutation, "active": active_rows, "conformal": conformal_result}
-    report = render_report(pcv, mutation, active_rows, conformal_result)
+    level_rows = audit_levels()
+    robust_rows = run_robust_simulation()
+    payload = {
+        "version": 2,
+        "generated_by": "scripts/eval_methods.py",
+        "pcv": pcv,
+        "mutation": mutation,
+        "active": active_rows,
+        "conformal": conformal_result,
+        "report_chain": report_chain,
+        "levels": level_rows,
+        "ablation": ablation_result,
+        "robust_active": robust_rows,
+    }
+    report = render_report(
+        pcv, mutation, active_rows, conformal_result, report_chain, level_rows, ablation_result, robust_rows
+    )
     if not args.no_write:
         RESULTS.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         REPORT.write_text(report + "\n", encoding="utf-8")

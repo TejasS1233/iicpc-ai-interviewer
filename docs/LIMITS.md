@@ -229,7 +229,7 @@ assumes. If a result seems stronger than this list allows, trust this list.
 
 ### Research additions
 
-These four layers are opt-in or additive and are documented in
+These eight layers are opt-in or additive and are documented in
 `docs/METHODS.md`. Their limits are part of the threat model.
 
 - **Proof-carrying claim verification** certifies that a claim status follows
@@ -275,13 +275,61 @@ These four layers are opt-in or additive and are documented in
   calibration and deployment choices are exchangeable. That assumption can
   fail for a different model, prompt, quantization, rubric or candidate
   population. A gate file named by `INTERVIEW_CONFORMAL_GATE` is trusted
-  input: a missing or malformed file fails at load time instead of being
-  silently ignored. With no gate fitted, every valid option is accepted and
-  there is no risk control. The option set itself comes from the rubric, so it
-  can still omit a right concept or include a misleading one. The simulations
-  in `docs/METHODS.md` use synthetic confidences and test the calibration
-  code, not a real model's accuracy. Split-conformal prediction sets are
-  implemented and evaluated but not wired into scoring.
+  input: a missing or malformed file is treated as no gate fitted
+  (`load_gate` returns `None`), so every valid option is accepted and there is
+  no risk control. Operators must check that the file loaded if a gate is
+  required. The option set itself comes from the rubric, so it can
+  still omit a right concept or include a misleading one. The simulations in
+  `docs/METHODS.md` use synthetic confidences and test the calibration code,
+  not a real model's accuracy. Split-conformal prediction sets are evaluated
+  for the three-class reader and the level calibration below; they do not
+  change a claim verdict.
+- **Whole-report proof chains and ranking certificates** re-derive the
+  project, overall, derived and rank results from serialised inputs and
+  digests. They prove internal consistency and tamper evidence relative to
+  that serialisation, not that the underlying checks are correct or complete.
+  The offline verifier does not reopen repositories or build logs, so a
+  premise that was already wrong when certified stays wrong; PCV and the code
+  checks above are what ground it. The decision rules are refactored versions
+  of the live verdict logic, so a bug in `decide_project` or
+  `decide_overall` would be reproduced by both sides. Ranking certificates
+  bind the reports they were issued with; a report changed after ranking is
+  detected only when the source reports are passed to the verifier.
+- **Conformal rubric levels** turn option confidences into per-concept
+  prediction sets and commit to a level only when the lower and upper level
+  bounds agree. The finite-sample coverage statement needs exchangeability
+  between the calibration concepts and the live questions, and exchangeability
+  can fail for a different model, prompt, quantization, rubric, concept count
+  or candidate population. With `max_concepts > 1` the quantile uses the
+  Bonferroni split `alpha / max_concepts` to cover all concepts at once; a
+  question with more concepts than the calibration's `max_concepts` abstains.
+  A missing or malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not
+  configured (`load_level_calibration` returns `None`), so the reader runs
+  without level-interval abstention. The evaluation in `docs/METHODS.md` uses
+  a simulated per-concept reader, not a real model's confidences. Abstention
+  falls back to keyword scoring, so a wider interval can lower a level rather
+  than raise it; it never changes the threshold constants or a verdict.
+- **Evidence-necessity ablation** re-runs deterministic claim checks on an
+  in-memory clone with cited lines blanked or build facts dropped. It measures
+  sensitivity of those checks to the recorded citation, not whether the
+  citation is a true or sufficient account of the code. Overlapping citations,
+  generated files, syntax that breaks when lines are blanked and evidence
+  whose re-check is weaker or stronger are all approximated by the same
+  deterministic verifier. A fragile verdict only means one cited item was
+  load-bearing for that check; it is not proof of fabrication. Commit
+  evidence is not ablated, build evidence is ablated only when captured
+  `BuildFacts` were supplied, and the method is opt-in so it never changes a
+  verdict by default.
+- **Robust cost-aware adaptive interviewing** carries four declared response
+  models and a cost model, takes the worst-case expected information gain per
+  unit cost, and stops early when the best remaining probe falls below the
+  declared thresholds. These are priors, not fitted human-response or cost
+  estimates. Worst-case gain can be overly conservative when some models carry
+  only tiny remaining weight, the thresholds trade accuracy for fewer
+  questions, and early stopping never skips a linked project but can stop
+  before a deeper area is fully identified. It changes question order and
+  stopping only, never a level, verdict or ranking key, and the report keeps
+  its full trace.
 
 ### Scoring and fairness
 

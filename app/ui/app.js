@@ -60,6 +60,19 @@
     const digest = String(cert.digest || '').slice(0, 12);
     return `<span class="badge" title="Proof-carrying certificate ${esc(cert.schema || '')} digest ${esc(digest)}">${esc(label)}</span>`;
   }
+  function readerBadge(turn) {
+    const status = turn && turn.reader;
+    if (!status) return '';
+    const text = String(status);
+    const label = /level interval did not collapse/.test(text)
+      ? 'reader: level interval abstained'
+      : /conformal gate abstained/.test(text)
+        ? 'reader: gate abstained'
+        : /conformal levels/.test(text)
+          ? 'reader: level interval committed'
+          : 'reader: option ids';
+    return `<span class="badge" title="${esc(text)}">${esc(label)}</span>`;
+  }
   function methodsCard(report) {
     const methods = report.methods;
     if (!methods) return '';
@@ -69,22 +82,54 @@
       ? `${summary.valid}/${summary.total} valid (${summary.witnesses} witness, ${summary.refutations} refutation, ${summary.open} open)`
       : 'no claim verdicts in this run';
     const cf = methods.counterfactual || {};
+    const ablation = methods.ablation || {};
+    const ablationSummary = report.ablation_summary || {};
     const active = methods.active_selection || {};
     const grounded = methods.grounded_reader || {};
     const gate = grounded.gate;
-    const selections = planner && Array.isArray(planner.selections) ? planner.selections.length : 0;
-    const activeText = active.enabled ? `enabled, ${selections} information-gain selection(s)` : 'fixed script';
+    const levelCal = grounded.level_calibration;
+    const reportCert = report.report_certificate || null;
+    const reportSummary = report.report_certificate_summary || {};
+    let proofText = 'no report certificate in this run';
+    if (reportCert) {
+      const overall = reportCert.overall || {};
+      proofText = `${reportSummary.valid ? 'valid' : 'INVALID'} chain (${reportSummary.projects || 0} project premise(s), overall ${overall.verdict || '-'} via ${overall.rule || '-'}, digest ${String(reportCert.digest || '').slice(0, 12)})`;
+    }
+    const selections = planner && Array.isArray(planner.selections)
+      ? planner.selections.filter((entry) => entry.selected !== false).length
+      : 0;
+    let activeText = 'fixed script';
+    if (active.enabled) {
+      const name = active.method === 'robust_cost_aware_eig' ? 'robust cost-aware EIG' : 'expected information-gain';
+      const stopping = planner && planner.stopping ? planner.stopping : null;
+      const stopText = stopping && active.cost_aware
+        ? `, ${stopping.selected || 0} asked, ${stopping.skipped || 0} skipped for low value${stopping.stopped ? ' (stopped early)' : ''}`
+        : '';
+      activeText = `${name}, ${selections} selection(s)${stopText}`;
+    }
     let groundedText = 'free-form reader';
     if (grounded.enabled) {
-      groundedText = gate
-        ? `option ids only, gate alpha ${gate.alpha}, threshold ${gate.threshold} (${gate.accepted}/${gate.total} calibration accepted)`
-        : 'option ids only, no conformal gate fitted';
+      const parts = ['option ids only'];
+      if (levelCal) {
+        parts.push(`conformal level intervals alpha ${levelCal.alpha}, quantile ${levelCal.quantile == null ? 'inf' : levelCal.quantile} (${levelCal.calibration} calibration concepts)`);
+      }
+      if (gate) {
+        parts.push(`gate alpha ${gate.alpha}, threshold ${gate.threshold} (${gate.accepted}/${gate.total} calibration accepted)`);
+      } else if (!levelCal) {
+        parts.push('no conformal gate fitted');
+      }
+      groundedText = parts.join(', ');
     }
+    const ablationText = ablation.enabled
+      ? `enabled, ${ablation.fragile_verdicts || 0} fragile verdict(s), ${ablationSummary.load_bearing_items || 0} load-bearing evidence item(s), ${ablation.probes || 0} targeted probe(s)`
+      : 'off';
     return `<div class="card">
-      <div class="card-head"><div><div class="card-title">Research methods</div><div class="card-sub">Additive and opt-in layers over the deterministic engine. Certificates are attached to every claim verdict.</div></div></div>
+      <div class="card-head"><div><div class="card-title">Research methods</div><div class="card-sub">Additive and opt-in layers over the deterministic engine. Certificates are attached to every claim verdict and the whole report.</div></div></div>
       <div class="doc-list">
         <li><strong>Proof-carrying verification:</strong> ${esc(cert)}</li>
+        <li><strong>Whole-report proof chain:</strong> ${esc(proofText)}</li>
         <li><strong>Counterfactual probes:</strong> ${cf.enabled ? `enabled, ${esc(cf.probes)} mutation-grounded probe(s)` : 'off'}</li>
+        <li><strong>Evidence-necessity ablation:</strong> ${esc(ablationText)}</li>
         <li><strong>Active selection:</strong> ${esc(activeText)}</li>
         <li><strong>Grounded reader:</strong> ${esc(groundedText)}</li>
       </div>
@@ -1114,7 +1159,7 @@
     const turnHtml = turns.map((turn) => {
       const ctxTurn = { kind: 'session', id: session.id };
       return `<div class="msg q">
-          <div class="msg-head"><span class="msg-who accent">Question ${esc(turn.number)}</span>${turn.area ? `<span class="badge">${esc(String(turn.area).replace(/_/g, ' '))}</span>` : ''}${turn.project ? `<span class="badge accent">${esc(turn.project)}</span>` : ''}</div>
+          <div class="msg-head"><span class="msg-who accent">Question ${esc(turn.number)}</span>${turn.area ? `<span class="badge">${esc(String(turn.area).replace(/_/g, ' '))}</span>` : ''}${turn.project ? `<span class="badge accent">${esc(turn.project)}</span>` : ''}${readerBadge(turn)}</div>
           <div class="msg-text">${esc(turn.question)}</div>
         </div>
         <div class="msg a">
@@ -1467,7 +1512,7 @@
     const turns = data.turns || [];
     if (!turns.length) return `<div class="empty"><strong>No recorded turns.</strong>This run has no question and answer pairs.</div>`;
     return `<div class="turn-list">${turns.map((turn) => `<div class="turn-card">
-      <div class="row between wrap"><div class="row wrap"><span class="msg-who accent">Question ${esc(turn.number || '')}</span>${turn.level != null ? `<span class="badge accent">Level ${esc(turn.level)}</span>` : ''}${turn.area ? `<span class="badge">${esc(String(turn.area).replace(/_/g, ' '))}</span>` : ''}</div>${turn.seconds != null ? `<span class="timer">${esc(Number(turn.seconds).toFixed(2))} s</span>` : ''}</div>
+      <div class="row between wrap"><div class="row wrap"><span class="msg-who accent">Question ${esc(turn.number || '')}</span>${turn.level != null ? `<span class="badge accent">Level ${esc(turn.level)}</span>` : ''}${turn.area ? `<span class="badge">${esc(String(turn.area).replace(/_/g, ' '))}</span>` : ''}${readerBadge(turn)}</div>${turn.seconds != null ? `<span class="timer">${esc(Number(turn.seconds).toFixed(2))} s</span>` : ''}</div>
       <div class="turn-q mt-1">${esc(turn.question || '')}</div>
       <div class="turn-a">${turn.answer ? esc(turn.answer) : '<span class="muted">No answer.</span>'}</div>
       ${turn.assessment || turn.follow_up ? `<div class="turn-fb">${esc(turn.assessment || '')}${turn.follow_up ? ` <span style="color:var(--warn);">Follow-up: ${esc(turn.follow_up)}</span>` : ''}</div>` : ''}

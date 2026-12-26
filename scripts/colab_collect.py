@@ -28,6 +28,7 @@ import math
 import os
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -175,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     model.eval()
 
     collected = []
+    rejected_reasons: Counter[str] = Counter()
     started = time.monotonic()
     for index, row in enumerate(rows, 1):
         body, labels, ids = _body(row)
@@ -197,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
         if checked is not None:
             for choice in checked["choices"]:
                 choices[labels[choice["id"]]] = round(float(choice["confidence"]), 6)
+        else:
+            rejected_reasons[last_reason] += 1
         collected.append(
             {
                 **{key: value for key, value in row.items() if key not in {"choices", "used", "status"}},
@@ -227,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
                 % (len(collected), len(rows), payload_out["failed"], elapsed),
                 flush=True,
             )
+    if rejected_reasons:
+        for reason, count in rejected_reasons.most_common():
+            print("rejected %d: %s" % (count, reason))
     if args.rows and payload.get("model"):
         print("note: smoke output only; run without --rows for the evaluation file")
     print("wrote", args.output)

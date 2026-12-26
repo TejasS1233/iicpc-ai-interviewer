@@ -17,6 +17,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import colab_collect  # noqa: E402
 import run_real_levels  # noqa: E402
 
+from app.engine import llm  # noqa: E402
+
 
 def _row(index: int, count: int, stated_count: int, choices: dict) -> dict:
     labels = ["concept_%d_%d" % (count, position) for position in range(count)]
@@ -169,6 +171,9 @@ def test_colab_reader_uses_the_same_option_contract_and_validator():
         "rubric": [["alpha", "a"], ["beta", "b"]],
         "labels": ["alpha", "beta"],
     }
+    # Free-generation models get the same prompt as the grammar-constrained
+    # llama.cpp path, so the example must itself be a complete JSON object.
+    assert '{"choices": [{"id": <int>, "confidence": <number>}]}' in llm.JUDGE_OPTIONS_PROMPT
     body, labels, ids = colab_collect._body(row)
     assert labels == ["alpha", "beta"]
     assert ids == [0, 1]

@@ -388,8 +388,8 @@ JUDGE_OPTIONS_PROMPT = (
     "For each concept the answer actually states in its own words, return one entry "
     "with its id and a confidence between 0 and 1. Never invent an id or a concept. "
     "An answer that states no concept returns an empty list. "
-    'Reply with exactly one JSON object and nothing else: "choices": '
-    '[{"id": <int>, "confidence": <number>}]'
+    'Reply with exactly one JSON object and nothing else: {"choices": '
+    '[{"id": <int>, "confidence": <number>}]}'
 )
 
 FOLLOWUP_PROMPT = (

@@ -26,13 +26,15 @@ from __future__ import annotations
 import json
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 ENV_GATE = "INTERVIEW_CONFORMAL_GATE"
 ENV_LEVELS = "INTERVIEW_CONFORMAL_LEVELS"
 DEFAULT_ALPHA = 0.05
 DEFAULT_GATE_NAME = "conformal_gate.json"
 DEFAULT_LEVELS_NAME = "conformal_levels.json"
+LEVEL_METHOD = "split-conformal-concepts"
+JOINT_LEVEL_METHOD = "max-score-conformal-concepts"
 
 
 def conformal_quantile(nonconformity: list[float], alpha: float) -> float | None:
@@ -191,22 +193,52 @@ class ConformalLevelCalibration:
     quantile is the split-conformal quantile of ``1 - p_true_state`` over a
     calibration split. A concept is safe to call stated when ``1 - p <= q``,
     safe to call absent when ``p <= q``; otherwise its state is ambiguous.
+
+    Two calibration modes are supported:
+
+    - ``split-conformal-concepts`` (Bonferroni): one per-concept quantile at
+      ``alpha / max_concepts``. Valid for any question with at most
+      ``max_concepts`` concepts, at the price of a conservative union bound.
+    - ``max-score-conformal-concepts``: one quantile per concept count ``m``
+      fitted on the maximum nonconformity of each calibration question's true
+      states. Gives simultaneous coverage of all ``m`` concept states with the
+      finite-sample guarantee at ``alpha``, conditional on ``m``, and is
+      typically tighter than the Bonferroni split.
     """
 
     alpha: float
     quantile: float | None
     calibration: int
-    method: str = "split-conformal-concepts"
+    method: str = LEVEL_METHOD
     max_concepts: int = 0
+    # Quantile per concept count for max-score calibration. Empty for the
+    # original Bonferroni calibration, whose single ``quantile`` applies to
+    # every question up to ``max_concepts``.
+    quantiles: dict[int, float | None] = field(default_factory=dict)
+
+    def quantile_for(self, concept_count: int) -> float | None:
+        """The quantile to use for a live question with ``concept_count`` concepts."""
+        count = int(concept_count)
+        if self.quantiles:
+            return self.quantiles.get(count)
+        if self.max_concepts and count > self.max_concepts:
+            return None
+        return self.quantile
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "method": self.method,
             "alpha": round(self.alpha, 6),
             "quantile": None if self.quantile is None else round(self.quantile, 6),
             "calibration": self.calibration,
             "max_concepts": self.max_concepts,
         }
+        if self.quantiles:
+            payload["quantiles"] = {
+                str(count): None if value is None else round(value, 6)
+                for count, value in sorted(self.quantiles.items())
+            }
+        return payload
 
     @classmethod
     def from_dict(cls, payload: dict) -> "ConformalLevelCalibration":
@@ -225,12 +257,33 @@ class ConformalLevelCalibration:
         max_concepts = int(payload.get("max_concepts", 0))
         if max_concepts < 0:
             raise ValueError("max_concepts must be non-negative")
+        raw_quantiles = payload.get("quantiles") or {}
+        if not isinstance(raw_quantiles, dict):
+            raise ValueError("quantiles must be an object keyed by concept count")
+        quantiles: dict[int, float | None] = {}
+        for key, value in raw_quantiles.items():
+            try:
+                count = int(key)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("quantile concept counts must be integers") from exc
+            if count < 1:
+                raise ValueError("quantile concept counts must be positive")
+            if value is None:
+                quantiles[count] = None
+                continue
+            number = float(value)
+            if not (-1e-9 <= number <= 1.0 + 1e-9):
+                raise ValueError("quantile must be a nonconformity score in 0..1")
+            quantiles[count] = min(1.0, max(0.0, number))
+        if quantiles:
+            max_concepts = max(max_concepts, max(quantiles))
         return cls(
             alpha=alpha,
             quantile=None if quantile is None else min(1.0, max(0.0, quantile)),
             calibration=calibration,
-            method=str(payload.get("method", "split-conformal-concepts")),
+            method=str(payload.get("method", LEVEL_METHOD)),
             max_concepts=max_concepts,
+            quantiles=quantiles,
         )
 
     def save(self, path: str) -> None:
@@ -266,12 +319,65 @@ def fit_level_calibration(
     """
     if int(max_concepts) < 1:
         raise ValueError("max_concepts must be at least 1")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must be between 0 and 1")
     values = [min(1.0, max(0.0, float(value))) for value in nonconformity]
     return ConformalLevelCalibration(
         alpha=alpha,
         quantile=conformal_quantile(values, alpha / int(max_concepts)),
         calibration=len(values),
+        method=LEVEL_METHOD,
         max_concepts=int(max_concepts),
+    )
+
+
+def fit_joint_level_calibration(
+    nonconformity_by_question: list[list[float]],
+    alpha: float = DEFAULT_ALPHA,
+    max_concepts: int | None = None,
+) -> ConformalLevelCalibration:
+    """Fit max-score (simultaneous) conformal quantiles per concept count.
+
+    Each element of ``nonconformity_by_question`` is the list of true-state
+    nonconformity scores for one calibration question: ``1 - p`` when the
+    concept is truly stated and ``p`` when it is not. For a question with
+    ``m`` concepts the joint calibration score is the maximum of those ``m``
+    values. For each ``m``, the split-conformal quantile of those maxima at
+    ``alpha`` gives
+
+        P(all m concept states are covered) >= 1 - alpha
+
+    for an exchangeable question with the same concept count, without a
+    Bonferroni correction. A live question whose concept count has no finite
+    calibration quantile abstains through ``quantile_for`` returning ``None``.
+    """
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must be between 0 and 1")
+    rows: list[list[float]] = []
+    for raw_row in nonconformity_by_question:
+        if not isinstance(raw_row, (list, tuple)) or not raw_row:
+            raise ValueError("every calibration question needs at least one concept score")
+        rows.append([min(1.0, max(0.0, float(value))) for value in raw_row])
+    if max_concepts is not None and int(max_concepts) < 1:
+        raise ValueError("max_concepts must be at least 1")
+    counts = sorted({len(row) for row in rows})
+    if max_concepts is not None and counts and counts[-1] > int(max_concepts):
+        raise ValueError("a calibration question has more concepts than max_concepts")
+    by_count: dict[int, list[float]] = {count: [] for count in counts}
+    for row in rows:
+        by_count[len(row)].append(max(row))
+    quantiles = {
+        count: conformal_quantile(scores, alpha)
+        for count, scores in sorted(by_count.items())
+    }
+    ceiling = int(max_concepts) if max_concepts is not None else (counts[-1] if counts else 0)
+    return ConformalLevelCalibration(
+        alpha=alpha,
+        quantile=None,
+        calibration=len(rows),
+        method=JOINT_LEVEL_METHOD,
+        max_concepts=ceiling,
+        quantiles=quantiles,
     )
 
 
@@ -371,11 +477,14 @@ __all__ = [
     "DEFAULT_LEVELS_NAME",
     "ENV_GATE",
     "ENV_LEVELS",
+    "JOINT_LEVEL_METHOD",
+    "LEVEL_METHOD",
     "ConformalGate",
     "ConformalLevelCalibration",
     "concept_states",
     "conformal_quantile",
     "fit_gate",
+    "fit_joint_level_calibration",
     "fit_level_calibration",
     "level_bounds",
     "level_for_hits",

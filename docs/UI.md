@@ -76,8 +76,10 @@ new UI scoring logic:
   selection used expected information gain or robust cost-aware EIG (selection
   count, skipped probes, early-stop state). When a grounded reader uses a gate
   or conformal level calibration, the card shows the gate alpha and threshold
-  with the calibration accepted count, and the level calibration alpha,
-  quantile and calibration concept count.
+  with the calibration accepted count, and the level calibration mode
+  (Bonferroni or max-score), alpha, the applied quantile (per concept count
+  for max-score, listed as `m=2`, `m=3`, ...) and the calibration question
+  count.
 - Conformal level intervals add a badge to each transcript turn: `reader:
   level interval committed`, `reader: level interval abstained`, `reader: gate
   abstained` or `reader: option ids`, with the full status text in the

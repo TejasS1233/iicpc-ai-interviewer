@@ -16,7 +16,7 @@ none of them lets a model change a verdict.
 | Information-gain adaptive interviewing | `app/engine/active.py` | `INTERVIEW_ACTIVE=1` | fixed planner | `planner` snapshot in the report and expected information gain per selection |
 | Candidate-constrained reader with conformal abstention | `app/engine/llm.py` (`judge_answer_options`) and `app/engine/conformal.py` | `INTERVIEW_GROUNDED_READER=1`, optional `INTERVIEW_CONFORMAL_GATE` | off | option-id choices, confidence, accepted/abstained labels, gate metadata |
 | Whole-report proof chain and ranking certificates | `app/engine/report_proof.py`, `app/cli.py verify-report` | always on | report and ranking certificates | `report_certificate`, `report_certificate_summary`, ranking `certificate`; offline verification |
-| Conformal rubric levels | `app/engine/conformal.py`, `app/engine/llm.py` | `INTERVIEW_GROUNDED_READER=1`, optional `INTERVIEW_CONFORMAL_LEVELS` | off | per-concept prediction sets, `level_interval`, status text; abstains to keywords when the interval does not collapse |
+| Conformal rubric levels | `app/engine/conformal.py`, `app/engine/llm.py` | `INTERVIEW_GROUNDED_READER=1`, optional `INTERVIEW_CONFORMAL_LEVELS` | off | per-concept prediction sets from a Bonferroni or max-score per-concept-count calibration, `level_interval`, status text; abstains to keywords when the interval does not collapse or the concept count is not calibrated |
 | Evidence-necessity ablation | `app/engine/ablation.py` | `INTERVIEW_ABLATION=1` | off | per-verdict `ablation`, `ablation_summary`, `claim_ablation_N` fragility probes |
 | Robust cost-aware adaptive interviewing | `app/engine/robust_active.py` | `INTERVIEW_ROBUST_ACTIVE=1` | off (takes precedence over `INTERVIEW_ACTIVE`) | joint `(model, theta)` planner snapshot, worst-case gains, costs and stopping reason |
 
@@ -259,49 +259,121 @@ and by live interviews, not by this corpus (which has no interview answers).
 
 The grounded reader returns a confidence for each rubric option. Instead of
 thresholding each confidence, `conformal.py` reads each concept as a binary
-prediction set:
+prediction set. For concept `i` with reader confidence `p_i` the true-state
+nonconformity score is `1 - p_i` when the concept is truly stated and `p_i`
+when it is not. Two split-conformal calibrations are provided:
 
-- `fit_level_calibration(nonconformity, alpha, max_concepts)` takes binary
-  nonconformity scores (`1 - p` when the concept is truly stated, `p` when it
-  is not) and stores the split-conformal quantile. With `max_concepts > 1`
-  the quantile is fitted at `alpha / max_concepts` (Bonferroni), so the joint
-  probability that every concept state in a question with at most
-  `max_concepts` concepts is covered is at least `1 - alpha` under
-  exchangeability.
+- `fit_level_calibration(nonconformity, alpha, max_concepts)` (Bonferroni)
+  pools per-concept scores and fits one quantile at `alpha / max_concepts`.
+  For a live question with at most `max_concepts` concepts the union bound
+  gives `P(all concept states covered) >= 1 - alpha`.
+- `fit_joint_level_calibration(nonconformity_by_question, alpha)` (max-score)
+  takes one list of per-concept true-state scores per calibration question.
+  For a question with `m` concepts the joint score is the maximum of its `m`
+  values. For each `m` the split-conformal quantile `q_m` of those maxima at
+  `alpha` satisfies
+
+  `P(max_i S_i <= q_m | m) >= 1 - alpha`
+
+  under exchangeability of calibration and live questions with the same `m`,
+  with no union bound factor. `quantile_for(m)` returns `q_m`; a concept
+  count with no calibration questions, or with too few for a finite quantile,
+  returns `None` and the reader abstains before calling the model.
 - `concept_states(confidences, labels, q)` marks a concept `present` when
   `1 - p <= q`, `absent` when `p <= q`, and `ambiguous` when both or neither
-  hold. `q = None` (too few calibration points) marks every concept ambiguous.
+  hold. `q = None` marks every concept ambiguous.
 - `level_bounds` applies the scorer's own `level_for_hits` rule to the count of
   present concepts (lower bound) and present plus ambiguous concepts (upper
-  bound). `llm.judge_answer_options` commits only when `lower == upper`; on a
-  wider interval or a question with more concepts than the calibration covers
-  it returns unused, and `record` falls back to the deterministic keyword path.
-  The status text records `alpha`, `quantile`, `interval [lower, upper]` and
-  the present/ambiguous/absent counts; the payload carries `level_interval`.
-  The turn badge in the UI shows committed, abstained or gate abstained.
+  bound). The level rule is monotone non-decreasing in the hit count, so
+  whenever every true concept state lies in its prediction set, the true hit
+  count lies between the lower and upper counts and the true level is
+  reachable from the printed interval. `llm.judge_answer_options` commits only
+  when `lower == upper`; on a wider interval, an unseen concept count, or an
+  infinite quantile it returns unused, and `record` falls back to the
+  deterministic keyword path. The status text records `alpha`, `quantile`,
+  `interval [lower, upper]` and the present/ambiguous/absent counts; the
+  payload carries `level_interval` with `alpha`, the applied `quantile`,
+  `calibration` and `method`. The turn badge in the UI shows committed,
+  abstained or gate abstained.
 
-Fit the calibration file with `fit_level_calibration(...).save(path)` and point
-`INTERVIEW_CONFORMAL_LEVELS` at it alongside `INTERVIEW_GROUNDED_READER=1`.
-The optional gate still applies per choice and can only shrink the present set
-(never widen it), so a gate abstention also shows up as ambiguity in the
-bounds.
+Fit either calibration and save it with `.save(path)`, then point
+`INTERVIEW_CONFORMAL_LEVELS` at the JSON alongside
+`INTERVIEW_GROUNDED_READER=1`. The optional gate still applies per choice and
+can only shrink the present set (never widen it), so a gate abstention also
+shows up as ambiguity in the bounds.
 
-Simulated per-concept reader, three concepts per question, 6000 calibration
-concept scores and 4000 held-out questions:
+Simulated per-concept reader, 2, 3 or 4 concepts per question, 2000
+calibration and 1200 held-out questions per concept count. The quantile column
+lists `m=2 / m=3 / m=4` for the max-score row:
 
-| policy | alpha | quantile | concept joint coverage | level coverage | committed | correct when committed | mean width |
+| policy | alpha | quantile | joint concept coverage | level coverage | committed | correct when committed | mean width |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| conformal levels | 0.05 | 0.7239 | 0.9467 | 0.9735 | 0.403 | 0.9646 | 1.42 |
-| conformal levels | 0.10 | 0.6610 | 0.9012 | 0.9500 | 0.533 | 0.9442 | 1.21 |
-| conformal levels | 0.20 | 0.5851 | 0.8095 | 0.8970 | 0.720 | 0.8896 | 0.98 |
-| threshold 0.5 | - | 0.5000 | 0.7883 | 0.7883 | 1.000 | 0.7883 | 0.00 |
+| conformal levels (Bonferroni) | 0.05 | 0.7422 | 0.9675 | 0.9856 | 0.3767 | 0.9830 | 1.3153 |
+| conformal levels (max-score) | 0.05 | 0.6576 / 0.7308 / 0.7377 | 0.9519 | 0.9758 | 0.4589 | 0.9667 | 1.1289 |
+| conformal levels (Bonferroni) | 0.10 | 0.6799 | 0.9256 | 0.9667 | 0.5053 | 0.9599 | 0.9986 |
+| conformal levels (max-score) | 0.10 | 0.5940 / 0.6631 / 0.6777 | 0.9033 | 0.9506 | 0.5931 | 0.9419 | 0.8128 |
+| conformal levels (Bonferroni) | 0.20 | 0.6100 | 0.8633 | 0.9283 | 0.6731 | 0.9212 | 0.6025 |
+| conformal levels (max-score) | 0.20 | 0.5163 / 0.5785 / 0.6022 | 0.8078 | 0.8861 | 0.8000 | 0.8753 | 0.3772 |
+| threshold 0.5 | - | 0.5000 | 0.6761 | 0.8094 | 1.0000 | 0.8094 | 0.0000 |
 
-The true level is re-derived from the true concept states with the scorer's
-hit rule. The threshold baseline commits on every question at 0.788 level
-accuracy; conformal intervals abstain when their bounds disagree and cover
-the true level at or above 0.95, 0.90 and 0.80 at alpha 0.05, 0.10 and 0.20.
-This is a simulation of the calibration math on synthetic confidences, not a
-measured guarantee for any real model.
+`joint concept coverage` is the exact conformal event that every true-state
+nonconformity is at most the calibration quantile; `level coverage` is whether
+the true level, re-derived from the true concept states with the scorer's hit
+rule, is reachable from the prediction sets. The threshold baseline commits on
+every question at 0.8094 level accuracy. Both calibrations keep level coverage
+above their nominal targets at every alpha, and the max-score calibration
+commits to 8 to 13 percentage points more answers than the Bonferroni split at
+the same target because it does not pay the union-bound factor:
+
+| policy | m | joint concept coverage | level coverage | committed | correct when committed |
+| --- | --- | --- | --- | --- | --- |
+| Bonferroni, alpha 0.10 | 2 | 0.9550 | 0.9642 | 0.5075 | 0.9442 |
+| Bonferroni, alpha 0.10 | 3 | 0.9150 | 0.9658 | 0.4967 | 0.9648 |
+| Bonferroni, alpha 0.10 | 4 | 0.9067 | 0.9700 | 0.5117 | 0.9707 |
+| max-score, alpha 0.10 | 2 | 0.9008 | 0.9250 | 0.7275 | 0.9129 |
+| max-score, alpha 0.10 | 3 | 0.9033 | 0.9575 | 0.5375 | 0.9550 |
+| max-score, alpha 0.10 | 4 | 0.9058 | 0.9692 | 0.5142 | 0.9692 |
+
+To separate calibration math from the luck of one split, the evaluation
+repeats the whole fit and held-out test on 10 independent splits (mean and
+normal 95 percent interval; the last column is the paired commitment
+difference against Bonferroni on the same splits):
+
+| policy | alpha | joint concept coverage | level coverage | committed | correct when committed | delta committed vs Bonferroni |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bonferroni | 0.05 | 0.9644 +- 0.0017 | 0.9830 +- 0.0008 | 0.3806 +- 0.0051 | 0.9781 | - |
+| max-score | 0.05 | 0.9517 +- 0.0028 | 0.9751 +- 0.0014 | 0.4439 +- 0.0073 | 0.9670 | 0.0633 +- 0.0057 |
+| Bonferroni | 0.10 | 0.9295 +- 0.0025 | 0.9643 +- 0.0013 | 0.5061 +- 0.0059 | 0.9572 | - |
+| max-score | 0.10 | 0.9018 +- 0.0044 | 0.9451 +- 0.0028 | 0.5893 +- 0.0068 | 0.9351 | 0.0832 +- 0.0037 |
+| Bonferroni | 0.20 | 0.8604 +- 0.0043 | 0.9241 +- 0.0028 | 0.6703 +- 0.0082 | 0.9157 | - |
+| max-score | 0.20 | 0.8022 +- 0.0051 | 0.8818 +- 0.0030 | 0.7947 +- 0.0081 | 0.8712 | 0.1245 +- 0.0062 |
+
+The paired intervals exclude zero at every alpha, and the max-score mean joint
+coverage stays at or above each nominal target within sampling error. Correct
+when committed is slightly lower for max-score because it commits to more of
+the borderline questions; the trade is explicit in the table.
+
+The guarantee is conditional on exchangeability. To show that the assumption
+is load-bearing rather than decorative, the same fitted calibrations are
+evaluated on a held-out split where the test reader confidently swaps stated
+and absent concepts (confidence means 0.25 for stated and 0.75 for absent):
+
+| policy | alpha | joint concept coverage | level coverage | committed | correct when committed |
+| --- | --- | --- | --- | --- | --- |
+| Bonferroni | 0.05 | 0.1289 | 0.5589 | 0.3558 | 0.2631 |
+| max-score | 0.05 | 0.0839 | 0.5161 | 0.4356 | 0.2538 |
+| Bonferroni | 0.10 | 0.0694 | 0.4758 | 0.4925 | 0.2487 |
+| max-score | 0.10 | 0.0389 | 0.4306 | 0.5992 | 0.2457 |
+| Bonferroni | 0.20 | 0.0308 | 0.3817 | 0.6775 | 0.2444 |
+| max-score | 0.20 | 0.0131 | 0.3372 | 0.8128 | 0.2457 |
+
+Coverage collapses below every target and committed answers are wrong about
+three times in four, so a calibration file is only evidence for a reader and
+input distribution that match its calibration split. This is a simulation of
+the calibration math on synthetic confidences, not a measured guarantee for
+any real model. The real-model requirement (a calibration split from that
+model, stratified by concept count, with exchangeability checked by a drift
+test like the one above) is stated in `docs/LIMITS.md`.
 
 ## 7. Evidence-necessity ablation
 

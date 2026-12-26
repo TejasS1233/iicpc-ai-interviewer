@@ -702,7 +702,24 @@ def judge_answer_options(
         group_labels = level_spec.get("group_labels") or labels
         concept_count = max(len(labels), len(group_labels))
         ceiling = int(getattr(level_calibration, "max_concepts", 0) or 0)
-        if ceiling and concept_count > ceiling:
+        quantiles = getattr(level_calibration, "quantiles", None) or {}
+        if quantiles:
+            # A simultaneous (max-score) calibration stores one quantile per
+            # calibration concept count. An unseen count has no finite-sample
+            # guarantee, so it abstains before spending a model call.
+            if concept_count not in quantiles:
+                return TaskResult(
+                    None,
+                    "deterministic (conformal level calibration has no quantile for %d concept(s); calibrated counts %s)"
+                    % (concept_count, ", ".join(str(count) for count in sorted(quantiles))),
+                )
+            if quantiles[concept_count] is None:
+                return TaskResult(
+                    None,
+                    "deterministic (conformal level calibration has no finite quantile for %d concept(s))"
+                    % concept_count,
+                )
+        elif ceiling and concept_count > ceiling:
             return TaskResult(
                 None,
                 "deterministic (conformal level calibration covers at most %d concept(s) but this question has %d)"
@@ -768,7 +785,9 @@ def judge_answer_options(
         confidence_by_label = {label: 0.0 for label in labels}
         for choice in raw.payload["choices"]:
             confidence_by_label[labels[choice["id"]]] = choice["confidence"]
-        states = conformal_mod.concept_states(confidence_by_label, labels, level_calibration.quantile)
+        group_labels = level_spec.get("group_labels") or list(labels)
+        quantile = level_calibration.quantile_for(max(len(labels), len(group_labels)))
+        states = conformal_mod.concept_states(confidence_by_label, labels, quantile)
         found = {labels[choice["id"]]: choice for choice in raw.payload["choices"]}
         decisions = []
         accepted: list[str] = []
@@ -795,7 +814,6 @@ def judge_answer_options(
                 absent.append(label)
             else:
                 ambiguous.append(label)
-        group_labels = level_spec.get("group_labels") or list(labels)
         lower, upper = conformal_mod.level_bounds(
             int(level_spec.get("level", 1)),
             list(group_labels),
@@ -807,7 +825,7 @@ def judge_answer_options(
         )
         summary = "conformal levels alpha=%.2f quantile=%s, interval [%s, %s], present %d, ambiguous %d, absent %d" % (
             level_calibration.alpha,
-            "inf" if level_calibration.quantile is None else "%.4f" % level_calibration.quantile,
+            "inf" if quantile is None else "%.4f" % quantile,
             "none" if lower is None else lower,
             "none" if upper is None else upper,
             len(accepted),
@@ -834,8 +852,9 @@ def judge_answer_options(
                     "upper": upper,
                     "committed": True,
                     "alpha": level_calibration.alpha,
-                    "quantile": level_calibration.quantile,
+                    "quantile": quantile,
                     "calibration": level_calibration.calibration,
+                    "method": getattr(level_calibration, "method", "split-conformal-concepts"),
                 },
             },
             "%s (%s)" % (raw.status, summary),

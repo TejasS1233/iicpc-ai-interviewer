@@ -297,18 +297,29 @@ These eight layers are opt-in or additive and are documented in
   detected only when the source reports are passed to the verifier.
 - **Conformal rubric levels** turn option confidences into per-concept
   prediction sets and commit to a level only when the lower and upper level
-  bounds agree. The finite-sample coverage statement needs exchangeability
-  between the calibration concepts and the live questions, and exchangeability
-  can fail for a different model, prompt, quantization, rubric, concept count
-  or candidate population. With `max_concepts > 1` the quantile uses the
-  Bonferroni split `alpha / max_concepts` to cover all concepts at once; a
-  question with more concepts than the calibration's `max_concepts` abstains.
-  A missing or malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not
-  configured (`load_level_calibration` returns `None`), so the reader runs
-  without level-interval abstention. The evaluation in `docs/METHODS.md` uses
-  a simulated per-concept reader, not a real model's confidences. Abstention
-  falls back to keyword scoring, so a wider interval can lower a level rather
-  than raise it; it never changes the threshold constants or a verdict.
+  bounds agree. Two calibrations exist: the Bonferroni split
+  (`alpha / max_concepts`) gives a union bound for any question size up to
+  `max_concepts`, while the max-score calibration fits one quantile per
+  concept count `m` on the maximum true-state nonconformity of each
+  calibration question. The max-score guarantee is conditional on `m` and
+  needs exchangeability of calibration and live questions within that concept
+  count; a live count that was not calibrated (or had too few calibration
+  questions for a finite quantile) abstains before calling the model. Both
+  statements can fail for a different model, prompt, quantization, rubric,
+  concept count or candidate population. The drift stress test in
+  `docs/METHODS.md` reverses the test reader's confidence signal and shows
+  joint concept coverage at alpha 0.10 falling from at least 0.90 to 0.039
+  for max-score and 0.069 for Bonferroni, with committed levels correct only
+  about 25 percent of the time. A calibration file is therefore evidence only
+  for a reader and input distribution that match its calibration split; a
+  real deployment should calibrate on that model's own answers, stratify by
+  concept count and run a drift check. The main evaluation also uses a
+  simulated per-concept reader, not real model confidences. A missing or
+  malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not configured
+  (`load_level_calibration` returns `None`), so the reader runs without
+  level-interval abstention. Abstention falls back to keyword scoring, so a
+  wider interval can lower a level rather than raise it; it never changes the
+  threshold constants or a verdict.
 - **Evidence-necessity ablation** re-runs deterministic claim checks on an
   in-memory clone with cited lines blanked or build facts dropped. It measures
   sensitivity of those checks to the recorded citation, not whether the

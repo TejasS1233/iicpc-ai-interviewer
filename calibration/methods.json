@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "generated_by": "scripts/eval_methods.py",
   "pcv": {
     "candidates": 120,
@@ -27,8 +27,8 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.48,
-        "cached_seconds": 0.06
+        "seconds": 1.11,
+        "cached_seconds": 0.08
       },
       {
         "repo": "clamp_boundary",
@@ -38,8 +38,8 @@
         "survived": 0,
         "probes": 2,
         "kill_probes": 2,
-        "seconds": 2.11,
-        "cached_seconds": 0.11
+        "seconds": 1.66,
+        "cached_seconds": 0.08
       },
       {
         "repo": "boolean_gate",
@@ -49,8 +49,8 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.97,
-        "cached_seconds": 0.08
+        "seconds": 1.11,
+        "cached_seconds": 0.05
       },
       {
         "repo": "retry_delay",
@@ -60,8 +60,8 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.34,
-        "cached_seconds": 0.08
+        "seconds": 1.02,
+        "cached_seconds": 0.06
       },
       {
         "repo": "none_guard",
@@ -71,8 +71,8 @@
         "survived": 0,
         "probes": 1,
         "kill_probes": 1,
-        "seconds": 1.52,
-        "cached_seconds": 0.02
+        "seconds": 1.11,
+        "cached_seconds": 0.06
       }
     ],
     "red_oracle": [
@@ -212,48 +212,506 @@
     "ranking_tampered": 2,
     "ranking_detected": 2
   },
-  "levels": [
-    {
-      "policy": "conformal levels",
-      "alpha": 0.05,
-      "quantile": 0.7239,
-      "coverage": 0.9735,
-      "concept_coverage": 0.9467,
-      "committed": 0.403,
-      "correct_commit": 0.9646,
-      "mean_width": 1.4198
-    },
-    {
-      "policy": "conformal levels",
-      "alpha": 0.1,
-      "quantile": 0.661,
-      "coverage": 0.95,
-      "concept_coverage": 0.9012,
-      "committed": 0.533,
-      "correct_commit": 0.9442,
-      "mean_width": 1.2147
-    },
-    {
-      "policy": "conformal levels",
-      "alpha": 0.2,
-      "quantile": 0.5851,
-      "coverage": 0.897,
-      "concept_coverage": 0.8095,
-      "committed": 0.7202,
-      "correct_commit": 0.8896,
-      "mean_width": 0.9848
-    },
-    {
-      "policy": "threshold 0.5",
-      "alpha": null,
-      "quantile": 0.5,
-      "coverage": 0.7883,
-      "concept_coverage": 0.7883,
-      "committed": 1.0,
-      "correct_commit": 0.7883,
-      "mean_width": 0.0
-    }
-  ],
+  "levels": {
+    "rows": [
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "method": "split-conformal-concepts",
+        "alpha": 0.05,
+        "quantile": 0.7422,
+        "quantiles": null,
+        "calibration": 18000,
+        "calibration_questions": 6000,
+        "questions": 3600,
+        "concept_coverage": 0.9675,
+        "coverage": 0.9856,
+        "committed": 0.3767,
+        "correct_commit": 0.983,
+        "mean_width": 1.3153,
+        "by_count": {
+          "2": {
+            "questions": 1200,
+            "concept_coverage": 0.9767,
+            "coverage": 0.9825,
+            "committed": 0.3583,
+            "correct_commit": 0.9744,
+            "mean_width": 1.2658
+          },
+          "3": {
+            "questions": 1200,
+            "concept_coverage": 0.9592,
+            "coverage": 0.9833,
+            "committed": 0.37,
+            "correct_commit": 0.9842,
+            "mean_width": 1.3158
+          },
+          "4": {
+            "questions": 1200,
+            "concept_coverage": 0.9667,
+            "coverage": 0.9908,
+            "committed": 0.4017,
+            "correct_commit": 0.9896,
+            "mean_width": 1.3642
+          }
+        }
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "method": "max-score-conformal-concepts",
+        "alpha": 0.05,
+        "quantile": null,
+        "quantiles": {
+          "2": 0.6576,
+          "3": 0.7308,
+          "4": 0.7377
+        },
+        "calibration": 6000,
+        "calibration_questions": 6000,
+        "questions": 3600,
+        "concept_coverage": 0.9519,
+        "coverage": 0.9758,
+        "committed": 0.4589,
+        "correct_commit": 0.9667,
+        "mean_width": 1.1289,
+        "by_count": {
+          "2": {
+            "questions": 1200,
+            "concept_coverage": 0.9408,
+            "coverage": 0.955,
+            "committed": 0.5733,
+            "correct_commit": 0.9375,
+            "mean_width": 0.7833
+          },
+          "3": {
+            "questions": 1200,
+            "concept_coverage": 0.9542,
+            "coverage": 0.9817,
+            "committed": 0.3917,
+            "correct_commit": 0.9851,
+            "mean_width": 1.2608
+          },
+          "4": {
+            "questions": 1200,
+            "concept_coverage": 0.9608,
+            "coverage": 0.9908,
+            "committed": 0.4117,
+            "correct_commit": 0.9899,
+            "mean_width": 1.3425
+          }
+        }
+      },
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "method": "split-conformal-concepts",
+        "alpha": 0.1,
+        "quantile": 0.6799,
+        "quantiles": null,
+        "calibration": 18000,
+        "calibration_questions": 6000,
+        "questions": 3600,
+        "concept_coverage": 0.9256,
+        "coverage": 0.9667,
+        "committed": 0.5053,
+        "correct_commit": 0.9599,
+        "mean_width": 0.9986,
+        "by_count": {
+          "2": {
+            "questions": 1200,
+            "concept_coverage": 0.955,
+            "coverage": 0.9642,
+            "committed": 0.5075,
+            "correct_commit": 0.9442,
+            "mean_width": 0.9367
+          },
+          "3": {
+            "questions": 1200,
+            "concept_coverage": 0.915,
+            "coverage": 0.9658,
+            "committed": 0.4967,
+            "correct_commit": 0.9648,
+            "mean_width": 0.9933
+          },
+          "4": {
+            "questions": 1200,
+            "concept_coverage": 0.9067,
+            "coverage": 0.97,
+            "committed": 0.5117,
+            "correct_commit": 0.9707,
+            "mean_width": 1.0658
+          }
+        }
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "method": "max-score-conformal-concepts",
+        "alpha": 0.1,
+        "quantile": null,
+        "quantiles": {
+          "2": 0.594,
+          "3": 0.6631,
+          "4": 0.6777
+        },
+        "calibration": 6000,
+        "calibration_questions": 6000,
+        "questions": 3600,
+        "concept_coverage": 0.9033,
+        "coverage": 0.9506,
+        "committed": 0.5931,
+        "correct_commit": 0.9419,
+        "mean_width": 0.8128,
+        "by_count": {
+          "2": {
+            "questions": 1200,
+            "concept_coverage": 0.9008,
+            "coverage": 0.925,
+            "committed": 0.7275,
+            "correct_commit": 0.9129,
+            "mean_width": 0.4733
+          },
+          "3": {
+            "questions": 1200,
+            "concept_coverage": 0.9033,
+            "coverage": 0.9575,
+            "committed": 0.5375,
+            "correct_commit": 0.955,
+            "mean_width": 0.905
+          },
+          "4": {
+            "questions": 1200,
+            "concept_coverage": 0.9058,
+            "coverage": 0.9692,
+            "committed": 0.5142,
+            "correct_commit": 0.9692,
+            "mean_width": 1.06
+          }
+        }
+      },
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "method": "split-conformal-concepts",
+        "alpha": 0.2,
+        "quantile": 0.61,
+        "quantiles": null,
+        "calibration": 18000,
+        "calibration_questions": 6000,
+        "questions": 3600,
+        "concept_coverage": 0.8633,
+        "coverage": 0.9283,
+        "committed": 0.6731,
+        "correct_commit": 0.9212,
+        "mean_width": 0.6025,
+        "by_count": {
+          "2": {
+            "questions": 1200,
+            "concept_coverage": 0.915,
+            "coverage": 0.935,
+            "committed": 0.69,
+            "correct_commit": 0.9215,
+            "mean_width": 0.5467
+          },
+          "3": {
+            "questions": 1200,
+            "concept_coverage": 0.8542,
+            "coverage": 0.9192,
+            "committed": 0.6683,
+            "correct_commit": 0.9115,
+            "mean_width": 0.5992
+          },
+          "4": {
+            "questions": 1200,
+            "concept_coverage": 0.8208,
+            "coverage": 0.9308,
+            "committed": 0.6608,
+            "correct_commit": 0.9306,
+            "mean_width": 0.6617
+          }
+        }
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "method": "max-score-conformal-concepts",
+        "alpha": 0.2,
+        "quantile": null,
+        "quantiles": {
+          "2": 0.5163,
+          "3": 0.5785,
+          "4": 0.6022
+        },
+        "calibration": 6000,
+        "calibration_questions": 6000,
+        "questions": 3600,
+        "concept_coverage": 0.8078,
+        "coverage": 0.8861,
+        "committed": 0.8,
+        "correct_commit": 0.8753,
+        "mean_width": 0.3772,
+        "by_count": {
+          "2": {
+            "questions": 1200,
+            "concept_coverage": 0.7958,
+            "coverage": 0.8367,
+            "committed": 0.9567,
+            "correct_commit": 0.8345,
+            "mean_width": 0.0842
+          },
+          "3": {
+            "questions": 1200,
+            "concept_coverage": 0.8208,
+            "coverage": 0.895,
+            "committed": 0.7633,
+            "correct_commit": 0.8821,
+            "mean_width": 0.4292
+          },
+          "4": {
+            "questions": 1200,
+            "concept_coverage": 0.8067,
+            "coverage": 0.9267,
+            "committed": 0.68,
+            "correct_commit": 0.9252,
+            "mean_width": 0.6183
+          }
+        }
+      },
+      {
+        "policy": "threshold 0.5",
+        "method": "threshold",
+        "alpha": null,
+        "quantile": 0.5,
+        "quantiles": null,
+        "calibration": 0,
+        "calibration_questions": 0,
+        "questions": 3600,
+        "concept_coverage": 0.6761,
+        "coverage": 0.8094,
+        "committed": 1.0,
+        "correct_commit": 0.8094,
+        "mean_width": 0.0,
+        "by_count": {
+          "2": {
+            "questions": 1200,
+            "concept_coverage": 0.7675,
+            "coverage": 0.815,
+            "committed": 1.0,
+            "correct_commit": 0.815,
+            "mean_width": 0.0
+          },
+          "3": {
+            "questions": 1200,
+            "concept_coverage": 0.665,
+            "coverage": 0.8092,
+            "committed": 1.0,
+            "correct_commit": 0.8092,
+            "mean_width": 0.0
+          },
+          "4": {
+            "questions": 1200,
+            "concept_coverage": 0.5958,
+            "coverage": 0.8042,
+            "committed": 1.0,
+            "correct_commit": 0.8042,
+            "mean_width": 0.0
+          }
+        }
+      }
+    ],
+    "stability": [
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "alpha": 0.05,
+        "seeds": 10,
+        "mean_concept_coverage": 0.9644,
+        "ci_concept_coverage": 0.0017,
+        "mean_coverage": 0.983,
+        "ci_coverage": 0.0008,
+        "mean_committed": 0.3806,
+        "ci_committed": 0.0051,
+        "mean_correct_commit": 0.9781,
+        "ci_correct_commit": 0.0018,
+        "mean_mean_width": 1.2992,
+        "ci_mean_width": 0.0155
+      },
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "alpha": 0.1,
+        "seeds": 10,
+        "mean_concept_coverage": 0.9295,
+        "ci_concept_coverage": 0.0025,
+        "mean_coverage": 0.9643,
+        "ci_coverage": 0.0013,
+        "mean_committed": 0.5061,
+        "ci_committed": 0.0059,
+        "mean_correct_commit": 0.9572,
+        "ci_correct_commit": 0.0034,
+        "mean_mean_width": 0.9862,
+        "ci_mean_width": 0.0147
+      },
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "alpha": 0.2,
+        "seeds": 10,
+        "mean_concept_coverage": 0.8604,
+        "ci_concept_coverage": 0.0043,
+        "mean_coverage": 0.9241,
+        "ci_coverage": 0.0028,
+        "mean_committed": 0.6703,
+        "ci_committed": 0.0082,
+        "mean_correct_commit": 0.9157,
+        "ci_correct_commit": 0.0042,
+        "mean_mean_width": 0.6161,
+        "ci_mean_width": 0.0164
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "alpha": 0.05,
+        "seeds": 10,
+        "mean_concept_coverage": 0.9517,
+        "ci_concept_coverage": 0.0028,
+        "mean_coverage": 0.9751,
+        "ci_coverage": 0.0014,
+        "mean_committed": 0.4439,
+        "ci_committed": 0.0073,
+        "mean_correct_commit": 0.967,
+        "ci_correct_commit": 0.0031,
+        "mean_mean_width": 1.1476,
+        "ci_mean_width": 0.0136,
+        "delta_concept_coverage": -0.0127,
+        "ci_delta_concept_coverage": 0.0021,
+        "delta_committed": 0.0633,
+        "ci_delta_committed": 0.0057
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "alpha": 0.1,
+        "seeds": 10,
+        "mean_concept_coverage": 0.9018,
+        "ci_concept_coverage": 0.0044,
+        "mean_coverage": 0.9451,
+        "ci_coverage": 0.0028,
+        "mean_committed": 0.5893,
+        "ci_committed": 0.0068,
+        "mean_correct_commit": 0.9351,
+        "ci_correct_commit": 0.0044,
+        "mean_mean_width": 0.8056,
+        "ci_mean_width": 0.0121,
+        "delta_concept_coverage": -0.0277,
+        "ci_delta_concept_coverage": 0.0026,
+        "delta_committed": 0.0832,
+        "ci_delta_committed": 0.0037
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "alpha": 0.2,
+        "seeds": 10,
+        "mean_concept_coverage": 0.8022,
+        "ci_concept_coverage": 0.0051,
+        "mean_coverage": 0.8818,
+        "ci_coverage": 0.003,
+        "mean_committed": 0.7947,
+        "ci_committed": 0.0081,
+        "mean_correct_commit": 0.8712,
+        "ci_correct_commit": 0.0046,
+        "mean_mean_width": 0.3758,
+        "ci_mean_width": 0.016,
+        "delta_concept_coverage": -0.0582,
+        "ci_delta_concept_coverage": 0.0026,
+        "delta_committed": 0.1245,
+        "ci_delta_committed": 0.0062
+      }
+    ],
+    "drift": [
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "method": "split-conformal-concepts",
+        "alpha": 0.05,
+        "quantile": 0.7422,
+        "quantiles": null,
+        "questions": 3600,
+        "concept_coverage": 0.1289,
+        "coverage": 0.5589,
+        "committed": 0.3558,
+        "correct_commit": 0.2631,
+        "mean_width": 0.9833
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "method": "max-score-conformal-concepts",
+        "alpha": 0.05,
+        "quantile": null,
+        "quantiles": {
+          "2": 0.6576,
+          "3": 0.7308,
+          "4": 0.7377
+        },
+        "questions": 3600,
+        "concept_coverage": 0.0839,
+        "coverage": 0.5161,
+        "committed": 0.4356,
+        "correct_commit": 0.2538,
+        "mean_width": 0.8311
+      },
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "method": "split-conformal-concepts",
+        "alpha": 0.1,
+        "quantile": 0.6799,
+        "quantiles": null,
+        "questions": 3600,
+        "concept_coverage": 0.0694,
+        "coverage": 0.4758,
+        "committed": 0.4925,
+        "correct_commit": 0.2487,
+        "mean_width": 0.7203
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "method": "max-score-conformal-concepts",
+        "alpha": 0.1,
+        "quantile": null,
+        "quantiles": {
+          "2": 0.594,
+          "3": 0.6631,
+          "4": 0.6777
+        },
+        "questions": 3600,
+        "concept_coverage": 0.0389,
+        "coverage": 0.4306,
+        "committed": 0.5992,
+        "correct_commit": 0.2457,
+        "mean_width": 0.5486
+      },
+      {
+        "policy": "conformal levels (Bonferroni)",
+        "method": "split-conformal-concepts",
+        "alpha": 0.2,
+        "quantile": 0.61,
+        "quantiles": null,
+        "questions": 3600,
+        "concept_coverage": 0.0308,
+        "coverage": 0.3817,
+        "committed": 0.6775,
+        "correct_commit": 0.2444,
+        "mean_width": 0.4267
+      },
+      {
+        "policy": "conformal levels (max-score)",
+        "method": "max-score-conformal-concepts",
+        "alpha": 0.2,
+        "quantile": null,
+        "quantiles": {
+          "2": 0.5163,
+          "3": 0.5785,
+          "4": 0.6022
+        },
+        "questions": 3600,
+        "concept_coverage": 0.0131,
+        "coverage": 0.3372,
+        "committed": 0.8128,
+        "correct_commit": 0.2457,
+        "mean_width": 0.2319
+      }
+    ],
+    "seeds": 10
+  },
   "ablation": {
     "candidates": 120,
     "claims": 498,

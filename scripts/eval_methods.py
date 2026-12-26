@@ -21,10 +21,13 @@ The script is deterministic and offline. It measures:
    each layer (report verdict, project premise, decision input, claim
    certificate, derived field) to measure detection. Ranking certificates are
    checked against their source reports and against reordering.
-6. Conformal rubric levels: simulate a noisy per-concept reader, fit the
-   split-conformal quantile on a calibration split, and measure empirical
-   coverage of the true rubric level, abstention and interval width on a
-   held-out split for several alphas, next to a point-estimate threshold.
+6. Conformal rubric levels: simulate a noisy per-concept reader with 2, 3 or
+   4 concepts per question. Compare the Bonferroni union-bound calibration
+   with the max-score simultaneous calibration per concept count, measure
+   joint concept coverage, level coverage, commitment and interval width on a
+   held-out split, repeat over independent splits for mean and 95 percent
+   intervals, and stress both with a test reader that violates
+   exchangeability.
 7. Evidence-necessity ablation: ablate each cited repository line or build
    fact on the calibration set and count load-bearing, redundant and
    status-changing evidence plus fragile single-point verdicts.
@@ -681,22 +684,35 @@ def audit_report_chain(entries: list[dict], limit: int | None = None) -> dict:
 
 
 # --------------------------------------------------------- conformal levels
-def _level_sample(rng: random.Random) -> dict:
+LEVEL_COUNTS = (2, 3, 4)
+
+
+def _level_sample(
+    rng: random.Random, concept_count: int = 3, reader_drift: bool = False
+) -> dict:
+    """One synthetic rubric question read by a noisy per-concept reader.
+
+    The latent level and ability set how many concepts are truly stated. A
+    competent reader gives stated concepts confidence near 0.75 and absent
+    concepts confidence near 0.25. ``reader_drift`` swaps those two means: the
+    test reader confidently misreads stated concepts as absent and vice versa,
+    which breaks exchangeability with the calibration split while leaving the
+    label distribution unchanged.
+    """
     level = rng.randint(1, 4)
     latent = rng.uniform(0.0, 4.0)
-    labels = ["concept_a", "concept_b", "concept_c"]
+    labels = ["concept_%s" % chr(ord("a") + index) for index in range(concept_count)]
     present_probability = _sigmoid(1.4 * (latent - level + 0.4))
     present = {label: rng.random() < present_probability for label in labels}
     confidences = {}
     scores = []
     for label in labels:
-        if present[label]:
-            confidence = min(0.99, max(0.01, rng.gauss(0.75, 0.22)))
-            scores.append(1.0 - confidence)
-        else:
-            confidence = min(0.99, max(0.01, rng.gauss(0.25, 0.22)))
-            scores.append(confidence)
+        stated_mean = 0.25 if reader_drift else 0.75
+        absent_mean = 0.75 if reader_drift else 0.25
+        mean = stated_mean if present[label] else absent_mean
+        confidence = min(0.99, max(0.01, rng.gauss(mean, 0.22)))
         confidences[label] = confidence
+        scores.append(1.0 - confidence if present[label] else confidence)
     actual = conformal.level_for_hits(level, len(labels), sum(present.values()))
     return {
         "level": level,
@@ -706,6 +722,14 @@ def _level_sample(rng: random.Random) -> dict:
         "scores": scores,
         "actual": actual,
     }
+
+
+def _level_split(rng: random.Random, per_count: int, reader_drift: bool = False) -> list[dict]:
+    return [
+        _level_sample(rng, count, reader_drift=reader_drift)
+        for count in LEVEL_COUNTS
+        for _ in range(per_count)
+    ]
 
 
 def _level_covered(row: dict, present: set[str], ambiguous: set[str]) -> bool:
@@ -721,76 +745,209 @@ def _level_covered(row: dict, present: set[str], ambiguous: set[str]) -> bool:
     return row["actual"] in possible
 
 
-def audit_levels(calibration: int = 2000, test: int = 4000, seed: int = 20260704) -> list[dict]:
-    rng = random.Random(seed)
-    rows_cal = [_level_sample(rng) for _ in range(calibration)]
-    rows_test = [_level_sample(rng) for _ in range(test)]
-    scores_cal = [score for row in rows_cal for score in row["scores"]]
-    results = []
-    for alpha in (0.05, 0.10, 0.20):
-        # Every question reads three concepts, so the Bonferroni split gives
-        # a simultaneous 1 - alpha guarantee for the concept states.
-        fitted = conformal.fit_level_calibration(scores_cal, alpha=alpha, max_concepts=3)
-        covered = 0
-        concepts_covered = 0
-        committed = 0
-        correct_commit = 0
-        widths: list[int] = []
-        for row in rows_test:
-            states = conformal.concept_states(row["confidences"], row["labels"], fitted.quantile)
-            if all(
-                states[label] == ("present" if row["present"][label] else "absent")
-                or states[label] == "ambiguous"
-                for label in row["labels"]
-            ):
-                concepts_covered += 1
-            present = {label for label, state in states.items() if state == "present"}
-            ambiguous = {label for label, state in states.items() if state == "ambiguous"}
-            lower, upper = conformal.level_bounds(row["level"], row["labels"], present, ambiguous)
-            if _level_covered(row, present, ambiguous):
-                covered += 1
-            if lower == upper:
-                committed += 1
-                if lower == row["actual"]:
-                    correct_commit += 1
+def _evaluate_level_rows(rows: list[dict], quantile_for) -> dict:
+    covered = 0
+    concepts_covered = 0
+    committed = 0
+    correct_commit = 0
+    widths: list[int] = []
+    for row in rows:
+        q = quantile_for(len(row["labels"]))
+        # The exact conformal event: every true-state nonconformity is <= q.
+        joint_ok = q is not None and all(score <= q + 1e-12 for score in row["scores"])
+        concepts_covered += int(joint_ok)
+        states = conformal.concept_states(row["confidences"], row["labels"], q)
+        present = {label for label, state in states.items() if state == "present"}
+        ambiguous = {label for label, state in states.items() if state == "ambiguous"}
+        lower, upper = conformal.level_bounds(row["level"], row["labels"], present, ambiguous)
+        if _level_covered(row, present, ambiguous):
+            covered += 1
+        if lower == upper:
+            committed += 1
+            if lower == row["actual"]:
+                correct_commit += 1
+        if lower is None and upper is None:
+            widths.append(0)
+        else:
             low = 0 if lower is None else lower
             high = row["level"] if upper is None else upper
             widths.append(max(0, high - low))
-        results.append(
-            {
-                "policy": "conformal levels",
-                "alpha": alpha,
-                "quantile": None if fitted.quantile is None else round(fitted.quantile, 4),
-                "coverage": round(covered / test, 4),
-                "concept_coverage": round(concepts_covered / test, 4),
-                "committed": round(committed / test, 4),
-                "correct_commit": round(correct_commit / max(1, committed), 4),
-                "mean_width": round(sum(widths) / len(widths), 4),
+    total = max(1, len(rows))
+    return {
+        "questions": len(rows),
+        "concept_coverage": round(concepts_covered / total, 4),
+        "coverage": round(covered / total, 4),
+        "committed": round(committed / total, 4),
+        "correct_commit": round(correct_commit / max(1, committed), 4),
+        "mean_width": round(sum(widths) / total, 4),
+    }
+
+
+def _fit_level_policies(rows_cal: list[dict], alpha: float) -> dict:
+    """Fit the Bonferroni union bound and the max-score simultaneous calibration."""
+    pooled = [score for row in rows_cal for score in row["scores"]]
+    ceiling = max(len(row["labels"]) for row in rows_cal)
+    return {
+        "bonferroni": conformal.fit_level_calibration(pooled, alpha=alpha, max_concepts=ceiling),
+        "max-score": conformal.fit_joint_level_calibration(
+            [row["scores"] for row in rows_cal], alpha=alpha
+        ),
+    }
+
+
+def _level_policy_name(policy: str) -> str:
+    if policy == "bonferroni":
+        return "conformal levels (Bonferroni)"
+    return "conformal levels (max-score)"
+
+
+def _level_quantiles(fitted) -> tuple[float | None, dict | None]:
+    quantiles = getattr(fitted, "quantiles", None) or {}
+    if quantiles:
+        return None, {
+            str(count): None if value is None else round(value, 4)
+            for count, value in sorted(quantiles.items())
+        }
+    return (None if fitted.quantile is None else round(fitted.quantile, 4)), None
+
+
+def _mean_and_ci(values: list[float]) -> tuple[float, float]:
+    count = len(values)
+    if count == 0:
+        return 0.0, 0.0
+    mean = sum(values) / count
+    if count < 2:
+        return round(mean, 4), 0.0
+    variance = sum((value - mean) ** 2 for value in values) / (count - 1)
+    return round(mean, 4), round(1.96 * math.sqrt(variance / count), 4)
+
+
+def audit_levels(
+    calibration_per_count: int = 2000,
+    test_per_count: int = 1200,
+    seeds: int = 10,
+    base_seed: int = 20260704,
+) -> dict:
+    """Compare conformal level calibrations, their stability and a drift stress.
+
+    The main split fits both calibrations on ``calibration_per_count``
+    questions for each concept count in 2, 3, 4 and evaluates on a disjoint
+    held-out split. ``concept_coverage`` is the exact joint conformal event
+    that every true-state nonconformity is at most the calibration quantile;
+    ``coverage`` is whether the true level is reachable from the prediction
+    sets. ``stability`` repeats the fit and test on independent splits and
+    reports the mean with a normal 95 percent interval, plus the paired
+    commitment difference against Bonferroni. ``drift`` evaluates both
+    calibrations when the test reader confidently swaps stated and absent
+    concepts, which violates exchangeability.
+    """
+    alphas = (0.05, 0.10, 0.20)
+    rows_cal = _level_split(random.Random(base_seed), calibration_per_count)
+    rows_test = _level_split(random.Random(base_seed + 1), test_per_count)
+    rows_drift = _level_split(random.Random(base_seed + 2), test_per_count, reader_drift=True)
+    rows: list[dict] = []
+    drift: list[dict] = []
+    for alpha in alphas:
+        policies = _fit_level_policies(rows_cal, alpha)
+        for policy, fitted in policies.items():
+            q, quantiles = _level_quantiles(fitted)
+            metrics = _evaluate_level_rows(rows_test, fitted.quantile_for)
+            by_count = {
+                str(count): _evaluate_level_rows(
+                    [row for row in rows_test if len(row["labels"]) == count],
+                    fitted.quantile_for,
+                )
+                for count in LEVEL_COUNTS
             }
-        )
-    # A point-estimate threshold on the same reader: no conformal set.
-    covered = 0
-    correct = 0
-    for row in rows_test:
-        states = conformal.concept_states(row["confidences"], row["labels"], 0.5)
-        present = {label for label, state in states.items() if state == "present"}
-        absent_ok = all(state != "ambiguous" for state in states.values())
-        lower, upper = conformal.level_bounds(row["level"], row["labels"], present, set())
-        covered += int(absent_ok and _level_covered(row, present, set()))
-        correct += int(absent_ok and lower == row["actual"])
-    results.append(
+            rows.append(
+                {
+                    "policy": _level_policy_name(policy),
+                    "method": fitted.method,
+                    "alpha": alpha,
+                    "quantile": q,
+                    "quantiles": quantiles,
+                    "calibration": fitted.calibration,
+                    "calibration_questions": len(rows_cal),
+                    **metrics,
+                    "by_count": by_count,
+                }
+            )
+            drift_metrics = _evaluate_level_rows(rows_drift, fitted.quantile_for)
+            drift.append(
+                {
+                    "policy": _level_policy_name(policy),
+                    "method": fitted.method,
+                    "alpha": alpha,
+                    "quantile": q,
+                    "quantiles": quantiles,
+                    **drift_metrics,
+                }
+            )
+    baseline = _evaluate_level_rows(rows_test, lambda _count: 0.5)
+    rows.append(
         {
             "policy": "threshold 0.5",
+            "method": "threshold",
             "alpha": None,
             "quantile": 0.5,
-            "coverage": round(covered / test, 4),
-            "concept_coverage": round(covered / test, 4),
-            "committed": 1.0,
-            "correct_commit": round(correct / test, 4),
-            "mean_width": 0.0,
+            "quantiles": None,
+            "calibration": 0,
+            "calibration_questions": 0,
+            **baseline,
+            "by_count": {
+                str(count): _evaluate_level_rows(
+                    [row for row in rows_test if len(row["labels"]) == count],
+                    lambda _count: 0.5,
+                )
+                for count in LEVEL_COUNTS
+            },
         }
     )
-    return results
+
+    # Multi-seed stability: independent calibration and held-out splits.
+    tracked = ("concept_coverage", "coverage", "committed", "correct_commit", "mean_width")
+    stable_seeds = max(2, int(seeds))
+    per_seed: dict[tuple[str, float], dict[str, list[float]]] = {
+        (policy, alpha): {metric: [] for metric in tracked}
+        for policy in ("bonferroni", "max-score")
+        for alpha in alphas
+    }
+    for index in range(stable_seeds):
+        seed = base_seed + 104729 * (index + 1)
+        cal_rows = _level_split(random.Random(seed), calibration_per_count)
+        test_rows = _level_split(random.Random(seed + 1), test_per_count)
+        for alpha in alphas:
+            policies = _fit_level_policies(cal_rows, alpha)
+            for policy, fitted in policies.items():
+                metrics = _evaluate_level_rows(test_rows, fitted.quantile_for)
+                for metric in tracked:
+                    per_seed[(policy, alpha)][metric].append(float(metrics[metric]))
+    stability = []
+    for policy in ("bonferroni", "max-score"):
+        for alpha in alphas:
+            entry = {
+                "policy": _level_policy_name(policy),
+                "alpha": alpha,
+                "seeds": stable_seeds,
+            }
+            for metric in tracked:
+                mean, half = _mean_and_ci(per_seed[(policy, alpha)][metric])
+                entry["mean_" + metric] = mean
+                entry["ci_" + metric] = half
+            if policy == "max-score":
+                for metric in ("concept_coverage", "committed"):
+                    differences = [
+                        better - base
+                        for better, base in zip(
+                            per_seed[("max-score", alpha)][metric],
+                            per_seed[("bonferroni", alpha)][metric],
+                        )
+                    ]
+                    mean, half = _mean_and_ci(differences)
+                    entry["delta_" + metric] = mean
+                    entry["ci_delta_" + metric] = half
+            stability.append(entry)
+    return {"rows": rows, "stability": stability, "drift": drift, "seeds": stable_seeds}
 
 
 # ------------------------------------------------------------------ ablation
@@ -949,13 +1106,24 @@ def _table(headers: list[str], rows: list[list]) -> str:
     return "\n".join(lines)
 
 
+def _level_quantile_text(row: dict) -> str:
+    quantiles = row.get("quantiles")
+    if quantiles:
+        return " / ".join(
+            "inf" if quantiles.get(str(count)) is None else "%.4f" % quantiles[str(count)]
+            for count in LEVEL_COUNTS
+        )
+    value = row.get("quantile")
+    return "-" if value is None else "%.4f" % value
+
+
 def render_report(
     pcv: dict | None,
     mutation: dict,
     active_rows: list[dict],
     conformal_result: dict,
     report_chain: dict,
-    level_rows: list[dict],
+    levels_result: dict,
     ablation_result: dict,
     robust_rows: list[dict],
 ) -> str:
@@ -1136,35 +1304,116 @@ def render_report(
         "",
         "## Conformal rubric levels",
         "",
+        "Two split-conformal calibrations for per-concept binary states are",
+        "compared on the same simulated reader. The Bonferroni calibration fits",
+        "one per-concept quantile pooled over all concept scores at",
+        "`alpha / max_concepts`, which bounds the union of the per-concept",
+        "errors for any question size up to the ceiling. The max-score",
+        "calibration fits one quantile per concept count `m` on the maximum",
+        "true-state nonconformity of each calibration question, so",
+        "`P(all m concept states covered | m) >= 1 - alpha` without the union",
+        "bound factor. The quantile column lists `m=2 / m=3 / m=4` for the",
+        "max-score rows.",
+        "",
         _table(
-            ["policy", "alpha", "quantile", "concept joint coverage", "level coverage", "committed", "correct when committed", "mean width"],
+            ["policy", "alpha", "quantile", "joint concept coverage", "level coverage", "committed", "correct when committed", "mean width"],
             [
                 [
                     row["policy"],
                     row["alpha"] if row["alpha"] is not None else "-",
-                    row["quantile"],
+                    _level_quantile_text(row),
                     row["concept_coverage"],
                     row["coverage"],
                     row["committed"],
                     row["correct_commit"],
                     row["mean_width"],
                 ]
-                for row in level_rows
+                for row in levels_result["rows"]
             ],
         ),
         "",
-        "A simulated per-concept reader produces a confidence for three rubric",
-        "concepts with overlapping noise and the split-conformal quantile is",
-        "fitted on 6000 calibration concept scores at alpha / 3 (Bonferroni",
-        "over three concepts). The true rubric level is re-derived from the true",
-        "concept states with the scorer's own hit rule. The point-estimate",
-        "threshold commits to every answer; the conformal interval abstains",
-        "whenever the lower and upper level bounds disagree. Level coverage is",
-        "whether the true level lies in the interval spanned by the possible",
-        "concept states, including abstentions, and is at least 1 - alpha in",
-        "this run at every alpha. The confidence distribution is simulated; a",
-        "guarantee for a real local reader needs a calibration split from that",
-        "reader and exchangeability (docs/LIMITS.md).",
+        "Each split has 2000 calibration and 1200 held-out questions per concept",
+        "count (6000 and 3600 questions total). The true rubric level is",
+        "re-derived from the true concept states with the scorer's own hit rule.",
+        "`joint concept coverage` is the exact conformal event that every",
+        "true-state nonconformity is at most the calibration quantile; `level",
+        "coverage` is whether the true level is reachable from the prediction",
+        "sets. The point-estimate threshold commits to every answer; a conformal",
+        "interval abstains whenever the lower and upper level bounds disagree.",
+        "Both calibrations keep level coverage at or above `1 - alpha` at every",
+        "alpha in this run, while the max-score calibration commits to more",
+        "answers at the same target because it does not pay the union-bound",
+        "factor.",
+        "",
+        "Joint concept coverage and commitment by concept count at alpha 0.10:",
+        "",
+        _table(
+            ["policy", "m", "questions", "joint concept coverage", "level coverage", "committed", "correct when committed"],
+            [
+                [
+                    row["policy"],
+                    count,
+                    row["by_count"][str(count)]["questions"],
+                    row["by_count"][str(count)]["concept_coverage"],
+                    row["by_count"][str(count)]["coverage"],
+                    row["by_count"][str(count)]["committed"],
+                    row["by_count"][str(count)]["correct_commit"],
+                ]
+                for row in levels_result["rows"]
+                if row["alpha"] == 0.10 and row["method"] != "threshold"
+                for count in LEVEL_COUNTS
+            ],
+        ),
+        "",
+        "Stability over %d independent calibration and held-out splits (mean and"
+        % levels_result["seeds"],
+        "normal 95 percent interval; the final column is the paired difference",
+        "in commitment, max-score minus Bonferroni, on the same test splits):",
+        "",
+        _table(
+            ["policy", "alpha", "joint concept coverage", "level coverage", "committed", "correct when committed", "delta committed vs Bonferroni"],
+            [
+                [
+                    row["policy"],
+                    row["alpha"],
+                    "%s +- %s" % (row["mean_concept_coverage"], row["ci_concept_coverage"]),
+                    "%s +- %s" % (row["mean_coverage"], row["ci_coverage"]),
+                    "%s +- %s" % (row["mean_committed"], row["ci_committed"]),
+                    row["mean_correct_commit"],
+                    ("%s +- %s" % (row["delta_committed"], row["ci_delta_committed"]))
+                    if "delta_committed" in row
+                    else "-",
+                ]
+                for row in levels_result["stability"]
+            ],
+        ),
+        "",
+        "Exchangeability stress test at the same alphas: the test reader",
+        "confidently swaps stated and absent concepts (confidence means 0.25 for",
+        "stated and 0.75 for absent), so the calibration and test confidence",
+        "distributions are no longer exchangeable:",
+        "",
+        _table(
+            ["policy", "alpha", "quantile", "joint concept coverage", "level coverage", "committed", "correct when committed"],
+            [
+                [
+                    row["policy"],
+                    row["alpha"],
+                    _level_quantile_text(row),
+                    row["concept_coverage"],
+                    row["coverage"],
+                    row["committed"],
+                    row["correct_commit"],
+                ]
+                for row in levels_result["drift"]
+            ],
+        ),
+        "",
+        "The confidence distribution is simulated; a guarantee for a real local",
+        "reader needs a calibration split from that reader and exchangeability.",
+        "The stress test shows why: when exchangeability fails, coverage falls",
+        "far below the nominal target even though the same calibration file is",
+        "used. See docs/LIMITS.md.",
         "",
         "## Evidence-necessity ablation",
         "",
@@ -1257,22 +1506,22 @@ def main(argv: list[str] | None = None) -> int:
     mutation = audit_counterfactual()
     active_rows = run_active_simulation(uniform_world=False) + run_active_simulation(uniform_world=True)
     conformal_result = audit_conformal()
-    level_rows = audit_levels()
+    levels_result = audit_levels()
     robust_rows = run_robust_simulation()
     payload = {
-        "version": 2,
+        "version": 3,
         "generated_by": "scripts/eval_methods.py",
         "pcv": pcv,
         "mutation": mutation,
         "active": active_rows,
         "conformal": conformal_result,
         "report_chain": report_chain,
-        "levels": level_rows,
+        "levels": levels_result,
         "ablation": ablation_result,
         "robust_active": robust_rows,
     }
     report = render_report(
-        pcv, mutation, active_rows, conformal_result, report_chain, level_rows, ablation_result, robust_rows
+        pcv, mutation, active_rows, conformal_result, report_chain, levels_result, ablation_result, robust_rows
     )
     if not args.no_write:
         RESULTS.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

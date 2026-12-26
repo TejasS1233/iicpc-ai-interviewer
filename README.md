@@ -183,10 +183,10 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 397 collected tests (unit, UI server and harness integration) |
+| test suite | 400 collected tests (unit, UI server and harness integration) |
 | hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
-| research methods | 498 / 498 claim certificates and 120 / 120 whole-report chains verify, 840 / 840 report tamperings rejected, 6 / 6 mutants killed by their own tests, conformal level coverage at or above each target (see `docs/METHODS.md`) |
+| research methods | 498 / 498 claim certificates and 120 / 120 whole-report chains verify, 840 / 840 report tamperings rejected, 6 / 6 mutants killed by their own tests, conformal level coverage at or above each target over 10 splits and collapsed under the drift stress test (see `docs/METHODS.md`) |
 | preparation time | about 5.5 s per candidate in-process (limit 600 s) |
 | slowest other reply | 0.094 s (limit 20 s) |
 | memory | about 26 MB peak RSS; 0 MB VRAM |
@@ -202,7 +202,7 @@ Eight additive methods sit on top of the deterministic baseline and are measured
 | Information-gain adaptive interviewing | a categorical belief over the candidate's level in each area, updated by Bayes' rule. The next probe maximises expected information gain while forcing a warm-up question and coverage of every linked project. | `INTERVIEW_ACTIVE=1` |
 | Candidate-constrained reader with conformal abstention | the model may only select rubric option ids with a confidence in 0..1. A risk gate fitted with `(errors + 1) / (accepted + 1) <= alpha` drops low-confidence choices and can abstain to the deterministic keyword path. | `INTERVIEW_GROUNDED_READER=1` and optional `INTERVIEW_CONFORMAL_GATE=<path>` |
 | Whole-report proof chain and ranking certificates | a `pcr1` certificate binds every claim certificate through its project premise and the overall rule to the derived skill and job-fit levels and the ranking key. `verify-report` re-derives the whole chain offline, and `rank` emits a certificate for the ordering. | always on, additive; verify with `python -m app.cli verify-report <path>` |
-| Conformal rubric levels | each rubric concept becomes a binary prediction set, with a Bonferroni split over up to `max_concepts` concepts. The reader commits only when the lower and upper level bounds agree; otherwise it abstains to keyword scoring. | `INTERVIEW_GROUNDED_READER=1` and optional `INTERVIEW_CONFORMAL_LEVELS=<path>` |
+| Conformal rubric levels | each rubric concept becomes a binary prediction set. Two split-conformal calibrations are available: a Bonferroni split over up to `max_concepts` concepts and a max-score calibration that fits one quantile per concept count with no union bound. The reader commits only when the lower and upper level bounds agree; an uncalibrated concept count or a wider interval abstains to keyword scoring. | `INTERVIEW_GROUNDED_READER=1` and optional `INTERVIEW_CONFORMAL_LEVELS=<path>` |
 | Evidence-necessity ablation | each cited repository line range or build quote is removed in memory and the deterministic claim checks are re-run. A status-changing item is load-bearing; a verdict that depends on one item is fragile and becomes a targeted ownership probe. | `INTERVIEW_ABLATION=1` |
 | Robust cost-aware adaptive interviewing | four declared response models update a joint `(model, theta)` belief by Bayes' rule. Probes are ranked by worst-case expected information gain per unit cost, and the planner stops early below declared gain thresholds. Takes precedence over `INTERVIEW_ACTIVE`. | `INTERVIEW_ROBUST_ACTIVE=1` |
 
@@ -213,11 +213,11 @@ Measured by `scripts/eval_methods.py`:
 - **Adaptive selection:** with a six-question pool over two projects, expected information gain reduces posterior entropy to 4.507 nats against 5.093 for the fixed order and raises MAP level accuracy from 0.339 to 0.426 when answers follow the declared response model. Project coverage stays 1.0 for both. Under uniform-noise answers the MAP advantage disappears, which is why the response model is declared as a prior rather than a fitted result.
 - **Conformal gate:** on a simulated 1200 / 1200 calibration and held-out split, gates fitted at alpha 0.05, 0.10 and 0.20 achieve held-out selective risk 0.031, 0.070 and 0.196 at coverage 0.353, 0.474 and 0.693. Split-conformal prediction sets for a simulated three-class reader achieve empirical coverage 0.899 at alpha 0.10 with mean set size 1.23.
 - **Whole-report chain:** 120 / 120 reports and 120 / 120 project premises verify offline, all 840 single-layer tamperings are rejected (including recomputed digests and decision inputs), and the ranking certificate verifies with 2 / 2 tamperings rejected.
-- **Conformal levels:** on a simulated three-concept reader with 6000 calibration concept scores and 4000 held-out questions, concept joint coverage is 0.947, 0.901 and 0.810 at alpha 0.05, 0.10 and 0.20; committed answers are correct 0.965, 0.944 and 0.890 of the time while the interval abstains on 60, 47 and 28 percent of questions, against 0.788 accuracy for always committing at threshold 0.5.
+- **Conformal levels:** on a simulated reader with 2, 3 or 4 concepts per question (2000 calibration and 1200 held-out questions per count), max-score calibration reaches joint concept coverage 0.952, 0.903 and 0.808 and level coverage 0.976, 0.951 and 0.886 at alpha 0.05, 0.10 and 0.20, committing to 46, 59 and 80 percent of questions with 0.967, 0.942 and 0.875 accuracy. Over 10 independent splits it commits to 6.3, 8.3 and 12.5 percentage points more questions than the Bonferroni union bound at the same coverage targets (paired 95 percent intervals exclude zero). When the test reader's confidence signal is inverted, joint coverage at alpha 0.10 falls to 0.039 and committed answers are correct 0.246 of the time, so the guarantee holds only under exchangeability.
 - **Evidence ablation:** across 120 candidates and 498 claim verdicts, 246 cited items were tested, 27 are load-bearing, 219 redundant, 27 verdicts are fragile with one point of failure, and 498 / 498 original verdicts stay unchanged with identical repeats.
 - **Robust adaptive selection:** over 400 seeded trials per world, the robust selector keeps project coverage at 1.0, cuts questions and cost by about 17 and 10 to 17 percent on average over the fixed and single-model active policies, and stops early on 35 to 64 percent of trials. Its conservative worst-case gain gives up some posterior sharpness and MAP accuracy compared with single-model active EIG on worlds that fit that model.
 
-A real risk or coverage guarantee needs a calibration split from the actual local model and exchangeability, and the counterfactual runner executes candidate code, so it is opt-in and bounded rather than a sandbox. Response and cost models are declared priors, not fitted estimates. `docs/LIMITS.md` states these limits; `docs/METHODS.md` gives the algorithms and reproduction commands. Claim and report certificates, ablation and planner summaries and reader badges appear in the local web UI report (see `docs/UI.md`).
+A real risk or coverage guarantee needs a calibration split from the actual local model and exchangeability; the level evaluation fits one quantile per concept count and shows coverage collapsing when a drifted reader swaps stated and absent concepts. The counterfactual runner executes candidate code, so it is opt-in and bounded rather than a sandbox. Response and cost models are declared priors, not fitted estimates. `docs/LIMITS.md` states these limits; `docs/METHODS.md` gives the algorithms and reproduction commands. Claim and report certificates, ablation and planner summaries and reader badges appear in the local web UI report (see `docs/UI.md`).
 
 ## Real-use command line
 
@@ -386,7 +386,7 @@ Compare uses the same deterministic key as the `rank` method.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 397 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 400 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py
@@ -436,7 +436,7 @@ threshold and source. No model is configured by default.
 | `INTERVIEW_ACTIVE` | `1` replaces the fixed question order with expected-information-gain selection |
 | `INTERVIEW_GROUNDED_READER` | `1` uses `judge_answer_options` instead of `judge_answer` for answer reading |
 | `INTERVIEW_CONFORMAL_GATE` | path to a fitted conformal gate JSON; loaded when the grounded reader is enabled |
-| `INTERVIEW_CONFORMAL_LEVELS` | path to a fitted conformal level calibration JSON; loaded when the grounded reader is enabled |
+| `INTERVIEW_CONFORMAL_LEVELS` | path to a fitted conformal level calibration JSON (Bonferroni or max-score per concept count); loaded when the grounded reader is enabled |
 | `INTERVIEW_ABLATION` | `1` enables evidence-necessity ablation and fragile-verdict probes |
 | `INTERVIEW_ROBUST_ACTIVE` | `1` replaces adaptive selection with robust cost-aware selection; takes precedence over `INTERVIEW_ACTIVE` |
 
@@ -478,7 +478,9 @@ Measured, not estimated (`docs/LATENCY.md`):
 - It does not fit the adaptive response model to human answers or claim a conformal risk
   bound from simulated confidences. Both are calibration tools with declared assumptions:
   the adaptive selector reports its prior and response parameters, and a real conformal
-  gate needs a calibration split from the actual local model. See `docs/LIMITS.md`.
+  gate or level calibration needs a calibration split from the actual local model. Level
+  calibration should be stratified by concept count and paired with a drift check because
+  coverage depends on exchangeability. See `docs/LIMITS.md`.
 - It does not run candidate code by default. Mutation-grounded counterfactual probes are
   opt-in, use an allowlisted test command, a copied directory, size caps and a timeout, and
   are not an operating-system sandbox.
@@ -507,7 +509,7 @@ app/
     certificates.py   proof-carrying claim verification: build and re-check certificates
     counterfactual.py mutation-grounded counterfactual probes with static fallback
     active.py         expected-information-gain adaptive probe selection
-    conformal.py      conformal prediction sets and the selective risk gate
+    conformal.py      conformal prediction sets, selective risk gate and level calibrations
     build.py          parsed build/run output as citable evidence
     probes.py         question bank and the rubric each question carries
     planner.py        relevance ordering, 10-question plan, brief plan
@@ -515,7 +517,7 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (seven tasks)
 calibration/          manifest, results and generated reports for the labelled set and methods
-tests/                397 unit, UI and harness-integration tests, including reader, hold-out, persona and methods tests
+tests/                400 unit, UI and harness-integration tests, including reader, hold-out, persona and methods tests
 scripts/             run drivers, calibration builder and runner, methods evaluation, hold-out check and report generators
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/METHODS.md       eight research additions, algorithms, measurements and their limits

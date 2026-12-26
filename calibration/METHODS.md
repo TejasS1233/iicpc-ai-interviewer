@@ -27,11 +27,11 @@ refutation) and the digest check rejects edits to any other field.
 
 | program | mutants | executed | killed | survived | probes | test-kill probes | first run s | cached run s |
 |---|---|---|---|---|---|---|---|---|
-| even_guard | 1 | 1 | 1 | 0 | 1 | 1 | 1.48 | 0.06 |
-| clamp_boundary | 2 | 2 | 2 | 0 | 2 | 2 | 2.11 | 0.11 |
-| boolean_gate | 1 | 1 | 1 | 0 | 1 | 1 | 1.97 | 0.08 |
-| retry_delay | 1 | 1 | 1 | 0 | 1 | 1 | 1.34 | 0.08 |
-| none_guard | 1 | 1 | 1 | 0 | 1 | 1 | 1.52 | 0.02 |
+| even_guard | 1 | 1 | 1 | 0 | 1 | 1 | 1.11 | 0.08 |
+| clamp_boundary | 2 | 2 | 2 | 0 | 2 | 2 | 1.66 | 0.08 |
+| boolean_gate | 1 | 1 | 1 | 0 | 1 | 1 | 1.11 | 0.05 |
+| retry_delay | 1 | 1 | 1 | 0 | 1 | 1 | 1.02 | 0.06 |
+| none_guard | 1 | 1 | 1 | 0 | 1 | 1 | 1.11 | 0.06 |
 
 - Red-baseline control: oracles = static, probes = 1.
 - Static fallback (tests not executed): oracles = static, probes = 2.
@@ -105,25 +105,83 @@ the serialised inputs and checks every digest, so each case is rejected.
 
 ## Conformal rubric levels
 
-| policy | alpha | quantile | concept joint coverage | level coverage | committed | correct when committed | mean width |
-|---|---|---|---|---|---|---|---|
-| conformal levels | 0.05 | 0.7239 | 0.9467 | 0.9735 | 0.403 | 0.9646 | 1.4198 |
-| conformal levels | 0.1 | 0.661 | 0.9012 | 0.95 | 0.533 | 0.9442 | 1.2147 |
-| conformal levels | 0.2 | 0.5851 | 0.8095 | 0.897 | 0.7202 | 0.8896 | 0.9848 |
-| threshold 0.5 | - | 0.5 | 0.7883 | 0.7883 | 1.0 | 0.7883 | 0.0 |
+Two split-conformal calibrations for per-concept binary states are
+compared on the same simulated reader. The Bonferroni calibration fits
+one per-concept quantile pooled over all concept scores at
+`alpha / max_concepts`, which bounds the union of the per-concept
+errors for any question size up to the ceiling. The max-score
+calibration fits one quantile per concept count `m` on the maximum
+true-state nonconformity of each calibration question, so
+`P(all m concept states covered | m) >= 1 - alpha` without the union
+bound factor. The quantile column lists `m=2 / m=3 / m=4` for the
+max-score rows.
 
-A simulated per-concept reader produces a confidence for three rubric
-concepts with overlapping noise and the split-conformal quantile is
-fitted on 6000 calibration concept scores at alpha / 3 (Bonferroni
-over three concepts). The true rubric level is re-derived from the true
-concept states with the scorer's own hit rule. The point-estimate
-threshold commits to every answer; the conformal interval abstains
-whenever the lower and upper level bounds disagree. Level coverage is
-whether the true level lies in the interval spanned by the possible
-concept states, including abstentions, and is at least 1 - alpha in
-this run at every alpha. The confidence distribution is simulated; a
-guarantee for a real local reader needs a calibration split from that
-reader and exchangeability (docs/LIMITS.md).
+| policy | alpha | quantile | joint concept coverage | level coverage | committed | correct when committed | mean width |
+|---|---|---|---|---|---|---|---|
+| conformal levels (Bonferroni) | 0.05 | 0.7422 | 0.9675 | 0.9856 | 0.3767 | 0.983 | 1.3153 |
+| conformal levels (max-score) | 0.05 | 0.6576 / 0.7308 / 0.7377 | 0.9519 | 0.9758 | 0.4589 | 0.9667 | 1.1289 |
+| conformal levels (Bonferroni) | 0.1 | 0.6799 | 0.9256 | 0.9667 | 0.5053 | 0.9599 | 0.9986 |
+| conformal levels (max-score) | 0.1 | 0.5940 / 0.6631 / 0.6777 | 0.9033 | 0.9506 | 0.5931 | 0.9419 | 0.8128 |
+| conformal levels (Bonferroni) | 0.2 | 0.6100 | 0.8633 | 0.9283 | 0.6731 | 0.9212 | 0.6025 |
+| conformal levels (max-score) | 0.2 | 0.5163 / 0.5785 / 0.6022 | 0.8078 | 0.8861 | 0.8 | 0.8753 | 0.3772 |
+| threshold 0.5 | - | 0.5000 | 0.6761 | 0.8094 | 1.0 | 0.8094 | 0.0 |
+
+Each split has 2000 calibration and 1200 held-out questions per concept
+count (6000 and 3600 questions total). The true rubric level is
+re-derived from the true concept states with the scorer's own hit rule.
+`joint concept coverage` is the exact conformal event that every
+true-state nonconformity is at most the calibration quantile; `level
+coverage` is whether the true level is reachable from the prediction
+sets. The point-estimate threshold commits to every answer; a conformal
+interval abstains whenever the lower and upper level bounds disagree.
+Both calibrations keep level coverage at or above `1 - alpha` at every
+alpha in this run, while the max-score calibration commits to more
+answers at the same target because it does not pay the union-bound
+factor.
+
+Joint concept coverage and commitment by concept count at alpha 0.10:
+
+| policy | m | questions | joint concept coverage | level coverage | committed | correct when committed |
+|---|---|---|---|---|---|---|
+| conformal levels (Bonferroni) | 2 | 1200 | 0.955 | 0.9642 | 0.5075 | 0.9442 |
+| conformal levels (Bonferroni) | 3 | 1200 | 0.915 | 0.9658 | 0.4967 | 0.9648 |
+| conformal levels (Bonferroni) | 4 | 1200 | 0.9067 | 0.97 | 0.5117 | 0.9707 |
+| conformal levels (max-score) | 2 | 1200 | 0.9008 | 0.925 | 0.7275 | 0.9129 |
+| conformal levels (max-score) | 3 | 1200 | 0.9033 | 0.9575 | 0.5375 | 0.955 |
+| conformal levels (max-score) | 4 | 1200 | 0.9058 | 0.9692 | 0.5142 | 0.9692 |
+
+Stability over 10 independent calibration and held-out splits (mean and
+normal 95 percent interval; the final column is the paired difference
+in commitment, max-score minus Bonferroni, on the same test splits):
+
+| policy | alpha | joint concept coverage | level coverage | committed | correct when committed | delta committed vs Bonferroni |
+|---|---|---|---|---|---|---|
+| conformal levels (Bonferroni) | 0.05 | 0.9644 +- 0.0017 | 0.983 +- 0.0008 | 0.3806 +- 0.0051 | 0.9781 | - |
+| conformal levels (Bonferroni) | 0.1 | 0.9295 +- 0.0025 | 0.9643 +- 0.0013 | 0.5061 +- 0.0059 | 0.9572 | - |
+| conformal levels (Bonferroni) | 0.2 | 0.8604 +- 0.0043 | 0.9241 +- 0.0028 | 0.6703 +- 0.0082 | 0.9157 | - |
+| conformal levels (max-score) | 0.05 | 0.9517 +- 0.0028 | 0.9751 +- 0.0014 | 0.4439 +- 0.0073 | 0.967 | 0.0633 +- 0.0057 |
+| conformal levels (max-score) | 0.1 | 0.9018 +- 0.0044 | 0.9451 +- 0.0028 | 0.5893 +- 0.0068 | 0.9351 | 0.0832 +- 0.0037 |
+| conformal levels (max-score) | 0.2 | 0.8022 +- 0.0051 | 0.8818 +- 0.003 | 0.7947 +- 0.0081 | 0.8712 | 0.1245 +- 0.0062 |
+
+Exchangeability stress test at the same alphas: the test reader
+confidently swaps stated and absent concepts (confidence means 0.25 for
+stated and 0.75 for absent), so the calibration and test confidence
+distributions are no longer exchangeable:
+
+| policy | alpha | quantile | joint concept coverage | level coverage | committed | correct when committed |
+|---|---|---|---|---|---|---|
+| conformal levels (Bonferroni) | 0.05 | 0.7422 | 0.1289 | 0.5589 | 0.3558 | 0.2631 |
+| conformal levels (max-score) | 0.05 | 0.6576 / 0.7308 / 0.7377 | 0.0839 | 0.5161 | 0.4356 | 0.2538 |
+| conformal levels (Bonferroni) | 0.1 | 0.6799 | 0.0694 | 0.4758 | 0.4925 | 0.2487 |
+| conformal levels (max-score) | 0.1 | 0.5940 / 0.6631 / 0.6777 | 0.0389 | 0.4306 | 0.5992 | 0.2457 |
+| conformal levels (Bonferroni) | 0.2 | 0.6100 | 0.0308 | 0.3817 | 0.6775 | 0.2444 |
+| conformal levels (max-score) | 0.2 | 0.5163 / 0.5785 / 0.6022 | 0.0131 | 0.3372 | 0.8128 | 0.2457 |
+
+The confidence distribution is simulated; a guarantee for a real local
+reader needs a calibration split from that reader and exchangeability.
+The stress test shows why: when exchangeability fails, coverage falls
+far below the nominal target even though the same calibration file is
+used. See docs/LIMITS.md.
 
 ## Evidence-necessity ablation
 

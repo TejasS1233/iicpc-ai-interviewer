@@ -111,7 +111,13 @@
     if (grounded.enabled) {
       const parts = ['option ids only'];
       if (levelCal) {
-        parts.push(`conformal level intervals alpha ${levelCal.alpha}, quantile ${levelCal.quantile == null ? 'inf' : levelCal.quantile} (${levelCal.calibration} calibration concepts)`);
+        const qMap = levelCal.quantiles || {};
+        const counts = Object.keys(qMap).sort((a, b) => Number(a) - Number(b));
+        const qText = counts.length
+          ? counts.map((count) => `m=${count}: ${qMap[count] == null ? 'inf' : qMap[count]}`).join(', ')
+          : (levelCal.quantile == null ? 'inf' : levelCal.quantile);
+        const modeText = levelCal.method === 'max-score-conformal-concepts' ? 'max-score' : 'Bonferroni';
+        parts.push(`conformal level intervals (${modeText}) alpha ${levelCal.alpha}, quantile ${qText} (${levelCal.calibration} calibration questions)`);
       }
       if (gate) {
         parts.push(`gate alpha ${gate.alpha}, threshold ${gate.threshold} (${gate.accepted}/${gate.total} calibration accepted)`);

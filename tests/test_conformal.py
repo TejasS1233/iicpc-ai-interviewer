@@ -17,11 +17,14 @@ import pytest
 from app.copilot import Interviewer
 from app.engine import llm
 from app.engine.conformal import (
+    JOINT_LEVEL_METHOD,
+    LEVEL_METHOD,
     ConformalGate,
     ConformalLevelCalibration,
     concept_states,
     conformal_quantile,
     fit_gate,
+    fit_joint_level_calibration,
     fit_level_calibration,
     level_bounds,
     level_for_hits,
@@ -295,6 +298,73 @@ def test_fit_level_calibration_uses_the_split_conformal_quantile():
         fit_level_calibration(scores, alpha=0.2, max_concepts=0)
 
 
+def test_fit_joint_level_calibration_gives_a_quantile_per_concept_count():
+    rows = [
+        [0.01 * index + 0.002 * offset for offset in range(count)]
+        for count in (2, 3)
+        for index in range(1, 31)
+    ]
+    fitted = fit_joint_level_calibration(rows, alpha=0.2)
+    assert fitted.method == JOINT_LEVEL_METHOD
+    assert fitted.calibration == 60
+    assert fitted.quantile is None
+    assert fitted.max_concepts == 3
+    for count in (2, 3):
+        maxima = [max(row) for row in rows if len(row) == count]
+        assert fitted.quantiles[count] == conformal_quantile(maxima, 0.2)
+        assert fitted.quantile_for(count) == fitted.quantiles[count]
+    # An unseen concept count has no quantile, so a live question abstains.
+    assert fitted.quantile_for(4) is None
+    # Too few calibration questions for the requested alpha -> no finite quantile.
+    sparse = fit_joint_level_calibration([[0.1, 0.2], [0.2, 0.3]], alpha=0.05)
+    assert sparse.quantile_for(2) is None
+    # Empty calibration abstains for every count.
+    empty = fit_joint_level_calibration([], alpha=0.1)
+    assert empty.quantiles == {} and empty.quantile_for(2) is None
+    with pytest.raises(ValueError):
+        fit_joint_level_calibration(rows, alpha=0.0)
+    with pytest.raises(ValueError):
+        fit_joint_level_calibration([[0.1], []], alpha=0.1)
+    with pytest.raises(ValueError):
+        fit_joint_level_calibration([[0.1, 0.2]], alpha=0.1, max_concepts=1)
+    with pytest.raises(ValueError):
+        fit_joint_level_calibration("not rows", alpha=0.1)
+
+
+def test_level_calibration_quantile_for_covers_legacy_and_joint_files(tmp_path, monkeypatch):
+    legacy = ConformalLevelCalibration(alpha=0.1, quantile=0.2, calibration=50, max_concepts=2)
+    assert legacy.quantile_for(1) == 0.2
+    assert legacy.quantile_for(2) == 0.2
+    assert legacy.quantile_for(3) is None
+    uncapped = ConformalLevelCalibration(alpha=0.1, quantile=0.2, calibration=50)
+    assert uncapped.quantile_for(9) == 0.2
+    rows = [[0.1, 0.2], [0.2, 0.3], [0.05, 0.15], [0.1, 0.25], [0.05, 0.1]]
+    joint = fit_joint_level_calibration(rows, alpha=0.2)
+    assert joint.quantiles == {2: 0.3}
+    path = tmp_path / "joint.json"
+    joint.save(str(path))
+    loaded = ConformalLevelCalibration.load(str(path))
+    assert loaded == joint
+    assert loaded.to_dict() == {
+        "method": JOINT_LEVEL_METHOD,
+        "alpha": 0.2,
+        "quantile": None,
+        "calibration": 5,
+        "max_concepts": 2,
+        "quantiles": {"2": 0.3},
+    }
+    monkeypatch.setenv("INTERVIEW_CONFORMAL_LEVELS", str(path))
+    assert load_level_calibration() == joint
+    with pytest.raises(ValueError):
+        ConformalLevelCalibration.from_dict({"alpha": 0.1, "quantile": 0.2, "quantiles": {"x": 0.2}})
+    with pytest.raises(ValueError):
+        ConformalLevelCalibration.from_dict({"alpha": 0.1, "quantile": 0.2, "quantiles": {"0": 0.2}})
+    with pytest.raises(ValueError):
+        ConformalLevelCalibration.from_dict({"alpha": 0.1, "quantile": 0.2, "quantiles": {"2": 3.0}})
+    with pytest.raises(ValueError):
+        ConformalLevelCalibration.from_dict({"alpha": 0.1, "quantile": 0.2, "quantiles": [0.2]})
+
+
 def test_level_calibration_round_trips_through_json_and_the_environment(tmp_path, monkeypatch):
     calibration = ConformalLevelCalibration(alpha=0.1, quantile=0.2, calibration=50)
     path = tmp_path / "levels.json"
@@ -302,7 +372,7 @@ def test_level_calibration_round_trips_through_json_and_the_environment(tmp_path
     loaded = ConformalLevelCalibration.load(str(path))
     assert loaded == calibration
     assert loaded.to_dict() == {
-        "method": "split-conformal-concepts",
+        "method": LEVEL_METHOD,
         "alpha": 0.1,
         "quantile": 0.2,
         "calibration": 50,
@@ -377,6 +447,7 @@ def test_a_calibrated_level_interval_commits_only_when_the_bounds_agree(tmp_path
         "alpha": 0.1,
         "quantile": 0.2,
         "calibration": 50,
+        "method": LEVEL_METHOD,
     }
     assert [choice["state"] for choice in result.payload["choices"]] == ["present", "present", "present"]
     assert "conformal levels alpha=0.10 quantile=0.2000, interval [3, 3]" in result.status
@@ -395,6 +466,72 @@ def test_a_calibrated_level_interval_commits_only_when_the_bounds_agree(tmp_path
     assert partial.payload["absent"] == ["because"]
     assert partial.payload["level_interval"]["lower"] == 3
     assert partial.payload["level_interval"]["upper"] == 3
+
+
+def test_a_max_score_level_calibration_uses_the_quantile_for_its_concept_count(tmp_path):
+    spec = {"level": 3, "group_labels": ["snapshot", "cache", "because"]}
+    joint = ConformalLevelCalibration(
+        alpha=0.1,
+        quantile=None,
+        calibration=60,
+        method=JOINT_LEVEL_METHOD,
+        max_concepts=4,
+        quantiles={2: 0.3, 3: 0.2, 4: 0.25},
+    )
+    result = llm.judge_answer_options(
+        "How does it work?",
+        ANSWER,
+        RUBRIC,
+        config(tmp_path),
+        level_calibration=joint,
+        level_spec=spec,
+    )
+    assert result.used, result.status
+    assert result.payload["stated"] == ["snapshot", "cache", "because"]
+    assert result.payload["level_interval"]["quantile"] == 0.2
+    assert result.payload["level_interval"]["method"] == JOINT_LEVEL_METHOD
+    assert "conformal levels alpha=0.10 quantile=0.2000, interval [3, 3]" in result.status
+
+    # A concept count with no calibrated quantile abstains before any model call.
+    missing = ConformalLevelCalibration(
+        alpha=0.1,
+        quantile=None,
+        calibration=60,
+        method=JOINT_LEVEL_METHOD,
+        max_concepts=4,
+        quantiles={2: 0.3, 4: 0.25},
+    )
+    skipped = llm.judge_answer_options(
+        "How does it work?",
+        ANSWER,
+        RUBRIC,
+        config(tmp_path / "missing"),
+        level_calibration=missing,
+        level_spec=spec,
+    )
+    assert not skipped.used
+    assert "has no quantile for 3 concept(s); calibrated counts 2, 4" in skipped.status
+
+    # A calibrated count whose quantile is infinite (too few calibration
+    # questions) also abstains before any model call.
+    infinite = ConformalLevelCalibration(
+        alpha=0.1,
+        quantile=None,
+        calibration=2,
+        method=JOINT_LEVEL_METHOD,
+        max_concepts=3,
+        quantiles={3: None},
+    )
+    skipped = llm.judge_answer_options(
+        "How does it work?",
+        ANSWER,
+        RUBRIC,
+        config(tmp_path / "infinite"),
+        level_calibration=infinite,
+        level_spec=spec,
+    )
+    assert not skipped.used
+    assert "has no finite quantile for 3 concept(s)" in skipped.status
 
 
 def test_a_question_with_more_concepts_than_the_calibration_covers_abstains(tmp_path):

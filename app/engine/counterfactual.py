@@ -581,11 +581,19 @@ def build_counterfactual_probes(
     max_probes: int = 2,
     run_tests: bool = True,
     timeout: float | None = None,
+    max_mutants: int | None = None,
 ) -> list[Probe]:
-    """Synthesize counterfactual probes for a repository-linked project."""
+    """Synthesize counterfactual probes for a repository-linked project.
+
+    ``max_mutants`` defaults to the small interview budget
+    ``max(MAX_MUTANTS, max_probes)``. A caller that can wait, or a benchmark
+    against a real repository, can raise it to scan more candidate lines when
+    the first few mutants are not killed by the test suite.
+    """
     if repo is None:
         return []
-    mutants = analyze(repo, max_mutants=max(MAX_MUTANTS, max_probes), run_tests=run_tests, timeout=timeout)
+    limit = max(MAX_MUTANTS, max_probes) if max_mutants is None else max(1, int(max_mutants))
+    mutants = analyze(repo, max_mutants=limit, run_tests=run_tests, timeout=timeout)
     probes: list[Probe] = []
     for mutant in mutants:
         if mutant.killed is False or mutant.oracle in ("test-survived", "test-error"):

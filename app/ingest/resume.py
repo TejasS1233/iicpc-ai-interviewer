@@ -230,6 +230,7 @@ class SourceLine:
     y: float | None = None
     size: float | None = None
     bold: bool | None = None
+    links: tuple[str, ...] = ()
 
 
 # ------------------------------------------------------------------- readers
@@ -277,6 +278,20 @@ def _pdf_lines(path: str, pages=None) -> tuple[list[SourceLine], list[str]]:
         plan = split.detect(extracted)
         if plan.status in ("multiple", "unsure"):
             raise split.NeedsPageRange(split.message_for(plan), plan=plan, page_count=extracted.pages)
+    links = [link for link in extracted.links if selected and link.page in {item.page for item in selected}]
+
+    def attached(item) -> tuple[str, ...]:
+        if item.y is None:
+            return ()
+        found: list[str] = []
+        for link in links:
+            if link.page != item.page:
+                continue
+            middle = (link.y0 + link.y1) / 2.0
+            if item.y - 1.0 <= middle <= item.y + max(item.size or 9.0, 8.0) * 1.4 + 2.0:
+                found.append(link.url)
+        return tuple(_unique(found))
+
     lines = [
         SourceLine(
             text=item.text,
@@ -286,6 +301,7 @@ def _pdf_lines(path: str, pages=None) -> tuple[list[SourceLine], list[str]]:
             y=item.y,
             size=item.size,
             bold=item.bold,
+            links=attached(item),
         )
         for index, item in enumerate(selected)
     ]
@@ -569,7 +585,11 @@ def _parse_lines(lines: list[SourceLine], source: str, warnings: list[str]) -> R
     _identify(experiences, "e", 0)
     items = items_mod.build_items(sections, warnings)
     skills = _skills(sections.get("skills", []))
-    links = tuple(_unique(match.group(0).rstrip(".,;") for line in lines for match in [URL.search(line.text)] if match))
+    text_links = [match.group(0).rstrip(".,;") for line in lines for match in [URL.search(line.text)] if match]
+    annotation_links = [
+        url for line in lines for url in line.links if url.lower().startswith(("http://", "https://"))
+    ]
+    links = tuple(_unique(text_links + annotation_links))
     # A resume is untrusted text. Text addressed to a model is recorded in the
     # warnings, never obeyed, and invisible characters are flagged too.
     from ..engine import security
@@ -1115,6 +1135,7 @@ def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> 
             url = match.group(0)
             title = (title[: match.start()] + " " + title[match.end() :]).strip()
         title_line = line
+        annotation_url = _annotation_url(title_line.links)
         index += 1
         # A two-line header puts the role on one line and the employer,
         # location and dates on the next ("Teaching Assistant" / "Penn State
@@ -1137,8 +1158,10 @@ def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> 
                 title = title + " | " + follow_text
                 index += 1
         if url is None:
-            url = _next_url(lines, index, base_x)
+            url = annotation_url or _next_url(lines, index, base_x)
         name, descriptor, dates = _split_title(title)
+        if annotation_url:
+            descriptor = _strip_link_labels(descriptor)
         # Some templates print the organisation and dates first and the role
         # underneath: "Penn State IT Service Desk, University Park, PA  Jan
         # 20xx - Present" / "IT Consultant". The dated line is the header; the
@@ -1244,6 +1267,34 @@ def _projects(lines: list[SourceLine], section: str, default_name: str = "") -> 
             )
         )
     return projects
+
+
+def _annotation_url(links: tuple[str, ...]) -> str | None:
+    """Pick the project link from PDF link annotations on a title line.
+
+    A title can carry a live-demo link and a code link next to each other.
+    A code host wins so repository matching uses the source link.
+    """
+    urls = [url for url in links if url.lower().startswith(("http://", "https://"))]
+    if not urls:
+        return None
+    code_hosts = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org")
+    for url in urls:
+        host = re.sub(r"^https?://(?:www\.)?", "", url.lower()).split("/", 1)[0]
+        if any(host == item or host.endswith("." + item) for item in code_hosts):
+            return url
+    return urls[0]
+
+
+def _strip_link_labels(descriptor: str) -> str:
+    """Drop link label words ("Website | Code") that sat in the title text."""
+    labels = ("website", "code", "demo", "live", "github", "repo", "repository", "link", "video", "paper")
+    pattern = re.compile(r"(?:\s*\|\s*|\s+)(?:%s)\s*$" % "|".join(labels), re.IGNORECASE)
+    previous = None
+    while descriptor and descriptor != previous:
+        previous = descriptor
+        descriptor = pattern.sub("", descriptor).strip(" \t|-")
+    return descriptor
 
 
 def _next_url(lines: list[SourceLine], index: int, base_x: float) -> str | None:

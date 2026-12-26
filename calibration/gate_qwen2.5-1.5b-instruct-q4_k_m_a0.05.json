@@ -1,0 +1,24 @@
+{
+  "acceptance": 0.0,
+  "accepted": 0,
+  "alpha": 0.05,
+  "empirical_risk": 0.0,
+  "errors": 0,
+  "method": "conformal-risk",
+  "provenance": {
+    "alpha": 0.05,
+    "answer_seed": 2026,
+    "dataset": "calibration/real_levels.json",
+    "dataset_sha256": "8876cc0bfe18a2e6ff6e39a9e2c330b36e01630c312e60bf25dc34920e9f0ec8",
+    "declared_coverage": 0.95,
+    "decoding": "temperature 0, top_p 0.1, seed 0, JSON schema",
+    "model": "Qwen2.5-1.5B-Instruct",
+    "prompt_hash": "713af11b7a77b7325ac5511f21b0ead6a4c43085b8458febb006aeb1efae5f59",
+    "prompt_task": "judge_answer_options",
+    "quant": "Q4_K_M",
+    "runner": "llama.cpp b13718 CPU, 8 threads, context 2048",
+    "version": 1
+  },
+  "threshold": 1.0001,
+  "total": 516
+}

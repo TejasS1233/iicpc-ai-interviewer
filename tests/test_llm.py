@@ -211,6 +211,8 @@ def test_scoring_math_never_imports_the_model():
         "llm.classify_question(",
         "llm.resume_structure(",
         "llm.paragraph_requirements(",
+        "llm.model_identity(",
+        "llm.prompt_hash(",
     }
     import re
 

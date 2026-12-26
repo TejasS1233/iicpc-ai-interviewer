@@ -165,6 +165,22 @@ def test_language_check_confirms_and_contradicts(corpus, facts_for):
     assert checks and all(check.status == CONTRADICTED for check in checks)
 
 
+def test_markup_claim_checks_html_and_css_files(corpus, facts_for):
+    facts = facts_for("candidate_01", "selfchat")
+    facts.files.append(
+        type(facts.files[0])(
+            path="index.html",
+            kind="doc",
+            language="text",
+            text="<!doctype html><html><body>Hello</body></html>\n",
+            lines=["<!doctype html><html><body>Hello</body></html>"],
+        )
+    )
+    claim = Claim(text="Added Markdown and HTML export", quote="q", order=0)
+    checks = _check_languages(facts, claim)
+    assert any(check.label == "Uses html" and check.status == "verified" for check in checks)
+
+
 def test_one_numeric_mismatch_alone_is_inconclusive_not_accusation():
     from app.engine.resume import ResumeProject
 

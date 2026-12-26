@@ -248,10 +248,36 @@ def container_name():
     return "skit-" + secrets.token_hex(6)
 
 
+def docker_host_path(path):
+    """A path Docker can mount on this host.
+
+    On Windows a drive path such as C:\\work\\run becomes C:/work/run so the
+    colon belongs only to the drive letter. A POSIX path is returned unchanged.
+    """
+    text = str(path)
+    if os.name == "nt":
+        match = re.match(r"^([A-Za-z]):[\\/](.*)$", text)
+        if match:
+            return match.group(1).upper() + ":/" + match.group(2).replace("\\", "/")
+        return text.replace("\\", "/")
+    return text
+
+
+def path_has_unsupported_colon(path):
+    """True when Docker cannot mount the path because of a colon.
+
+    A Windows drive letter (C:...) is allowed; any other colon is refused.
+    """
+    text = str(path)
+    if os.name == "nt" and re.match(r"^[A-Za-z]:[\\/]", text):
+        return ":" in text[2:]
+    return ":" in text
+
+
 def docker_command(image, data_dir, name, gpus=False):
     command = [
         "docker", "run", "--rm", "-i", "--name", name, "--network", "none", "--pull", "never",
-        "-v", "%s:/data:ro" % data_dir,
+        "-v", "%s:/data:ro" % docker_host_path(data_dir),
     ]
     if gpus:
         command += ["--gpus", "all"]

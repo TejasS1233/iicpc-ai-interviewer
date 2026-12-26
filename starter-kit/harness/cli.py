@@ -8,7 +8,8 @@ from .errors import UsageError
 from .gitutil import require_git
 from .runner import check, find_kit_dir, rank_candidates, repro, run_interview
 from .systems import (
-    ClassSystem, ProcessSystem, class_factory, container_name, docker_command, split_command,
+    ClassSystem, ProcessSystem, class_factory, container_name, docker_command,
+    path_has_unsupported_colon, split_command,
 )
 
 DESCRIPTION = (
@@ -137,7 +138,7 @@ def _system_maker(args):
         raise UsageError("The docker program was not found on the PATH. Docker mode needs Docker.")
 
     def make_container(data_dir, run_dir):
-        if ":" in data_dir:
+        if path_has_unsupported_colon(data_dir):
             raise UsageError(
                 'The output folder path %s contains ":", which Docker cannot mount. Choose another '
                 "folder with --out." % data_dir

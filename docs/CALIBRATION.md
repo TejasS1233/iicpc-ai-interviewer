@@ -261,8 +261,40 @@ git repositories. Setting `--root` reuses or moves the generated tree.
 | `scripts/build_calibration.py` | decides the facts, writes the manifest, materialises resumes, PDFs, repos and builds |
 | `scripts/run_calibration.py` | runs the engine, matches claims, computes metrics, writes results and report |
 | `scripts/build_role_configs.py` | generates the 13 validated role configs |
+| `scripts/run_real_levels.py` | collects or reports real reader choices, exports gates, compares models and measures transfer |
+| `scripts/eval_natural.py` | builds and reports the hand-written natural answer benchmark |
 | `app/roles/*.json` | role definitions consumed at runtime |
 | `calibration/manifest.json` | labelled specifications |
 | `calibration/results.json` | metrics and per-candidate audit rows |
 | `calibration/REPORT.md` | generated summary |
 | `tests/test_calibration.py` | manifest invariants and a three-candidate end-to-end smoke run |
+
+## Fitted gate and level files
+
+`scripts/run_real_levels.py report` writes one gate file per alpha
+(`gate_<slug>_a0.05.json`, `a0.10`, `a0.20`) and two level files
+(`levels_<slug>_bonferroni.json`, `levels_<slug>_max_score.json`). A gate file
+stores `alpha`, `threshold`, `acceptance`, `errors`, `total`, `empirical_risk`
+and `method`. A level file stores `alpha`, `calibration`, `max_concepts`,
+`method`, `quantile` (Bonferroni) or `quantiles` (max-score).
+
+When the input JSON has provenance, the files include a `provenance` block:
+
+| field | meaning |
+| --- | --- |
+| `version` | provenance schema version, currently `1` |
+| `model`, `quant`, `runner` | reader identity from the collected JSON |
+| `prompt_task`, `prompt_hash` | task name and SHA-256 of the reader prompt |
+| `decoding`, `answer_seed` | decoding description and seed used for answers |
+| `dataset`, `dataset_sha256` | relative dataset path and its SHA-256 |
+| `alpha`, `declared_coverage` | gate or level target |
+
+The block is added only when it is non-empty, so older exact-dictionary tests
+still pass. At runtime the UI compares the live reader model and prompt hash
+with this block and lists mismatches in the methods card. It also warns when
+the live model name is unknown. These warnings are informative; they do not
+change a score.
+
+`--calibration-dir <folder>` writes generated files to another folder. A
+reproducibility test uses it to compare the five generated JSON files and
+`REAL_LEVELS.md` against the committed versions.

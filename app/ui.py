@@ -18,6 +18,7 @@ import argparse
 import base64
 import binascii
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -28,6 +29,7 @@ import threading
 import time
 import traceback
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -1133,6 +1135,44 @@ class UiApp:
             raise UiError("no such run: %s" % run_id, 404)
         return self._load_run_payload(folder, run_id)
 
+    def run_bundle(self, run_id: str) -> tuple[bytes, str]:
+        """A zip with the report, evidence appendix, certificates and metadata."""
+        folder = self._resolve_run(run_id)
+        if folder is None:
+            raise UiError("no such run: %s" % run_id, 404)
+        data = self._load_run_payload(folder, run_id)
+        report = data.get("report") or {}
+        certificate_payload = {
+            "schema": "bundle-certificates1",
+            "claim_certificates": report.get("certificates") or {},
+            "claim_certificate_summary": report.get("certificate_summary") or {},
+            "report_certificate": report.get("report_certificate"),
+            "report_certificate_summary": report.get("report_certificate_summary") or {},
+        }
+        buffer = io.BytesIO()
+        included: list[str] = []
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(RUN_FILES):
+                target = _inside(folder, *name.split("/"))
+                if target is not None and os.path.isfile(target):
+                    archive.write(target, name)
+                    included.append(name)
+            archive.writestr("evidence.md", _bundle_evidence(data))
+            archive.writestr("certificates.json", json.dumps(certificate_payload, indent=2, ensure_ascii=False) + "\n")
+            metadata = {
+                "schema": "bundle-metadata1",
+                "run_id": run_id,
+                "candidate": data["run"].get("candidate") or "",
+                "origin": data.get("origin") or "",
+                "created": data.get("created") or "",
+                "files": included + ["evidence.md", "certificates.json", "run_metadata.json"],
+                "meta": data.get("meta") or {},
+                "sources": data.get("sources") or {},
+                "reader": ((report.get("methods") or {}).get("grounded_reader") or {}),
+            }
+            archive.writestr("run_metadata.json", json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
+        return buffer.getvalue(), "%s-bundle.zip" % run_id
+
     def run_file(self, run_id: str, name: str) -> tuple[bytes, str]:
         folder = self._resolve_run(run_id)
         if folder is None:
@@ -1290,6 +1330,34 @@ class UiApp:
                 "skills": {
                     key: (skills.get(key) or {}).get("level") if isinstance(skills.get(key), dict) else None
                     for key in ("ownership", "understanding", "design_reasoning")
+                },
+                "detail": {
+                    "skills": {
+                        key: {
+                            "level": (skills.get(key) or {}).get("level") if isinstance(skills.get(key), dict) else None,
+                            "evidence": (skills.get(key) or {}).get("evidence") or [] if isinstance(skills.get(key), dict) else [],
+                        }
+                        for key in ("ownership", "understanding", "design_reasoning")
+                    },
+                    "job_fit": [
+                        {
+                            "requirement": item.get("requirement") or "",
+                            "level": item.get("level"),
+                            "evidence": item.get("evidence") or [],
+                        }
+                        for item in (report.get("job_fit") or [])
+                        if isinstance(item, dict)
+                    ],
+                    "projects": [
+                        {
+                            "name": item.get("name") or "",
+                            "verdict": item.get("verdict") or "",
+                            "reason": item.get("reason") or "",
+                            "change_verdict": item.get("change_verdict") or [],
+                        }
+                        for item in (report.get("projects") or [])
+                        if isinstance(item, dict)
+                    ],
                 },
             }
         result = copilot.Interviewer().rank({"path": str(payload.get("job") or "")}, entries)
@@ -1471,6 +1539,15 @@ class Handler(BaseHTTPRequestHandler):
                     body, kind = app.run_file(run_id, name)
                     self._send(body, kind)
                     return
+                if action == "/bundle":
+                    body, filename = app.run_bundle(run_id)
+                    self._send(
+                        body,
+                        "application/zip",
+                        200,
+                        {"Content-Disposition": 'attachment; filename="%s"' % filename},
+                    )
+                    return
             raise UiError("not found", 404)
         except Exception as error:  # noqa: BLE001 - every route returns JSON on failure
             self._error(error)
@@ -1529,6 +1606,98 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # ------------------------------------------------------------------ lifecycle
+def _bundle_evidence(data: dict) -> str:
+    """A readable evidence appendix built from the saved brief and report."""
+    report = data.get("report") or {}
+    brief = data.get("brief") or {}
+    run = data.get("run") or {}
+    lines = [
+        "# Evidence appendix",
+        "",
+        "- Run: %s" % run.get("id", ""),
+        "- Candidate: %s" % (run.get("candidate") or ""),
+        "- Created: %s" % (data.get("created") or ""),
+        "- Verdict: %s" % (report.get("verdict") or "No verdict"),
+        "- Summary: %s" % (report.get("summary") or brief.get("summary") or ""),
+        "",
+        "## Skills",
+        "",
+    ]
+    skills = report.get("skills") or {}
+    for area in ("ownership", "understanding", "design_reasoning"):
+        entry = skills.get(area) or {}
+        lines.append("- %s: %s" % (area, "not assessed" if entry.get("level") is None else entry.get("level")))
+    lines += ["", "## Job fit", ""]
+    job_fit = report.get("job_fit") or []
+    if job_fit:
+        lines += ["| requirement | level | evidence |", "| --- | --- | --- |"]
+        for entry in job_fit:
+            evidence = " ".join(
+                json.dumps(item, sort_keys=True, ensure_ascii=False) for item in (entry.get("evidence") or [])
+            )
+            lines.append(
+                "| %s | %s | %s |"
+                % (
+                    str(entry.get("requirement") or "").replace("|", "\\|"),
+                    "not assessed" if entry.get("level") is None else entry.get("level"),
+                    evidence.replace("|", "\\|") or "none",
+                )
+            )
+    else:
+        lines.append("No job-fit entries.")
+    lines += ["", "## Projects and claims", ""]
+    brief_projects = {item.get("name"): item for item in (brief.get("projects") or []) if isinstance(item, dict)}
+    projects = report.get("projects") or []
+    if not projects:
+        lines.append("No repository-linked project verdicts.")
+    for project in projects:
+        lines += ["### %s: %s" % (project.get("name") or "Project", project.get("verdict") or ""), ""]
+        source = brief_projects.get(project.get("name")) or {}
+        for claim in source.get("claims") or []:
+            lines.append("- **%s** %s" % (claim.get("status") or "", claim.get("claim") or ""))
+            for item in claim.get("evidence") or []:
+                lines.append("  - `%s`" % json.dumps(item, sort_keys=True, ensure_ascii=False))
+            ablation = claim.get("ablation")
+            if isinstance(ablation, dict) and ablation.get("fragile"):
+                single = ablation.get("single_point") or {}
+                lines.append(
+                    "  - fragile: the load-bearing item is `%s` (%s)"
+                    % (
+                        json.dumps(single.get("evidence"), sort_keys=True, ensure_ascii=False),
+                        single.get("effect") or "status changes when removed",
+                    )
+                )
+        for statement in source.get("statements") or []:
+            lines.append("- statement: %s" % (statement.get("text") or ""))
+            for item in statement.get("evidence") or []:
+                lines.append("  - `%s`" % json.dumps(item, sort_keys=True, ensure_ascii=False))
+        lines.append("")
+    lines += ["## Reader calibration", ""]
+    grounded = (report.get("methods") or {}).get("grounded_reader") or {}
+    lines.append("- Enabled: %s" % grounded.get("enabled"))
+    lines.append("- Warnings: %s" % ("; ".join(grounded.get("warnings") or []) or "none"))
+    for key in ("gate", "level_calibration"):
+        value = grounded.get(key)
+        if isinstance(value, dict):
+            provenance = value.get("provenance") or {}
+            lines.append(
+                "- %s: alpha %s, provenance model %s %s, prompt hash %s, declared coverage %s"
+                % (
+                    key,
+                    value.get("alpha"),
+                    provenance.get("model", "unknown"),
+                    provenance.get("quant", ""),
+                    str(provenance.get("prompt_hash", ""))[:12] or "unknown",
+                    provenance.get("declared_coverage", "unknown"),
+                )
+            )
+    lines += ["", "## Key evidence", ""]
+    for item in report.get("evidence") or []:
+        lines.append("- `%s`" % json.dumps(item, sort_keys=True, ensure_ascii=False))
+    lines.append("")
+    return "\n".join(lines)
+
+
 def make_server(port: int = 0, runs_dir: str | None = None, app: UiApp | None = None):
     """Build a local server for tests or `main`; port 0 picks a free port."""
     application = app or UiApp(runs_dir)

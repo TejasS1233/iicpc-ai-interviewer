@@ -75,7 +75,12 @@ assumes. If a result seems stronger than this list allows, trust this list.
   not decoded directly. Local OCR is opt-in with `INTERVIEW_OCR=1` and needs
   Tesseract and Poppler on `PATH`; OCR text is unverified and its quotes should
   be checked against the scan. Without OCR, an image-only page produces a
-  warning and an open question, not claims.
+  warning and an open question, not claims. PDF `/Link` annotations with a
+  `/URI` action are read and attached to the line at the same height; when a
+  title has several links, a code-host link wins. Form fields, JavaScript
+  actions, outlines and scanned pages are not read. Link labels such as
+  `Code` or `Website` are removed from a project description only when that
+  line has a link annotation.
 - Undecodable PDF text: a font without a usable ToUnicode map can turn a page
   into symbol salad. A page with at least three corrupt lines and at least 25 %
   of its lines corrupt is dropped with a warning; isolated corrupt lines are
@@ -254,8 +259,11 @@ These eight layers are opt-in or additive and are documented in
   test text and tags the probe `static`. A `test-kill` shows only that some
   test in the suite distinguishes the mutated line from the original. It does
   not show the line is correct, the test is meaningful, or the candidate wrote
-  either. Surviving mutants, which may be equivalent mutants or untested
-  lines, are dropped rather than turned into probes.
+  either.   Surviving mutants, which may be equivalent mutants or untested
+  lines, are dropped rather than turned into probes. The interview default
+  scans 3 mutants, so a real repository can yield static probes even when its
+  suite kills mutants later in the list; `build_counterfactual_probes`
+  accepts `max_mutants` for a larger scan.
 - **Information-gain adaptive interviewing** uses a declared uniform prior and
   monotone response model (`PRIOR`, `RESPONSE` in `active.py`), not parameters
   fitted to human answers. Expected-information-gain scores are therefore
@@ -290,7 +298,11 @@ These eight layers are opt-in or additive and are documented in
   and accepted, and every question returned at least one choice, so no
   question fell back solely because the reader returned an empty list.
   Split-conformal prediction sets are evaluated for the three-class reader
-  and the level calibration below; they do not change a claim verdict.
+  and the level calibration below; they do not change a claim verdict. A gate
+  or level file records provenance (model, quant, runner, prompt hash,
+  decoding, dataset digest, alpha and coverage); the UI warns when the live
+  reader or prompt does not match, and when the live model name is missing.
+  The warning does not block the run.
 - **Whole-report proof chains and ranking certificates** re-derive the
   project, overall, derived and rank results from serialised inputs and
   digests. They prove internal consistency and tamper evidence relative to
@@ -329,15 +341,24 @@ These eight layers are opt-in or additive and are documented in
   at alpha 0.05, 0.10 and 0.20 and committed to no held-out level, abstaining
   to deterministic scoring on every question. That is the safe outcome, and it shows this
   reader's confidences do not support certified levels. The answers are
-  scripted construction-labeled text, not human interview answers, and the
-  run is CPU-only for one model, prompt and quantization; no Colab GPU result
-  is recorded yet (`scripts/colab_collect.py` and
-  `scripts/colab_real_levels.ipynb` provide that path). A missing or
-  malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not configured
-  (`load_level_calibration` returns `None`), so the reader runs without
-  level-interval abstention. Abstention falls back to keyword scoring, so a
-  wider interval can lower a level rather than raise it; it never changes the
-  threshold constants or a verdict.
+  scripted construction-labeled text, not human interview answers. The 7B run
+  (`calibration/REAL_LEVELS_qwen2.5-7b.md`, 349 of 350 questions, one failed)
+  returns graded confidences and has raw level accuracy 0.6905; max-score
+  commits on 0.0468 of questions at alpha 0.20 with level coverage 0.9892, and
+  on none at alpha 0.05 or 0.10. A gate fitted on 7B accepts every 1.5B choice
+  at alpha 0.10 with selective risk 0.1570, and a gate fitted on 1.5B accepts
+  no 7B choice. Calibration is therefore model, prompt, quantization and
+  distribution specific. The hand-written natural answer benchmark uses 48
+  rows from one annotator, 8 probes and 6 styles. Its 1.5B transfer result is
+  negative: gates and level calibrations at alpha 0.05 and 0.10 fall back to
+  keyword scoring on every row, and the gate at alpha 0.20 has exact row
+  0.1042 against 0.3958 for keyword scoring. This benchmark is small and not a
+  human-interview sample. The 7B natural-answer collection was not run. A
+  missing or malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not
+  configured (`load_level_calibration` returns `None`), so the reader runs
+  without level-interval abstention. Abstention falls back to keyword scoring,
+  so a wider interval can lower a level rather than raise it; it never changes
+  the threshold constants or a verdict.
 - **Evidence-necessity ablation** re-runs deterministic claim checks on an
   in-memory clone with cited lines blanked or build facts dropped. It measures
   sensitivity of those checks to the recorded citation, not whether the

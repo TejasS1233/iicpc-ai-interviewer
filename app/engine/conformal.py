@@ -72,6 +72,7 @@ class ConformalGate:
     total: int
     errors: int
     method: str = "conformal-risk"
+    provenance: dict = field(default_factory=dict)
 
     @property
     def empirical_risk(self) -> float:
@@ -85,7 +86,7 @@ class ConformalGate:
         return float(confidence) >= self.threshold
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "method": self.method,
             "alpha": round(self.alpha, 6),
             "threshold": round(self.threshold, 6),
@@ -95,6 +96,9 @@ class ConformalGate:
             "empirical_risk": round(self.empirical_risk, 6),
             "acceptance": round(self.acceptance, 6),
         }
+        if self.provenance:
+            payload["provenance"] = self.provenance
+        return payload
 
     @classmethod
     def from_dict(cls, payload: dict) -> "ConformalGate":
@@ -106,6 +110,9 @@ class ConformalGate:
             raise ValueError("alpha must be between 0 and 1")
         if not 0.0 <= threshold <= 1.0001:
             raise ValueError("threshold must be a confidence value in 0..1")
+        provenance = payload.get("provenance") or {}
+        if not isinstance(provenance, dict):
+            raise ValueError("provenance must be an object")
         return cls(
             alpha=alpha,
             threshold=threshold,
@@ -113,6 +120,7 @@ class ConformalGate:
             total=int(payload.get("total", 0)),
             errors=int(payload.get("errors", 0)),
             method=str(payload.get("method", "conformal-risk")),
+            provenance=dict(provenance),
         )
 
     def save(self, path: str) -> None:
@@ -215,6 +223,7 @@ class ConformalLevelCalibration:
     # original Bonferroni calibration, whose single ``quantile`` applies to
     # every question up to ``max_concepts``.
     quantiles: dict[int, float | None] = field(default_factory=dict)
+    provenance: dict = field(default_factory=dict)
 
     def quantile_for(self, concept_count: int) -> float | None:
         """The quantile to use for a live question with ``concept_count`` concepts."""
@@ -238,6 +247,8 @@ class ConformalLevelCalibration:
                 str(count): None if value is None else round(value, 6)
                 for count, value in sorted(self.quantiles.items())
             }
+        if self.provenance:
+            payload["provenance"] = self.provenance
         return payload
 
     @classmethod
@@ -277,6 +288,9 @@ class ConformalLevelCalibration:
             quantiles[count] = min(1.0, max(0.0, number))
         if quantiles:
             max_concepts = max(max_concepts, max(quantiles))
+        provenance = payload.get("provenance") or {}
+        if not isinstance(provenance, dict):
+            raise ValueError("provenance must be an object")
         return cls(
             alpha=alpha,
             quantile=None if quantile is None else min(1.0, max(0.0, quantile)),
@@ -284,6 +298,7 @@ class ConformalLevelCalibration:
             method=str(payload.get("method", LEVEL_METHOD)),
             max_concepts=max_concepts,
             quantiles=quantiles,
+            provenance=dict(provenance),
         )
 
     def save(self, path: str) -> None:
@@ -471,6 +486,54 @@ def level_bounds(
     return lower, upper
 
 
+def provenance_mismatches(
+    calibration,
+    live_model: str = "",
+    live_quant: str = "",
+    live_prompt_hash: str = "",
+) -> list[str]:
+    """Warnings when a fitted calibration does not match the live reader.
+
+    Calibration is specific to one model, quantization, prompt and input
+    distribution. An empty provenance block cannot be checked at all, so it
+    gets the strongest warning. A missing live setting is reported because the
+    operator has not declared which model or prompt is actually running.
+    """
+    provenance = getattr(calibration, "provenance", None) or {}
+    if not isinstance(provenance, dict) or not provenance:
+        return [
+            "this calibration file has no provenance metadata; it cannot be checked against the live model or prompt"
+        ]
+    warnings: list[str] = []
+    fitted_model = str(provenance.get("model", "") or "").strip()
+    fitted_quant = str(provenance.get("quant", "") or "").strip()
+    fitted_hash = str(provenance.get("prompt_hash", "") or "").strip()
+    if fitted_model:
+        if not live_model:
+            warnings.append(
+                "the live model name is not set (INTERVIEW_MODEL_NAME); the calibration was fitted for %s"
+                % fitted_model
+            )
+        elif live_model != fitted_model:
+            warnings.append(
+                "the live model %r differs from the calibrated model %r" % (live_model, fitted_model)
+            )
+    if fitted_quant and live_quant and live_quant != fitted_quant:
+        warnings.append(
+            "the live quantization %r differs from the calibrated quantization %r"
+            % (live_quant, fitted_quant)
+        )
+    if fitted_hash:
+        if not live_prompt_hash:
+            warnings.append("the live prompt hash is unavailable, so the calibration prompt cannot be checked")
+        elif live_prompt_hash != fitted_hash:
+            warnings.append(
+                "the live reader prompt hash %s differs from the calibrated prompt hash %s"
+                % (live_prompt_hash[:12], fitted_hash[:12])
+            )
+    return warnings
+
+
 __all__ = [
     "DEFAULT_ALPHA",
     "DEFAULT_GATE_NAME",
@@ -491,4 +554,5 @@ __all__ = [
     "load_gate",
     "load_level_calibration",
     "prediction_set",
+    "provenance_mismatches",
 ]

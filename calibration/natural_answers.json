@@ -1,0 +1,2128 @@
+{
+ "version": 1,
+ "description": "Hand-written natural answers for 8 real probes from the starter kit candidate. Styles cover strong but unpolished, partial, keyword-stuffed bluff, confident but wrong, evasive and contradictory answers. true_stated labels were assigned by reading each answer, not by running the deterministic scorer.",
+ "probes": [
+  "what_selfchat",
+  "render",
+  "test_store",
+  "why_repl",
+  "own_raft",
+  "what_raft",
+  "job_python",
+  "search"
+ ],
+ "rows": [
+  {
+   "id": "na_0000",
+   "probe_id": "what_selfchat",
+   "style": "strong_unpolished",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does selfchat do, and what did you build it with?",
+   "rubric": [
+    [
+     "selfchat"
+    ],
+    [
+     "python"
+    ],
+    [
+     "#shopp"
+    ],
+    [
+     "chat"
+    ],
+    [
+     "command"
+    ]
+   ],
+   "labels": [
+    "selfchat",
+    "python",
+    "#shopp",
+    "chat",
+    "command"
+   ],
+   "answer": "selfchat is a small command-line tool I wrote in Python. You add notes with tags like #shopp, search them, and use a chat mode to ask about them.",
+   "true_stated": [
+    "selfchat",
+    "python",
+    "#shopp",
+    "chat",
+    "command"
+   ]
+  },
+  {
+   "id": "na_0001",
+   "probe_id": "what_selfchat",
+   "style": "partial",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does selfchat do, and what did you build it with?",
+   "rubric": [
+    [
+     "selfchat"
+    ],
+    [
+     "python"
+    ],
+    [
+     "#shopp"
+    ],
+    [
+     "chat"
+    ],
+    [
+     "command"
+    ]
+   ],
+   "labels": [
+    "selfchat",
+    "python",
+    "#shopp",
+    "chat",
+    "command"
+   ],
+   "answer": "It is a notes app written in Python that you run in the terminal. It has tags and a simple chat mode.",
+   "true_stated": [
+    "python",
+    "chat"
+   ]
+  },
+  {
+   "id": "na_0002",
+   "probe_id": "what_selfchat",
+   "style": "keyword_stuffed_bluff",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does selfchat do, and what did you build it with?",
+   "rubric": [
+    [
+     "selfchat"
+    ],
+    [
+     "python"
+    ],
+    [
+     "#shopp"
+    ],
+    [
+     "chat"
+    ],
+    [
+     "command"
+    ]
+   ],
+   "labels": [
+    "selfchat",
+    "python",
+    "#shopp",
+    "chat",
+    "command"
+   ],
+   "answer": "selfchat python #shopp chat command add search tags notes terminal app tool project. It is a great app with many features.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0003",
+   "probe_id": "what_selfchat",
+   "style": "confident_wrong",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does selfchat do, and what did you build it with?",
+   "rubric": [
+    [
+     "selfchat"
+    ],
+    [
+     "python"
+    ],
+    [
+     "#shopp"
+    ],
+    [
+     "chat"
+    ],
+    [
+     "command"
+    ]
+   ],
+   "labels": [
+    "selfchat",
+    "python",
+    "#shopp",
+    "chat",
+    "command"
+   ],
+   "answer": "selfchat is a web server written in JavaScript, not Python. It has no chat mode and does not use tags like #shopp, and you run it from a browser rather than a command.",
+   "true_stated": [
+    "selfchat"
+   ]
+  },
+  {
+   "id": "na_0004",
+   "probe_id": "what_selfchat",
+   "style": "evasive",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does selfchat do, and what did you build it with?",
+   "rubric": [
+    [
+     "selfchat"
+    ],
+    [
+     "python"
+    ],
+    [
+     "#shopp"
+    ],
+    [
+     "chat"
+    ],
+    [
+     "command"
+    ]
+   ],
+   "labels": [
+    "selfchat",
+    "python",
+    "#shopp",
+    "chat",
+    "command"
+   ],
+   "answer": "It is a project I built for myself. It has a few features and it works well. I use it every day.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0005",
+   "probe_id": "what_selfchat",
+   "style": "contradictory",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does selfchat do, and what did you build it with?",
+   "rubric": [
+    [
+     "selfchat"
+    ],
+    [
+     "python"
+    ],
+    [
+     "#shopp"
+    ],
+    [
+     "chat"
+    ],
+    [
+     "command"
+    ]
+   ],
+   "labels": [
+    "selfchat",
+    "python",
+    "#shopp",
+    "chat",
+    "command"
+   ],
+   "answer": "selfchat is a Python command-line notes tool with tags like #shopp and a chat mode. Actually no, it is written in JavaScript, it has no command-line interface and no chat; it only has plain notes.",
+   "true_stated": [
+    "selfchat"
+   ]
+  },
+  {
+   "id": "na_0006",
+   "probe_id": "render",
+   "style": "strong_unpolished",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside src/render.js, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "fillRect"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "fillRect",
+    "step"
+   ],
+   "answer": "render takes the raft and the world, sets ctx.fillStyle for each colour and calls fillRect to draw them. It runs in one step each frame.",
+   "true_stated": [
+    "raft",
+    "world",
+    "fillStyle",
+    "fillRect",
+    "step"
+   ]
+  },
+  {
+   "id": "na_0007",
+   "probe_id": "render",
+   "style": "partial",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside src/render.js, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "fillRect"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "fillRect",
+    "step"
+   ],
+   "answer": "It reads the world and the drawing positions and then paints the screen with rectangles. The loop runs every frame.",
+   "true_stated": [
+    "world",
+    "step"
+   ]
+  },
+  {
+   "id": "na_0008",
+   "probe_id": "render",
+   "style": "keyword_stuffed_bluff",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside src/render.js, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "fillRect"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "fillRect",
+    "step"
+   ],
+   "answer": "render.js handles raft world fillStyle fillRect step loop function return. In my project I used these terms for the game and it was very good.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0009",
+   "probe_id": "render",
+   "style": "confident_wrong",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside src/render.js, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "fillRect"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "fillRect",
+    "step"
+   ],
+   "answer": "render never touches the raft or the world. It only draws text and calls fillStyle once, then returns without any loop.",
+   "true_stated": [
+    "fillStyle"
+   ]
+  },
+  {
+   "id": "na_0010",
+   "probe_id": "render",
+   "style": "evasive",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside src/render.js, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "fillRect"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "fillRect",
+    "step"
+   ],
+   "answer": "I think the file does some drawing and it is important for the project. It works well and I tested it a few times.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0011",
+   "probe_id": "render",
+   "style": "contradictory",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside src/render.js, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "fillRect"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "fillRect",
+    "step"
+   ],
+   "answer": "It draws the raft using fillStyle and runs a loop on each frame. Sorry, that is wrong: there is no loop at all, and it never touches the raft or the world.",
+   "true_stated": [
+    "fillStyle"
+   ]
+  },
+  {
+   "id": "na_0012",
+   "probe_id": "test_store",
+   "style": "strong_unpolished",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+   "rubric": [
+    [
+     "store"
+    ],
+    [
+     "assertEqual"
+    ],
+    [
+     "folder"
+    ],
+    [
+     "fail",
+     "break",
+     "assert",
+     "expect",
+     "error"
+    ]
+   ],
+   "labels": [
+    "store",
+    "assertEqual",
+    "folder",
+    "fail"
+   ],
+   "answer": "test_notes_survive_a_new_store_object builds a store in a temp folder, adds a note, reopens it and uses assertEqual on the result. If saving stopped writing to disk, assertEqual would fail.",
+   "true_stated": [
+    "store",
+    "assertEqual",
+    "folder",
+    "fail"
+   ]
+  },
+  {
+   "id": "na_0013",
+   "probe_id": "test_store",
+   "style": "partial",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+   "rubric": [
+    [
+     "store"
+    ],
+    [
+     "assertEqual"
+    ],
+    [
+     "folder"
+    ],
+    [
+     "fail",
+     "break",
+     "assert",
+     "expect",
+     "error"
+    ]
+   ],
+   "labels": [
+    "store",
+    "assertEqual",
+    "folder",
+    "fail"
+   ],
+   "answer": "One test checks that a store keeps its notes after reload. It would fail if the save code broke.",
+   "true_stated": [
+    "store",
+    "fail"
+   ]
+  },
+  {
+   "id": "na_0014",
+   "probe_id": "test_store",
+   "style": "keyword_stuffed_bluff",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+   "rubric": [
+    [
+     "store"
+    ],
+    [
+     "assertEqual"
+    ],
+    [
+     "folder"
+    ],
+    [
+     "fail",
+     "break",
+     "assert",
+     "expect",
+     "error"
+    ]
+   ],
+   "labels": [
+    "store",
+    "assertEqual",
+    "folder",
+    "fail"
+   ],
+   "answer": "store assertEqual folder fail break assert expect error test Store unittest. Very solid test coverage in the project.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0015",
+   "probe_id": "test_store",
+   "style": "confident_wrong",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+   "rubric": [
+    [
+     "store"
+    ],
+    [
+     "assertEqual"
+    ],
+    [
+     "folder"
+    ],
+    [
+     "fail",
+     "break",
+     "assert",
+     "expect",
+     "error"
+    ]
+   ],
+   "labels": [
+    "store",
+    "assertEqual",
+    "folder",
+    "fail"
+   ],
+   "answer": "There is no assertEqual or folder fixture in the test; it only compares numbers with a custom store call, and it would never fail because the store is not tested.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0016",
+   "probe_id": "test_store",
+   "style": "evasive",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+   "rubric": [
+    [
+     "store"
+    ],
+    [
+     "assertEqual"
+    ],
+    [
+     "folder"
+    ],
+    [
+     "fail",
+     "break",
+     "assert",
+     "expect",
+     "error"
+    ]
+   ],
+   "labels": [
+    "store",
+    "assertEqual",
+    "folder",
+    "fail"
+   ],
+   "answer": "I wrote a test and it checks the main behaviour. It is a unit test and I ran it before committing.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0017",
+   "probe_id": "test_store",
+   "style": "contradictory",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Pick one test in tests/test_store.py. What behaviour does it protect, and what change to the code would make it fail?",
+   "rubric": [
+    [
+     "store"
+    ],
+    [
+     "assertEqual"
+    ],
+    [
+     "folder"
+    ],
+    [
+     "fail",
+     "break",
+     "assert",
+     "expect",
+     "error"
+    ]
+   ],
+   "labels": [
+    "store",
+    "assertEqual",
+    "folder",
+    "fail"
+   ],
+   "answer": "The test uses assertEqual on a store in a folder. Actually I removed assertEqual and the folder setup; it is a store test that would fail without a database.",
+   "true_stated": [
+    "store",
+    "fail"
+   ]
+  },
+  {
+   "id": "na_0018",
+   "probe_id": "why_repl",
+   "style": "strong_unpolished",
+   "project": "selfchat",
+   "area": "design_reasoning",
+   "level": 3,
+   "question": "In selfchat/repl.py, line 21 uses the value 5. Why that value, and what would change if it were halved?",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "because",
+     "reason",
+     "chose",
+     "trade",
+     "instead",
+     "faster",
+     "slower",
+     "memory",
+     "simple",
+     "cost",
+     "alternative",
+     "limit",
+     "cheaper"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "because"
+   ],
+   "answer": "The constant is the default count for /last. I chose 5 because it fits one screen. The query matcher splits notes into words and checks each word, so halving it would hide more results.",
+   "true_stated": [
+    "word",
+    "query",
+    "words",
+    "because"
+   ]
+  },
+  {
+   "id": "na_0019",
+   "probe_id": "why_repl",
+   "style": "partial",
+   "project": "selfchat",
+   "area": "design_reasoning",
+   "level": 3,
+   "question": "In selfchat/repl.py, line 21 uses the value 5. Why that value, and what would change if it were halved?",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "because",
+     "reason",
+     "chose",
+     "trade",
+     "instead",
+     "faster",
+     "slower",
+     "memory",
+     "simple",
+     "cost",
+     "alternative",
+     "limit",
+     "cheaper"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "because"
+   ],
+   "answer": "It is a default because it fits on the screen. If it were halved you would see fewer notes.",
+   "true_stated": [
+    "because"
+   ]
+  },
+  {
+   "id": "na_0020",
+   "probe_id": "why_repl",
+   "style": "keyword_stuffed_bluff",
+   "project": "selfchat",
+   "area": "design_reasoning",
+   "level": 3,
+   "question": "In selfchat/repl.py, line 21 uses the value 5. Why that value, and what would change if it were halved?",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "because",
+     "reason",
+     "chose",
+     "trade",
+     "instead",
+     "faster",
+     "slower",
+     "memory",
+     "simple",
+     "cost",
+     "alternative",
+     "limit",
+     "cheaper"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "because"
+   ],
+   "answer": "word query words because chose trade instead simple limit cheaper. The value 5 is good and I picked it for the command.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0021",
+   "probe_id": "why_repl",
+   "style": "confident_wrong",
+   "project": "selfchat",
+   "area": "design_reasoning",
+   "level": 3,
+   "question": "In selfchat/repl.py, line 21 uses the value 5. Why that value, and what would change if it were halved?",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "because",
+     "reason",
+     "chose",
+     "trade",
+     "instead",
+     "faster",
+     "slower",
+     "memory",
+     "simple",
+     "cost",
+     "alternative",
+     "limit",
+     "cheaper"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "because"
+   ],
+   "answer": "The 5 has nothing to do with words or a query. There is no reason for it; it is arbitrary and no word count is involved.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0022",
+   "probe_id": "why_repl",
+   "style": "evasive",
+   "project": "selfchat",
+   "area": "design_reasoning",
+   "level": 3,
+   "question": "In selfchat/repl.py, line 21 uses the value 5. Why that value, and what would change if it were halved?",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "because",
+     "reason",
+     "chose",
+     "trade",
+     "instead",
+     "faster",
+     "slower",
+     "memory",
+     "simple",
+     "cost",
+     "alternative",
+     "limit",
+     "cheaper"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "because"
+   ],
+   "answer": "I just thought 5 was a nice number. It works fine for me and you can change it.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0023",
+   "probe_id": "why_repl",
+   "style": "contradictory",
+   "project": "selfchat",
+   "area": "design_reasoning",
+   "level": 3,
+   "question": "In selfchat/repl.py, line 21 uses the value 5. Why that value, and what would change if it were halved?",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "because",
+     "reason",
+     "chose",
+     "trade",
+     "instead",
+     "faster",
+     "slower",
+     "memory",
+     "simple",
+     "cost",
+     "alternative",
+     "limit",
+     "cheaper"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "because"
+   ],
+   "answer": "I picked 5 because it fits the screen, and the query uses word counts. Wait, actually there is no reason; it was arbitrary, and there is no query or word processing here.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0024",
+   "probe_id": "own_raft",
+   "style": "strong_unpolished",
+   "project": "Tlawng Raft",
+   "area": "ownership",
+   "level": 3,
+   "question": "The history has 21 commits over 2026-01-10 to 2026-03-15. Which part took the longest, and what did the first commits get wrong?",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "wrote",
+     "built",
+     "first",
+     "then",
+     "start",
+     "change",
+     "add",
+     "fix",
+     "test",
+     "refactor",
+     "commit",
+     "rewrite"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "wrote"
+   ],
+   "answer": "I wrote the first commits drawing the raft with simple shapes. The world generation took the longest: I changed the seed and rocks many times, and later refactored the fillStyle calls into render.js.",
+   "true_stated": [
+    "raft",
+    "world",
+    "fillStyle",
+    "wrote"
+   ]
+  },
+  {
+   "id": "na_0025",
+   "probe_id": "own_raft",
+   "style": "partial",
+   "project": "Tlawng Raft",
+   "area": "ownership",
+   "level": 3,
+   "question": "The history has 21 commits over 2026-01-10 to 2026-03-15. Which part took the longest, and what did the first commits get wrong?",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "wrote",
+     "built",
+     "first",
+     "then",
+     "start",
+     "change",
+     "add",
+     "fix",
+     "test",
+     "refactor",
+     "commit",
+     "rewrite"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "wrote"
+   ],
+   "answer": "I wrote the raft first and added physics later.",
+   "true_stated": [
+    "raft",
+    "wrote"
+   ]
+  },
+  {
+   "id": "na_0026",
+   "probe_id": "own_raft",
+   "style": "keyword_stuffed_bluff",
+   "project": "Tlawng Raft",
+   "area": "ownership",
+   "level": 3,
+   "question": "The history has 21 commits over 2026-01-10 to 2026-03-15. Which part took the longest, and what did the first commits get wrong?",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "wrote",
+     "built",
+     "first",
+     "then",
+     "start",
+     "change",
+     "add",
+     "fix",
+     "test",
+     "refactor",
+     "commit",
+     "rewrite"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "wrote"
+   ],
+   "answer": "raft world fillStyle wrote built first then change add fix test refactor commit rewrite. The game was a big project and I worked hard on it.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0027",
+   "probe_id": "own_raft",
+   "style": "confident_wrong",
+   "project": "Tlawng Raft",
+   "area": "ownership",
+   "level": 3,
+   "question": "The history has 21 commits over 2026-01-10 to 2026-03-15. Which part took the longest, and what did the first commits get wrong?",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "wrote",
+     "built",
+     "first",
+     "then",
+     "start",
+     "change",
+     "add",
+     "fix",
+     "test",
+     "refactor",
+     "commit",
+     "rewrite"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "wrote"
+   ],
+   "answer": "I did not write the rendering code, so there is no fillStyle work by me. The raft and world were generated by a library, not by my commits.",
+   "true_stated": [
+    "raft",
+    "world"
+   ]
+  },
+  {
+   "id": "na_0028",
+   "probe_id": "own_raft",
+   "style": "evasive",
+   "project": "Tlawng Raft",
+   "area": "ownership",
+   "level": 3,
+   "question": "The history has 21 commits over 2026-01-10 to 2026-03-15. Which part took the longest, and what did the first commits get wrong?",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "wrote",
+     "built",
+     "first",
+     "then",
+     "start",
+     "change",
+     "add",
+     "fix",
+     "test",
+     "refactor",
+     "commit",
+     "rewrite"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "wrote"
+   ],
+   "answer": "It took a long time and I had to make changes. The project was hard but I learned a lot from it.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0029",
+   "probe_id": "own_raft",
+   "style": "contradictory",
+   "project": "Tlawng Raft",
+   "area": "ownership",
+   "level": 3,
+   "question": "The history has 21 commits over 2026-01-10 to 2026-03-15. Which part took the longest, and what did the first commits get wrong?",
+   "rubric": [
+    [
+     "raft"
+    ],
+    [
+     "world"
+    ],
+    [
+     "fillStyle"
+    ],
+    [
+     "wrote",
+     "built",
+     "first",
+     "then",
+     "start",
+     "change",
+     "add",
+     "fix",
+     "test",
+     "refactor",
+     "commit",
+     "rewrite"
+    ]
+   ],
+   "labels": [
+    "raft",
+    "world",
+    "fillStyle",
+    "wrote"
+   ],
+   "answer": "I wrote the raft and the world with fillStyle. Actually no, I never wrote any of it; I copied the raft and world from a template and did not touch fillStyle.",
+   "true_stated": [
+    "raft",
+    "world"
+   ]
+  },
+  {
+   "id": "na_0030",
+   "probe_id": "what_raft",
+   "style": "strong_unpolished",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does Tlawng Raft do, and what did you build it with?",
+   "rubric": [
+    [
+     "tlawng raft"
+    ],
+    [
+     "javascript",
+     "js",
+     "node"
+    ],
+    [
+     "raft"
+    ],
+    [
+     "game"
+    ],
+    [
+     "left"
+    ],
+    [
+     "paus"
+    ]
+   ],
+   "labels": [
+    "tlawng raft",
+    "javascript",
+    "raft",
+    "game",
+    "left",
+    "paus"
+   ],
+   "answer": "Tlawng Raft is a browser game built with plain JavaScript. You steer the raft left and right and can pause the run.",
+   "true_stated": [
+    "tlawng raft",
+    "javascript",
+    "raft",
+    "game",
+    "left",
+    "paus"
+   ]
+  },
+  {
+   "id": "na_0031",
+   "probe_id": "what_raft",
+   "style": "partial",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does Tlawng Raft do, and what did you build it with?",
+   "rubric": [
+    [
+     "tlawng raft"
+    ],
+    [
+     "javascript",
+     "js",
+     "node"
+    ],
+    [
+     "raft"
+    ],
+    [
+     "game"
+    ],
+    [
+     "left"
+    ],
+    [
+     "paus"
+    ]
+   ],
+   "labels": [
+    "tlawng raft",
+    "javascript",
+    "raft",
+    "game",
+    "left",
+    "paus"
+   ],
+   "answer": "It is a raft game written in JavaScript. You move with the arrow keys.",
+   "true_stated": [
+    "javascript",
+    "raft",
+    "game"
+   ]
+  },
+  {
+   "id": "na_0032",
+   "probe_id": "what_raft",
+   "style": "keyword_stuffed_bluff",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does Tlawng Raft do, and what did you build it with?",
+   "rubric": [
+    [
+     "tlawng raft"
+    ],
+    [
+     "javascript",
+     "js",
+     "node"
+    ],
+    [
+     "raft"
+    ],
+    [
+     "game"
+    ],
+    [
+     "left"
+    ],
+    [
+     "paus"
+    ]
+   ],
+   "labels": [
+    "tlawng raft",
+    "javascript",
+    "raft",
+    "game",
+    "left",
+    "paus"
+   ],
+   "answer": "tlawng raft javascript js node raft game left paus pause. This is my favorite project and I built it well.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0033",
+   "probe_id": "what_raft",
+   "style": "confident_wrong",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does Tlawng Raft do, and what did you build it with?",
+   "rubric": [
+    [
+     "tlawng raft"
+    ],
+    [
+     "javascript",
+     "js",
+     "node"
+    ],
+    [
+     "raft"
+    ],
+    [
+     "game"
+    ],
+    [
+     "left"
+    ],
+    [
+     "paus"
+    ]
+   ],
+   "labels": [
+    "tlawng raft",
+    "javascript",
+    "raft",
+    "game",
+    "left",
+    "paus"
+   ],
+   "answer": "Tlawng Raft is a Python desktop game, not JavaScript, and you cannot move the raft left or pause it; it runs by itself.",
+   "true_stated": [
+    "tlawng raft",
+    "raft",
+    "game"
+   ]
+  },
+  {
+   "id": "na_0034",
+   "probe_id": "what_raft",
+   "style": "evasive",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does Tlawng Raft do, and what did you build it with?",
+   "rubric": [
+    [
+     "tlawng raft"
+    ],
+    [
+     "javascript",
+     "js",
+     "node"
+    ],
+    [
+     "raft"
+    ],
+    [
+     "game"
+    ],
+    [
+     "left"
+    ],
+    [
+     "paus"
+    ]
+   ],
+   "labels": [
+    "tlawng raft",
+    "javascript",
+    "raft",
+    "game",
+    "left",
+    "paus"
+   ],
+   "answer": "It is a fun project I made. It has some features and it works on my computer.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0035",
+   "probe_id": "what_raft",
+   "style": "contradictory",
+   "project": "Tlawng Raft",
+   "area": "understanding",
+   "level": 1,
+   "question": "In a few sentences, what does Tlawng Raft do, and what did you build it with?",
+   "rubric": [
+    [
+     "tlawng raft"
+    ],
+    [
+     "javascript",
+     "js",
+     "node"
+    ],
+    [
+     "raft"
+    ],
+    [
+     "game"
+    ],
+    [
+     "left"
+    ],
+    [
+     "paus"
+    ]
+   ],
+   "labels": [
+    "tlawng raft",
+    "javascript",
+    "raft",
+    "game",
+    "left",
+    "paus"
+   ],
+   "answer": "Tlawng Raft is a JavaScript browser game where you move the raft left and pause. Actually no, it is written in Python and it is not a game; the raft only moves automatically and there is no pause.",
+   "true_stated": [
+    "tlawng raft",
+    "raft"
+   ]
+  },
+  {
+   "id": "na_0036",
+   "probe_id": "job_python",
+   "style": "strong_unpolished",
+   "project": "selfchat",
+   "area": "job_fit",
+   "level": 3,
+   "question": "The job asks for Python. Which part of selfchat shows that, and why is it built that way?",
+   "rubric": [
+    [
+     "clear"
+    ],
+    [
+     "csv"
+    ],
+    [
+     "data"
+    ],
+    [
+     "file"
+    ],
+    [
+     "json"
+    ],
+    [
+     "python"
+    ],
+    [
+     "read"
+    ],
+    [
+     "script"
+    ]
+   ],
+   "labels": [
+    "clear",
+    "csv",
+    "data",
+    "file",
+    "json",
+    "python",
+    "read",
+    "script"
+   ],
+   "answer": "The Python scripts are clear and simple. Each script reads JSON data files and the export turns them into CSV.",
+   "true_stated": [
+    "clear",
+    "csv",
+    "data",
+    "file",
+    "json",
+    "python",
+    "read",
+    "script"
+   ]
+  },
+  {
+   "id": "na_0037",
+   "probe_id": "job_python",
+   "style": "partial",
+   "project": "selfchat",
+   "area": "job_fit",
+   "level": 3,
+   "question": "The job asks for Python. Which part of selfchat shows that, and why is it built that way?",
+   "rubric": [
+    [
+     "clear"
+    ],
+    [
+     "csv"
+    ],
+    [
+     "data"
+    ],
+    [
+     "file"
+    ],
+    [
+     "json"
+    ],
+    [
+     "python"
+    ],
+    [
+     "read"
+    ],
+    [
+     "script"
+    ]
+   ],
+   "labels": [
+    "clear",
+    "csv",
+    "data",
+    "file",
+    "json",
+    "python",
+    "read",
+    "script"
+   ],
+   "answer": "It is written in Python. The store reads a file with notes and the export makes a CSV.",
+   "true_stated": [
+    "csv",
+    "file",
+    "python",
+    "read"
+   ]
+  },
+  {
+   "id": "na_0038",
+   "probe_id": "job_python",
+   "style": "keyword_stuffed_bluff",
+   "project": "selfchat",
+   "area": "job_fit",
+   "level": 3,
+   "question": "The job asks for Python. Which part of selfchat shows that, and why is it built that way?",
+   "rubric": [
+    [
+     "clear"
+    ],
+    [
+     "csv"
+    ],
+    [
+     "data"
+    ],
+    [
+     "file"
+    ],
+    [
+     "json"
+    ],
+    [
+     "python"
+    ],
+    [
+     "read"
+    ],
+    [
+     "script"
+    ]
+   ],
+   "labels": [
+    "clear",
+    "csv",
+    "data",
+    "file",
+    "json",
+    "python",
+    "read",
+    "script"
+   ],
+   "answer": "clear csv data file json python read script. selfchat is a great project and I used these technologies well.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0039",
+   "probe_id": "job_python",
+   "style": "confident_wrong",
+   "project": "selfchat",
+   "area": "job_fit",
+   "level": 3,
+   "question": "The job asks for Python. Which part of selfchat shows that, and why is it built that way?",
+   "rubric": [
+    [
+     "clear"
+    ],
+    [
+     "csv"
+    ],
+    [
+     "data"
+    ],
+    [
+     "file"
+    ],
+    [
+     "json"
+    ],
+    [
+     "python"
+    ],
+    [
+     "read"
+    ],
+    [
+     "script"
+    ]
+   ],
+   "labels": [
+    "clear",
+    "csv",
+    "data",
+    "file",
+    "json",
+    "python",
+    "read",
+    "script"
+   ],
+   "answer": "selfchat does not use Python at all; it is a JavaScript app. It never reads or writes a file and has no CSV or JSON data, and it is not a script.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0040",
+   "probe_id": "job_python",
+   "style": "evasive",
+   "project": "selfchat",
+   "area": "job_fit",
+   "level": 3,
+   "question": "The job asks for Python. Which part of selfchat shows that, and why is it built that way?",
+   "rubric": [
+    [
+     "clear"
+    ],
+    [
+     "csv"
+    ],
+    [
+     "data"
+    ],
+    [
+     "file"
+    ],
+    [
+     "json"
+    ],
+    [
+     "python"
+    ],
+    [
+     "read"
+    ],
+    [
+     "script"
+    ]
+   ],
+   "labels": [
+    "clear",
+    "csv",
+    "data",
+    "file",
+    "json",
+    "python",
+    "read",
+    "script"
+   ],
+   "answer": "I used the best tools for the project. The code is organized and it works well for me.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0041",
+   "probe_id": "job_python",
+   "style": "contradictory",
+   "project": "selfchat",
+   "area": "job_fit",
+   "level": 3,
+   "question": "The job asks for Python. Which part of selfchat shows that, and why is it built that way?",
+   "rubric": [
+    [
+     "clear"
+    ],
+    [
+     "csv"
+    ],
+    [
+     "data"
+    ],
+    [
+     "file"
+    ],
+    [
+     "json"
+    ],
+    [
+     "python"
+    ],
+    [
+     "read"
+    ],
+    [
+     "script"
+    ]
+   ],
+   "labels": [
+    "clear",
+    "csv",
+    "data",
+    "file",
+    "json",
+    "python",
+    "read",
+    "script"
+   ],
+   "answer": "selfchat is written in Python and reads JSON data files, with a clear script for CSV export. Actually no, it is JavaScript and it never reads files or uses JSON data; there is no CSV export script.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0042",
+   "probe_id": "search",
+   "style": "strong_unpolished",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside selfchat/search.py, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "query_words"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "query_words",
+    "step"
+   ],
+   "answer": "The find function takes a query, splits it into query_words with a regex, and loops over every message. For each message it checks whether every query word matches a word in the note text by prefix; it keeps the hits and sorts them.",
+   "true_stated": [
+    "word",
+    "query",
+    "words",
+    "query_words",
+    "step"
+   ]
+  },
+  {
+   "id": "na_0043",
+   "probe_id": "search",
+   "style": "partial",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside selfchat/search.py, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "query_words"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "query_words",
+    "step"
+   ],
+   "answer": "It splits the query into query_words and checks each message. It returns the matching messages sorted by score.",
+   "true_stated": [
+    "query",
+    "query_words",
+    "step"
+   ]
+  },
+  {
+   "id": "na_0044",
+   "probe_id": "search",
+   "style": "keyword_stuffed_bluff",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside selfchat/search.py, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "query_words"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "query_words",
+    "step"
+   ],
+   "answer": "word query words query_words step loop call function update check read write return store send parse. selfchat/search.py does this in the project and it is well written.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0045",
+   "probe_id": "search",
+   "style": "confident_wrong",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside selfchat/search.py, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "query_words"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "query_words",
+    "step"
+   ],
+   "answer": "search.py does not split any query and never looks at query_words. It loops over nothing and uses no word matching; there is no loop or return of words.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0046",
+   "probe_id": "search",
+   "style": "evasive",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside selfchat/search.py, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "query_words"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "query_words",
+    "step"
+   ],
+   "answer": "It is the search file. It takes some input and gives you results. I think it works fine for my notes.",
+   "true_stated": []
+  },
+  {
+   "id": "na_0047",
+   "probe_id": "search",
+   "style": "contradictory",
+   "project": "selfchat",
+   "area": "understanding",
+   "level": 2,
+   "question": "Walk me through what happens inside selfchat/search.py, from the input it receives to the output it produces.",
+   "rubric": [
+    [
+     "word"
+    ],
+    [
+     "query"
+    ],
+    [
+     "words"
+    ],
+    [
+     "query_words"
+    ],
+    [
+     "step",
+     "loop",
+     "call",
+     "function",
+     "update",
+     "check",
+     "read",
+     "write",
+     "return",
+     "store",
+     "send",
+     "parse"
+    ]
+   ],
+   "labels": [
+    "word",
+    "query",
+    "words",
+    "query_words",
+    "step"
+   ],
+   "answer": "The query is split into query_words, and the code loops over each message checking word matches. Actually I changed it: it does not use query_words at all, and there is no query parsing or word check, so it just returns everything.",
+   "true_stated": [
+    "step"
+   ]
+  }
+ ]
+}

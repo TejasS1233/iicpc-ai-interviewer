@@ -373,9 +373,17 @@ def _check_languages(repo: RepoFacts, claim: Claim) -> list[Check]:
         return []
     counts = repo.languages()
     checks: list[Check] = []
+    markup = {"html": (".html", ".htm"), "css": (".css", ".scss", ".sass")}
     for language in _languages_in_claim(claim.text):
         aliases = _language_aliases(language)
-        matches = [item for item in repo.source_files if item.language in aliases]
+        if language in markup:
+            # Markup and style files are not in SOURCE_EXT, so a repository can
+            # contain index.html or a stylesheet without them counting as source.
+            matches = [
+                item for item in repo.files if item.path.lower().endswith(markup[language])
+            ]
+        else:
+            matches = [item for item in repo.source_files if item.language in aliases]
         label = "Uses %s" % language
         if matches:
             files = sorted(matches, key=lambda item: (-len(item.lines), item.path))
@@ -384,7 +392,7 @@ def _check_languages(repo: RepoFacts, claim: Claim) -> list[Check]:
                     "stack",
                     label,
                     VERIFIED,
-                    "%d source file(s) use %s." % (len(matches), language),
+                    "%d file(s) use %s." % (len(matches), language),
                     [code_evidence(repo, files[0].path, 1, min(3, len(files[0].lines)))],
                 )
             )

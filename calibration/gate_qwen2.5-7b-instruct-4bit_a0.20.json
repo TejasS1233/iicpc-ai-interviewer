@@ -1,0 +1,24 @@
+{
+  "acceptance": 1.0,
+  "accepted": 568,
+  "alpha": 0.2,
+  "empirical_risk": 0.022887,
+  "errors": 13,
+  "method": "conformal-risk",
+  "provenance": {
+    "alpha": 0.2,
+    "answer_seed": 2026,
+    "dataset": "calibration/real_levels_qwen2.5-7b.json",
+    "dataset_sha256": "e8d130eea63cf875d1483e60223a381d1e7fb8eedb56e1835c0f80a96bd50001",
+    "declared_coverage": 0.8,
+    "decoding": "Transformers greedy decoding, no grammar constraint (one retry on invalid JSON)",
+    "model": "Qwen/Qwen2.5-7B-Instruct",
+    "prompt_hash": "713af11b7a77b7325ac5511f21b0ead6a4c43085b8458febb006aeb1efae5f59",
+    "prompt_task": "judge_answer_options",
+    "quant": "4-bit NF4",
+    "runner": "Transformers 4.57.6 on Tesla T4",
+    "version": 1
+  },
+  "threshold": 0.0,
+  "total": 568
+}

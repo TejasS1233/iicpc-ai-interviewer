@@ -531,6 +531,14 @@ class Interviewer:
     def _methods_summary(self) -> dict:
         gate = conformal.load_gate() if _flag("INTERVIEW_GROUNDED_READER") else None
         levels = conformal.load_level_calibration() if _flag("INTERVIEW_GROUNDED_READER") else None
+        live = llm.model_identity()
+        live_prompt = llm.prompt_hash("judge_answer_options")
+        warnings: list[str] = []
+        if gate is not None:
+            warnings.extend(conformal.provenance_mismatches(gate, live["model"], live["quant"], live_prompt))
+        if levels is not None:
+            warnings.extend(conformal.provenance_mismatches(levels, live["model"], live["quant"], live_prompt))
+        warnings = list(dict.fromkeys(warnings))
         selector = self.robust or self.active
         if self.robust is not None:
             selection_method = robust_active.METHOD
@@ -564,6 +572,13 @@ class Interviewer:
                 "gate": gate.to_dict() if gate is not None else None,
                 "level_calibration": levels.to_dict() if levels is not None else None,
                 "statuses": list(self.grounded_statuses),
+                "live": {
+                    "model": live["model"],
+                    "quant": live["quant"],
+                    "prompt_task": "judge_answer_options",
+                    "prompt_hash": live_prompt,
+                },
+                "warnings": warnings,
             },
         }
 

@@ -94,10 +94,19 @@ exceed the target; the parenthesized ranges show that variation.
 
 ### Fitted reference files
 
-Fitted on every collected row at `alpha = 0.10` for this model only:
+Fitted on every collected row for this model and prompt only. Each file
+carries a `provenance` block with the model, quantization, prompt hash,
+dataset hash, answer seed and declared coverage, so the UI can warn when
+the live reader differs. Level calibrations use `alpha = 0.10`:
 
 - bonferroni: quantile pooled=1.0000; resubstitution committed 0.0000 of questions; file `calibration/levels_qwen2.5-1.5b-instruct-q4_k_m_bonferroni.json`
 - max-score: quantile 3=1.0000, 4=1.0000, 5=1.0000, 6=1.0000; resubstitution committed 0.0000 of questions; file `calibration/levels_qwen2.5-1.5b-instruct-q4_k_m_max_score.json`
+
+Fitted risk gates on every collected row:
+
+- gate alpha 0.05: threshold 1.0001, accepted 0 of 516 returned choices (resubstitution selective risk n/a, fallback rows 1.0000); file `calibration/gate_qwen2.5-1.5b-instruct-q4_k_m_a0.05.json`
+- gate alpha 0.10: threshold 1.0001, accepted 0 of 516 returned choices (resubstitution selective risk n/a, fallback rows 1.0000); file `calibration/gate_qwen2.5-1.5b-instruct-q4_k_m_a0.10.json`
+- gate alpha 0.20: threshold 0.0000, accepted 516 of 516 returned choices (resubstitution selective risk 0.1570, fallback rows 0.0000); file `calibration/gate_qwen2.5-1.5b-instruct-q4_k_m_a0.20.json`
 
 ## Interpretation
 

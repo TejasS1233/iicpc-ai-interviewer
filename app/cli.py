@@ -282,6 +282,15 @@ def cmd_ui(args) -> int:
     return ui.main(argv)
 
 
+def cmd_demo(args) -> int:
+    from scripts import seed_demo_ui
+
+    runs_dir = args.runs_dir or os.path.join(str(Path(__file__).resolve().parents[1]), "ui-runs")
+    result = seed_demo_ui.seed(runs_dir)
+    _emit(result)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -327,6 +336,10 @@ def build_parser() -> argparse.ArgumentParser:
     ui_parser.add_argument("--runs-dir", default="", help="folder for saved UI runs (default: ui-runs/)")
     ui_parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
     ui_parser.set_defaults(func=cmd_ui)
+
+    demo_parser = sub.add_parser("demo", help="seed one complete demo run for the local web UI")
+    demo_parser.add_argument("--runs-dir", default="", help="folder for saved UI runs (default: ui-runs/)")
+    demo_parser.set_defaults(func=cmd_demo)
 
     serve = sub.add_parser("serve", help="speak the harness JSON-lines protocol")
     serve.set_defaults(func=lambda _args: copilot.main() or 0)

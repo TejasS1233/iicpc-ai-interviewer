@@ -388,6 +388,87 @@ def decide_project(inputs: dict) -> dict:
     return {"verdict": "Inconclusive", "rule": "inconclusive"}
 
 
+def verdict_conditions(inputs: dict) -> list[str]:
+    """What would change this project verdict, from the decision inputs.
+
+    Every line names a concrete threshold and the current value, so a reader
+    can see what evidence would move the verdict without re-running the rules.
+    """
+    decision = decide_project(inputs)
+    rule = decision["rule"]
+    verdict = decision["verdict"]
+    verified = int(inputs.get("verified", 0))
+    contradicted = int(inputs.get("contradicted", 0))
+    ownership = int(inputs.get("ownership_level", 0))
+    specifics = int(inputs.get("specifics", 0))
+    conditions: list[str] = []
+    if verdict == "Author":
+        conditions.append(
+            "Author is lost if one more claim is contradicted, ownership drops below level 3, "
+            "or verified claims fall below %d (currently %d)."
+            % (AUTHOR_MIN_VERIFIED, verified)
+        )
+        conditions.append(
+            "The current margin is %d verified claim(s), ownership level %d and %d identifier(s)."
+            % (verified, ownership, specifics)
+        )
+        return conditions
+    if rule in ("no_answer", "no_answer_no_repo"):
+        if not inputs.get("repo_attached"):
+            conditions.append("Attach a repository that matches this resume project by name, URL or scope.")
+        conditions.append("Record at least one graded answer for this project.")
+        return conditions
+    if rule == "interview_inconclusive":
+        conditions.append(
+            "Ownership at level 3 (currently %d) and at least one other area at level 2 would make this project Author."
+            % ownership
+        )
+        return conditions
+    if rule == "interview_author":
+        conditions.append(
+            "An ownership answer below level 3, or no second area at level 2, would make this project Inconclusive."
+        )
+        return conditions
+    if rule in ("not_author_contradictions", "not_author_material"):
+        conditions.append(
+            "Resolving contradictions so fewer than %d remain would remove Not Author (currently %d)."
+            % (NOT_AUTHOR_CONTRADICTIONS, contradicted)
+        )
+        if not inputs.get("ownership_level_three"):
+            conditions.append(
+                "Ownership at level 3 (currently %d) would turn a single material contradiction into Inconclusive instead of Not Author; "
+                "two contradictions stay Not Author regardless of ownership." % ownership
+            )
+        conditions.append("A contradicted claim must become verified or unverifiable; verified claims cannot outvote it.")
+        return conditions
+    if rule == "inconclusive_contradiction":
+        conditions.append(
+            "Resolving the contradicted claim, then reaching %d verified claims (currently %d), ownership level 3 "
+            "(currently %d) and %d identifier(s) (currently %d) would make this project Author."
+            % (AUTHOR_MIN_VERIFIED, verified, ownership, SPECIFIC_MIN, specifics)
+        )
+        conditions.append("A second contradicted claim would make this project Not Author.")
+        return conditions
+    needed: list[str] = []
+    if not inputs.get("repo_attached"):
+        needed.append("a matched repository (currently none)")
+    if verified < AUTHOR_MIN_VERIFIED:
+        needed.append("%d verified claim(s) (need %d, currently %d)" % (AUTHOR_MIN_VERIFIED - verified, AUTHOR_MIN_VERIFIED, verified))
+    if not inputs.get("ownership_present"):
+        needed.append("an ownership answer at level 3")
+    elif ownership < 3:
+        needed.append("ownership level 3 (currently %d)" % ownership)
+    if specifics < SPECIFIC_MIN:
+        needed.append("%d more identifier(s) from the candidate's own code (need %d, currently %d)" % (SPECIFIC_MIN - specifics, SPECIFIC_MIN, specifics))
+    if needed:
+        conditions.append("Author needs: " + "; ".join(needed) + ".")
+    conditions.append(
+        "One contradicted claim would keep this project Inconclusive; %d would make it Not Author."
+        % NOT_AUTHOR_CONTRADICTIONS
+    )
+    return conditions
+
+
 def project_verdict(
     project: ResumeProject,
     repo: RepoFacts | None,
@@ -426,6 +507,7 @@ def project_verdict(
             "verdict": verdict,
             "evidence": evidence,
             "decision": decision_payload,
+            "change_verdict": verdict_conditions(inputs),
         }
         if extra:
             payload.update(extra)

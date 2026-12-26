@@ -65,11 +65,39 @@ class PdfLine:
         }
 
 
+@dataclass(frozen=True)
+class PdfLink:
+    """A clickable link annotation on a page.
+
+    Resumes often print only a label such as "Code" or "Website" and keep the
+    real URL in a PDF link annotation. The extractor keeps the rectangle so a
+    caller can attach the URL to the text line that carries the label.
+    """
+
+    url: str
+    page: int
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    def to_dict(self) -> dict:
+        return {
+            "url": self.url,
+            "page": self.page,
+            "x0": round(self.x0, 2),
+            "y0": round(self.y0, 2),
+            "x1": round(self.x1, 2),
+            "y1": round(self.y1, 2),
+        }
+
+
 @dataclass
 class ExtractedPdf:
     pages: int
     lines: list[PdfLine]
     warnings: list[str] = field(default_factory=list)
+    links: list[PdfLink] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -92,6 +120,7 @@ def extract(path: str, ocr: bool | None = None) -> ExtractedPdf:
         raise PdfError("the PDF is larger than %d bytes" % MAX_STREAM_BYTES)
     document = _Document(data)
     lines: list[PdfLine] = []
+    links: list[PdfLink] = []
     warnings = list(document.warnings)
     page_count = document.page_count()
     use_ocr = _ocr_enabled() if ocr is None else bool(ocr)
@@ -145,10 +174,11 @@ def extract(path: str, ocr: bool | None = None) -> ExtractedPdf:
                     "and Poppler are installed" % number
                 )
         lines.extend(kept)
+        links.extend(replace(link, page=number) for link in page.links)
         warnings.extend(page_warnings)
     if not lines:
         warnings.append("no text was found; the PDF may be a scan or use an unsupported encoding")
-    return ExtractedPdf(pages=page_count, lines=lines, warnings=_unique(warnings))
+    return ExtractedPdf(pages=page_count, lines=lines, warnings=_unique(warnings), links=links)
 
 
 # Characters that show up in runs from a symbol or subset font that has no
@@ -378,7 +408,61 @@ class _Document:
             else:
                 for reference in _REF.finditer(refs.group(2) or b""):
                     contents.append(self.objects.get(int(reference.group(1)), b""))
-        return _Page(number=number, width=width, height=height, contents=contents, fonts=fonts)
+        return _Page(
+            number=number,
+            width=width,
+            height=height,
+            contents=contents,
+            fonts=fonts,
+            links=self._page_links(number, body),
+        )
+
+    def _page_links(self, number: int, body: bytes) -> list[PdfLink]:
+        """Resolve /Link annotations on a page that carry an /URI action."""
+        annots = re.search(rb"/Annots\s*(?:(\d+)\s+\d+\s+R|\[(.*?)\])", body, re.DOTALL)
+        if annots is None:
+            return []
+        if annots.group(1):
+            block = self.objects.get(int(annots.group(1)), b"")
+        else:
+            block = annots.group(2) or b""
+        out: list[PdfLink] = []
+        entries: list[bytes] = []
+        for reference in _REF.finditer(block):
+            target = self.objects.get(int(reference.group(1)))
+            if target:
+                entries.append(target)
+        if not entries and block:
+            # A direct annotation dictionary in the /Annots array.
+            entries.append(block)
+        for target in entries:
+            if b"/Subtype" not in target or b"/Link" not in target:
+                continue
+            rect = re.search(
+                rb"/Rect\s*\[\s*([+-]?(?:\d+\.?\d*|\.\d+))\s+([+-]?(?:\d+\.?\d*|\.\d+))\s+"
+                rb"([+-]?(?:\d+\.?\d*|\.\d+))\s+([+-]?(?:\d+\.?\d*|\.\d+))\s*\]",
+                target,
+            )
+            if rect is None:
+                continue
+            try:
+                x0, y0, x1, y1 = (float(rect.group(index)) for index in range(1, 5))
+            except ValueError:
+                continue
+            url = _annotation_uri(target)
+            if not url:
+                continue
+            out.append(
+                PdfLink(
+                    url=url,
+                    page=number,
+                    x0=min(x0, x1),
+                    y0=min(y0, y1),
+                    x1=max(x0, x1),
+                    y1=max(y0, y1),
+                )
+            )
+        return out
 
     def _fonts(self, resources: bytes) -> dict[str, "_Font"]:
         fonts: dict[str, _Font] = {}
@@ -500,6 +584,7 @@ class _Page:
     height: float
     contents: list[bytes]
     fonts: dict[str, _Font]
+    links: list[PdfLink] = field(default_factory=list)
 
 
 def _decode_stream(dictionary: bytes, stream: bytes) -> bytes:
@@ -516,6 +601,18 @@ def _decode_stream(dictionary: bytes, stream: bytes) -> bytes:
 
 def _is_type(body: bytes, name: bytes) -> bool:
     return re.search(rb"/Type\s*/" + name + rb"\b", body) is not None
+
+
+def _annotation_uri(body: bytes) -> str:
+    """Read a /URI action from a link annotation object."""
+    literal = re.search(rb"/URI\s*\(", body)
+    if literal is not None:
+        url, _ = _literal(body, literal.end() - 1)
+        return url.strip()
+    hexed = re.search(rb"/URI\s*<([0-9A-Fa-f\s]+)>", body)
+    if hexed is not None:
+        return _hex_string(hexed.group(1)).strip()
+    return ""
 
 
 def _parse_cmap(stream: bytes) -> dict[int, str]:

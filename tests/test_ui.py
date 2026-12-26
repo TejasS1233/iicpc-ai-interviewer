@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import shutil
@@ -9,6 +10,7 @@ import subprocess
 import threading
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -86,6 +88,12 @@ def test_the_page_is_local_and_sends_a_strict_policy(server):
             assert "conformal level intervals" in script
             assert "max-score-conformal-concepts" in script
             assert "robust cost-aware EIG" in script
+            assert "function ablationHtml" in script
+            assert "function changeVerdictHtml" in script
+            assert "function readerFallbackHtml" in script
+            assert "function rankReasonHtml" in script
+            assert "What would change this verdict" in script
+            assert "Calibration warning" in script
     status, _headers, body = _request(base, "/static/../../app/ui.py")
     assert status == 404
     status, _headers, body = _request(base, "/api/health")
@@ -279,6 +287,32 @@ def test_a_full_interview_flow_saves_a_runnable_report(server):
     status, _headers, _raw = _request(base, "/api/runs/%s/file?name=../../app/ui.py" % run_id)
     assert status == 404
 
+    status, headers, raw = _request(base, "/api/runs/%s/bundle" % run_id)
+    assert status == 200
+    assert headers["Content-Type"] == "application/zip"
+    assert "attachment" in headers["Content-Disposition"]
+    archive = zipfile.ZipFile(io.BytesIO(raw))
+    names = set(archive.namelist())
+    assert {
+        "report.json",
+        "brief.json",
+        "transcript.json",
+        "meta.json",
+        "evidence.md",
+        "certificates.json",
+        "run_metadata.json",
+    } <= names
+    appendix = archive.read("evidence.md").decode("utf-8")
+    assert "Evidence appendix" in appendix
+    assert "Reader calibration" in appendix
+    metadata = json.loads(archive.read("run_metadata.json"))
+    assert metadata["run_id"] == run_id
+    assert "report.json" in metadata["files"]
+    certificates = json.loads(archive.read("certificates.json"))
+    assert certificates["schema"] == "bundle-certificates1"
+    status, _headers, _raw = _request(base, "/api/runs/missing-run/bundle")
+    assert status == 404
+
 
 def test_sessions_survive_reload_and_validation_errors_are_clean(server):
     base, _app = server
@@ -466,6 +500,8 @@ def test_rank_orders_saved_runs(server):
         assert entry["run_id"] in run_ids
         assert entry["reason"]
         assert "skills" in entry
+        assert "detail" in entry
+        assert "skills" in entry["detail"] and "job_fit" in entry["detail"] and "projects" in entry["detail"]
     status, body = _json(base, "/api/rank", {"runs": []})
     assert status == 400
 

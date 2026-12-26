@@ -73,6 +73,58 @@
           : 'reader: option ids';
     return `<span class="badge" title="${esc(text)}">${esc(label)}</span>`;
   }
+  function ablationHtml(claim, ctx) {
+    const ab = claim && claim.ablation;
+    if (!ab || typeof ab !== 'object') return '';
+    const single = ab.single_point;
+    if (ab.fragile && single && single.evidence) {
+      const effect = single.effect ? ` (${single.effect})` : '';
+      return `<div class="claim-ev"><span class="badge warn">Fragile verdict</span><span class="muted" style="font-size:12px;">Load-bearing evidence: removing this single item changes the claim status${esc(effect)}.</span>${evidenceChips([single.evidence], ctx, 1)}</div>`;
+    }
+    const items = Array.isArray(ab.load_bearing) ? ab.load_bearing : [];
+    if (items.length) {
+      return `<div class="claim-ev"><span class="badge">Ablation</span><span class="muted" style="font-size:12px;">${items.length} load-bearing item(s), ${esc(ab.redundant || 0)} redundant; the verdict is not fragile.</span></div>`;
+    }
+    if (ab.tested) {
+      return `<div class="claim-ev"><span class="badge">Ablation</span><span class="muted" style="font-size:12px;">${esc(ab.tested)} item(s) tested; no single removal changes the verdict.</span></div>`;
+    }
+    return '';
+  }
+  function changeVerdictHtml(project) {
+    const items = (project && project.change_verdict) || [];
+    if (!items.length) return '';
+    return `<details class="json-details mt-2"><summary>What would change this verdict (${esc(project.verdict || 'current')})</summary><div class="doc-list mt-2">${items.map((item) => `<li>${esc(item)}</li>`).join('')}</div></details>`;
+  }
+  function readerFallbackHtml(report) {
+    const grounded = (report.methods && report.methods.grounded_reader) || {};
+    const statuses = Array.isArray(grounded.statuses) ? grounded.statuses : [];
+    const fallbacks = statuses.filter((status) => /^deterministic/.test(String(status)));
+    const warnings = Array.isArray(grounded.warnings) ? grounded.warnings : [];
+    let html = '';
+    if (warnings.length) {
+      html += `<div class="warn-item bad card tight mb-3">${icon('alert', 15)}<div><strong>Calibration warning.</strong> The active reader calibration does not match the live reader or prompt.<ul>${warnings.map((item) => `<li>${esc(item)}</li>`).join('')}</ul></div></div>`;
+    }
+    if (fallbacks.length) {
+      const unique = Array.from(new Set(fallbacks)).slice(0, 3);
+      html += `<div class="warn-item card tight mb-3">${icon('info', 15)}<div><strong>Reader abstained on ${fallbacks.length} of ${statuses.length} answer(s). Deterministic keyword scoring was used instead.</strong><div class="muted mt-1" style="font-size:12px;">${unique.map((item) => esc(String(item).slice(0, 220))).join('<br>')}</div></div></div>`;
+    }
+    return html;
+  }
+  function rankReasonHtml(entry) {
+    const detail = entry.detail || {};
+    const ctx = { kind: 'run', id: entry.run_id || entry.candidate };
+    const skills = detail.skills || {};
+    const defs = [['ownership', 'Ownership'], ['understanding', 'Understanding'], ['design_reasoning', 'Design']];
+    const skillRows = defs.map(([key, label]) => {
+      const item = skills[key] || {};
+      const evidence = item.evidence || [];
+      return `<div class="ev-line"><span class="muted" style="min-width:104px;">${esc(label)}</span>${evidence.length ? evidenceChips(evidence, ctx, 3) : `<span class="faint">${item.level == null ? 'Not assessed' : 'Level ' + esc(item.level) + ' (no cited evidence)'}</span>`}</div>`;
+    }).join('');
+    const jobRows = (detail.job_fit || []).map((item) => `<div class="ev-line"><span class="muted" style="min-width:104px;">Job fit</span><span style="font-size:12px;">${esc(item.requirement || '')} ${levelBadge(item.level)}</span>${(item.evidence || []).length ? evidenceChips(item.evidence, ctx, 2) : ''}</div>`).join('');
+    const projects = (detail.projects || []).map((item) => `<div class="mini-card"><div class="row between"><div class="title">${esc(item.name || '')}</div>${verdictBadge(item.verdict || '')}</div>${item.reason ? `<div class="sub">${esc(item.reason)}</div>` : ''}</div>`).join('');
+    if (!skillRows && !jobRows && !projects) return `<span style="font-size:12.5px;">${esc(entry.reason || '')}</span>`;
+    return `<details class="json-details"><summary style="font-size:12.5px;">${esc(entry.reason || '')}</summary><div class="col gap-sm mt-2">${skillRows}${jobRows}${projects ? `<div class="mini-list">${projects}</div>` : ''}</div></details>`;
+  }
   function methodsCard(report) {
     const methods = report.methods;
     if (!methods) return '';
@@ -108,7 +160,12 @@
       activeText = `${name}, ${selections} selection(s)${stopText}`;
     }
     let groundedText = 'free-form reader';
+    let calibrationHtml = '';
+    const live = grounded.live || {};
+    const warnings = Array.isArray(grounded.warnings) ? grounded.warnings : [];
     if (grounded.enabled) {
+      const statuses = Array.isArray(grounded.statuses) ? grounded.statuses : [];
+      const abstained = statuses.filter((status) => /^deterministic/.test(String(status))).length;
       const parts = ['option ids only'];
       if (levelCal) {
         const qMap = levelCal.quantiles || {};
@@ -124,7 +181,24 @@
       } else if (!levelCal) {
         parts.push('no conformal gate fitted');
       }
+      if (statuses.length) parts.push(`reader abstained on ${abstained} of ${statuses.length} answer(s)`);
       groundedText = parts.join(', ');
+      calibrationHtml = `<div class="kv"><span class="k">Live reader</span><span class="v">model ${esc(live.model || 'not set')} · quant ${esc(live.quant || 'not set')} · prompt hash ${esc(String(live.prompt_hash || '').slice(0, 12) || 'unknown')}</span></div>`;
+      const pieces = [];
+      if (gate) {
+        const prov = gate.provenance || {};
+        pieces.push(`gate: model ${esc(prov.model || 'unknown')}${prov.quant ? ' ' + esc(prov.quant) : ''}, prompt ${esc(String(prov.prompt_hash || '').slice(0, 12) || 'unknown')}, alpha ${esc(gate.alpha)}, threshold ${esc(gate.threshold)}, calibration accepted ${esc(gate.accepted)}/${esc(gate.total)}, empirical risk ${esc(gate.empirical_risk)}, declared coverage ${esc(prov.declared_coverage != null ? prov.declared_coverage : '-')}`);
+      }
+      if (levelCal) {
+        const prov = levelCal.provenance || {};
+        pieces.push(`level calibration: model ${esc(prov.model || 'unknown')}${prov.quant ? ' ' + esc(prov.quant) : ''}, prompt ${esc(String(prov.prompt_hash || '').slice(0, 12) || 'unknown')}, alpha ${esc(levelCal.alpha)}, calibration questions ${esc(levelCal.calibration)}, declared coverage ${esc(prov.declared_coverage != null ? prov.declared_coverage : '-')}`);
+      }
+      if (pieces.length) {
+        calibrationHtml += `<div class="kv"><span class="k">Active calibration</span><span class="v">${pieces.join(' · ')}</span></div>`;
+      }
+      if (warnings.length) {
+        calibrationHtml += `<div class="warn-list mt-2">${warnings.map((item) => `<div class="warn-item bad">${icon('alert', 14)}<div class="break">${esc(item)}</div></div>`).join('')}</div>`;
+      }
     }
     const ablationText = ablation.enabled
       ? `enabled, ${ablation.fragile_verdicts || 0} fragile verdict(s), ${ablationSummary.load_bearing_items || 0} load-bearing evidence item(s), ${ablation.probes || 0} targeted probe(s)`
@@ -139,6 +213,7 @@
         <li><strong>Active selection:</strong> ${esc(activeText)}</li>
         <li><strong>Grounded reader:</strong> ${esc(groundedText)}</li>
       </div>
+      ${calibrationHtml ? `<div class="mt-3">${calibrationHtml}</div>` : ''}
     </div>`;
   }
   function modeLabel(mode) {
@@ -1370,6 +1445,7 @@
       <div class="row wrap">
         <a class="btn outline sm" href="/api/runs/${encodeURIComponent(runId)}/file?name=report.json" download="report.json">${icon('download', 14)} report.json</a>
         <a class="btn outline sm" href="/api/runs/${encodeURIComponent(runId)}/file?name=brief.json" download="brief.json">${icon('download', 14)} brief.json</a>
+        <a class="btn outline sm" href="/api/runs/${encodeURIComponent(runId)}/bundle" download="${esc(runId)}-bundle.zip" title="Report, evidence appendix, certificates and run metadata">${icon('download', 14)} Report bundle</a>
         <button type="button" class="btn outline sm" id="report-print">${icon('brief', 14)} Print</button>
       </div>
     </div>
@@ -1418,7 +1494,8 @@
           ${verdictBadge(project.verdict || '')}
         </div>
         ${source.relevance ? `<p class="muted mt-2" style="font-size:12px;">${esc(source.relevance)}</p>` : ''}
-        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div><div class="row wrap">${claimStatusBadge(claim.status)}${certificateBadge(claim)}</div></div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 3)}</div>` : ''}</div>`).join('')}</div>` : ''}
+        ${changeVerdictHtml(project)}
+        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div><div class="row wrap">${claimStatusBadge(claim.status)}${certificateBadge(claim)}</div></div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 3)}</div>` : ''}${ablationHtml(claim, ctx)}</div>`).join('')}</div>` : ''}
         ${statements.length ? `<details class="json-details mt-2"><summary>${statements.length} checked statement(s) from the brief</summary><div class="col gap-sm mt-2">${statements.map((item) => `<div><div style="font-size:12.5px;">${esc(item.text)}</div>${evidenceChips(item.evidence, ctx, 2)}</div>`).join('')}</div></details>` : ''}
       </div>`;
     }).join('');
@@ -1432,6 +1509,7 @@
         <div class="stat"><div class="s-label">Questions answered</div><div class="s-value">${(data.turns || []).length}</div></div>
         <div class="stat"><div class="s-label">Job fit assessed</div><div class="s-value">${assessed}<span class="faint" style="font-size:13px;"> / ${jf.length}</span></div></div>
       </div>
+      ${readerFallbackHtml(report)}
       <div class="report-grid">
         <div class="col">
           <div class="card">
@@ -1480,7 +1558,8 @@
       return `<div class="project-card">
         <div class="project-head"><div><div class="project-name">${esc(project.name)}</div><div class="project-overview">${esc(project.overview || '')}</div></div><div class="row wrap">${project.build_status && project.build_status !== 'unknown' ? `<span class="badge ${project.build_status === 'success' ? 'good' : 'bad'}">Build ${esc(project.build_status)}</span>` : ''}${verdict.verdict ? verdictBadge(verdict.verdict) : ''}</div></div>
         ${project.relevance ? `<p class="muted mt-2" style="font-size:12px;">${esc(project.relevance)}</p>` : ''}
-        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div><div class="row wrap">${claimStatusBadge(claim.status)}${certificateBadge(claim)}</div></div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 5)}</div>` : ''}</div>`).join('')}</div>` : ''}
+        ${changeVerdictHtml(verdict)}
+        ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div><div class="row wrap">${claimStatusBadge(claim.status)}${certificateBadge(claim)}</div></div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 5)}</div>` : ''}${ablationHtml(claim, ctx)}</div>`).join('')}</div>` : ''}
         ${statements.length ? `<div class="mt-3"><div class="field-label mb-2">Checked statements (${statements.length})</div><div class="col gap-sm">${statements.map((item) => `<div><div style="font-size:12.5px;color:var(--text-2);">${esc(item.text)}</div>${evidenceChips(item.evidence, ctx, 3)}</div>`).join('')}</div></div>` : ''}
       </div>`;
     }).join('');
@@ -1690,7 +1769,7 @@
     if (ranking && ranking.ranking && ranking.ranking.length) {
       rankingHtml = `<div class="card flush mt-3"><div class="card-head" style="padding:16px 18px 10px; margin-bottom:0;"><div><div class="card-title">Ranking</div><div class="card-sub">Deterministic order from the reported evidence. A tie is broken by candidate id.</div></div></div>
         <div class="table-wrap" style="border:0; border-top:1px solid var(--border); border-radius:0;"><table class="table"><thead><tr><th style="width:54px;">#</th><th>Candidate</th><th>Verdict</th><th>Ownership</th><th>Understanding</th><th>Design</th><th>Reason</th><th></th></tr></thead><tbody>
-        ${ranking.ranking.map((entry, index) => `<tr><td><span class="rank-medal ${index === 0 ? 'first' : ''}">${index + 1}</span></td><td><div class="cell-title">${esc(entry.name || entry.candidate)}</div><div class="cell-sub">${esc(entry.run_id || entry.candidate)}</div></td><td>${verdictBadge(entry.verdict || '')}</td><td>${levelBadge(entry.skills ? entry.skills.ownership : null)}</td><td>${levelBadge(entry.skills ? entry.skills.understanding : null)}</td><td>${levelBadge(entry.skills ? entry.skills.design_reasoning : null)}</td><td style="font-size:12.5px;">${esc(entry.reason || '')}</td><td><a class="btn ghost xs" href="#/report/${encodeURIComponent(entry.run_id || entry.candidate)}">Open</a></td></tr>`).join('')}
+        ${ranking.ranking.map((entry, index) => `<tr><td><span class="rank-medal ${index === 0 ? 'first' : ''}">${index + 1}</span></td><td><div class="cell-title">${esc(entry.name || entry.candidate)}</div><div class="cell-sub">${esc(entry.run_id || entry.candidate)}</div></td><td>${verdictBadge(entry.verdict || '')}</td><td>${levelBadge(entry.skills ? entry.skills.ownership : null)}</td><td>${levelBadge(entry.skills ? entry.skills.understanding : null)}</td><td>${levelBadge(entry.skills ? entry.skills.design_reasoning : null)}</td><td>${rankReasonHtml(entry)}</td><td><a class="btn ghost xs" href="#/report/${encodeURIComponent(entry.run_id || entry.candidate)}">Open</a></td></tr>`).join('')}
         </tbody></table></div></div>`;
     }
     host.innerHTML = `<div class="card flush">

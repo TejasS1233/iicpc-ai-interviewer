@@ -102,7 +102,12 @@ Measured on five small Python programs with passing unittest suites: 6/6
 mutants were killed, and 6/6 generated probes were test-kill probes. The red
 baseline control fell back to `static` with 1 static probe, and the
 tests-not-run control produced 2 `static` probes. A cached rerun took about
-0.05 to 0.08 s per program against about 1.0 to 1.6 s fresh.
+0.05 to 0.08 s per program against about 1.0 to 1.6 s fresh. The interview
+default scans 3 mutants; `build_counterfactual_probes` accepts `max_mutants`
+for a larger scan. A real-repository test on the bundled selfchat checkout
+needs `max_mutants=16` because the first 3 candidates survive; killed mutants
+are found at `selfchat/timefmt.py:36`, `message.py:16`, `export.py:20` and
+`timefmt.py:10`.
 
 ## 3. Information-gain adaptive interviewing
 
@@ -437,12 +442,44 @@ distribution. The full tables and fitted reference files are in
 files `calibration/levels_qwen2.5-1.5b-instruct-q4_k_m_bonferroni.json` and
 `calibration/levels_qwen2.5-1.5b-instruct-q4_k_m_max_score.json`.
 
+Each gate and level calibration file written by `run_real_levels.py report`
+carries a `provenance` block with the model, quantization, runner, prompt
+task, prompt hash, decoding, answer seed, dataset path and SHA-256, alpha and
+declared coverage. `report` writes gates for alpha 0.05, 0.10 and 0.20.
+`--calibration-dir` lets a test write all derived files to a temporary folder.
+`compare` fits one model and applies it to another to measure drift.
+
 For a larger model on a free Colab T4 GPU, `scripts/colab_collect.py` and
 `scripts/colab_real_levels.ipynb` run the same reader prompt and validation
 through Transformers in 4-bit (no grammar constraint, one retry on invalid
-JSON) and write a compatible JSON file. No Colab GPU run is recorded in this
-repository yet; `scripts/run_real_levels.py report --input <json> --slug <slug>`
-evaluates that file unchanged once collected.
+JSON) and write a compatible JSON file. The recorded 7B run is
+`calibration/real_levels_qwen2.5-7b.json` (349 of 350 questions used, 1 failed,
+Tesla T4, Transformers 4.57.6). It has graded confidences from 0.0 to 1.0:
+concept accuracy 0.8786, stated recall 0.7517, absent false-positive rate
+0.0108, exact row accuracy 0.6275 and level accuracy 0.6905. The 7B gate at
+alpha 0.05, 0.10 and 0.20 accepts 0.9956 (split range 0.9903 to 1.0000) with
+selective risk 0.0224 (0.0084 to 0.0476) and fallback rows 0.0281. At alpha
+0.20 max-score commits on 0.0468 of questions with level coverage 0.9892 and
+correct committed levels 0.7692; at alpha 0.05 and 0.10 it commits on none.
+
+Cross-model transfer at alpha 0.10 is poor in both directions. A gate fitted
+on 1.5B accepts no 7B choices because its threshold is 1.0001; a gate fitted
+on 7B accepts all 1.5B choices with selective risk 0.1570. A calibration file
+is therefore not transferable across readers. Full tables are in
+`calibration/REAL_LEVELS_qwen2.5-7b.md` and `calibration/MODEL_COMPARISON.md`.
+
+`scripts/eval_natural.py` tests 48 hand-written answers on 8 real probes from
+`candidate_01` in 6 styles: `confident_wrong`, `contradictory`, `evasive`,
+`keyword_stuffed_bluff`, `partial` and `strong_unpolished`. Labels were set by
+reading each answer. Gates and level intervals are fitted on the scripted 350
+rows and transferred to these answers, so this is also a distribution-shift
+test. On Qwen2.5-1.5B choices, the raw reader has 58 false accepts, 38 false
+rejects, exact row 0.1042 and level accuracy 0.3750. All gates and level
+calibrations at alpha 0.05 and 0.10 fall back to keyword scoring on every row.
+The gate at alpha 0.20 has 60 false accepts, 37 false rejects, exact row
+0.1042 and level accuracy 0.3750. The keyword baseline has 93 false accepts,
+5 false rejects, exact row 0.3958 and level accuracy 0.6042. This is a negative
+transfer result for the 1.5B reader. See `calibration/NATURAL_ANSWERS.md`.
 
 ## 7. Evidence-necessity ablation
 
@@ -543,13 +580,19 @@ parameters. See `docs/LIMITS.md`.
 .venv\Scripts\python.exe scripts\eval_methods.py --skip-pcv --skip-corpus  # fast; simulations only
 .venv\Scripts\python.exe scripts\eval_methods.py --no-write --pcv-limit 24 --corpus-limit 12
 .venv\Scripts\python.exe scripts\run_real_levels.py report    # regenerate calibration/REAL_LEVELS.md
+.venv\Scripts\python.exe scripts/run_real_levels.py report --input calibration/real_levels_qwen2.5-7b.json --slug qwen2.5-7b-instruct-4bit --output calibration/REAL_LEVELS_qwen2.5-7b.md
+.venv\Scripts\python.exe scripts/run_real_levels.py compare --model "qwen2.5-1.5b=calibration/real_levels.json" --model "qwen2.5-7b=calibration/real_levels_qwen2.5-7b.json" --output calibration/MODEL_COMPARISON.md
+.venv\Scripts\python.exe scripts/eval_natural.py report        # regenerate calibration/NATURAL_ANSWERS.md
 ```
 
 The real-reader collection step needs a local model server configured through
 `INTERVIEW_MODEL_CMD` and `LLAMA_SERVER_URL`; it is documented in `README.md`.
 `scripts/colab_collect.py` and `scripts/colab_real_levels.ipynb` run the same
 reader prompt on a Colab GPU for a larger model and write a JSON file that
-`scripts/run_real_levels.py report` evaluates unchanged.
+`scripts/run_real_levels.py report` evaluates unchanged. The recorded 7B file
+is `calibration/real_levels_qwen2.5-7b.json`; `compare` builds
+`calibration/MODEL_COMPARISON.md` from the two model files and reports
+transfer in both directions.
 
 `tests/test_certificates.py`, `tests/test_counterfactual.py`,
 `tests/test_active.py`, `tests/test_conformal.py`, `tests/test_report_proof.py`,

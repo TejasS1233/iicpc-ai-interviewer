@@ -173,6 +173,21 @@ def test_static_fallback_still_requires_a_test_reference(tmp_path):
     assert counterfactual.build_counterfactual_probes(repo, "Calc", run_tests=False) == []
 
 
+def test_counterfactual_probes_run_against_a_real_candidate_repository(corpus, facts_for, tmp_path, monkeypatch):
+    monkeypatch.setenv("INTERVIEW_CACHE_DIR", str(tmp_path / "cache"))
+    repo = facts_for("candidate_01", "selfchat")
+    probes = counterfactual.build_counterfactual_probes(
+        repo, "selfchat", max_probes=2, run_tests=True, timeout=30, max_mutants=16
+    )
+    assert probes, "the real selfchat repository has tests and killed mutants"
+    for probe in probes:
+        assert probe.project == "selfchat"
+        assert probe.evidence and probe.evidence[0]["repo"] == "selfchat"
+        assert probe.question.endswith("?")
+    assert any("test-kill" in probe.tags for probe in probes)
+    assert any(probe.evidence[0]["type"] == "code" for probe in probes)
+
+
 def test_the_key_detection_reads_common_test_output():
     output = "FAIL: test_even_number (tests.test_calc.TestCalc)\nFAILED tests/test_calc.py::test_clamp\n--- FAIL: TestScore\n"
     assert counterfactual._failing_tests(output) == ["test_even_number", "test_clamp", "TestScore"]

@@ -18,3 +18,17 @@ jobs:
         run: ruff check .
       - name: Unit and integration tests
         run: pytest tests -q
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install tools
+        run: pip install pytest ruff
+      - name: Lint
+        run: ruff check .
+      - name: Unit and integration tests
+        run: pytest tests -q

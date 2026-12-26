@@ -31,6 +31,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -620,6 +621,21 @@ def evaluate_real(payload: dict, splits: int = 20, seed: int = 2026) -> dict:
             "resubstitution": evaluated,
             "fitted": fitted,
         }
+    gates = {}
+    for alpha in ALPHAS:
+        fitted_gate = _fit_gate(rows, alpha)
+        gates["gate@%.2f" % alpha] = {
+            "alpha": alpha,
+            "threshold": fitted_gate.threshold,
+            "accepted": fitted_gate.accepted,
+            "total": fitted_gate.total,
+            "errors": fitted_gate.errors,
+            "empirical_risk": fitted_gate.empirical_risk,
+            "acceptance": fitted_gate.acceptance,
+            "selective_risk": fitted_gate.empirical_risk if fitted_gate.accepted else None,
+            "resubstitution": _gate_metrics(rows, fitted_gate),
+            "fitted": fitted_gate,
+        }
     return {
         "rows": rows,
         "raw": raw,
@@ -628,6 +644,7 @@ def evaluate_real(payload: dict, splits: int = 20, seed: int = 2026) -> dict:
         "table": table,
         "gate_table": gate_table,
         "deployed": deployed,
+        "gates": gates,
     }
 
 
@@ -831,7 +848,10 @@ def render_real_report(payload: dict, evaluated: dict, slug: str, calibrations: 
         "",
         "### Fitted reference files",
         "",
-        "Fitted on every collected row at `alpha = 0.10` for this model only:",
+        "Fitted on every collected row for this model and prompt only. Each file",
+        "carries a `provenance` block with the model, quantization, prompt hash,",
+        "dataset hash, answer seed and declared coverage, so the UI can warn when",
+        "the live reader differs. Level calibrations use `alpha = 0.10`:",
         "",
     ]
     for policy in ("bonferroni", "max-score"):
@@ -850,6 +870,25 @@ def render_real_report(payload: dict, evaluated: dict, slug: str, calibrations: 
                 calibrations.get(policy, "not written"),
             )
         )
+    if evaluated.get("gates"):
+        lines += ["", "Fitted risk gates on every collected row:", ""]
+        for alpha in ALPHAS:
+            key = "gate@%.2f" % alpha
+            item = evaluated["gates"][key]
+            resub = item.get("resubstitution") or {}
+            lines.append(
+                "- gate alpha %.2f: threshold %s, accepted %d of %d returned choices "
+                "(resubstitution selective risk %s, fallback rows %s); file `%s`"
+                % (
+                    alpha,
+                    _fmt(item["threshold"]),
+                    item["accepted"],
+                    item["total"],
+                    _fmt(resub.get("selective_risk")),
+                    _fmt(resub.get("fallback_rows")),
+                    calibrations.get(key, "not written"),
+                )
+            )
     committed_values = [row["committed"] for row in evaluated["table"].values()]
     any_commit = any(value > 0 for value in committed_values)
     quantile_texts = [row["quantile"] for row in evaluated["table"].values()]
@@ -908,6 +947,29 @@ def render_real_report(payload: dict, evaluated: dict, slug: str, calibrations: 
     return "\n".join(lines)
 
 
+def _provenance(payload: dict, input_path: Path, alpha: float) -> dict:
+    """Metadata that binds a fitted calibration to its reader and data."""
+    try:
+        dataset = str(input_path.resolve().relative_to(ROOT)).replace("\\", "/")
+    except ValueError:
+        dataset = input_path.name
+    raw = input_path.read_bytes()
+    return {
+        "version": 1,
+        "model": payload.get("model", "unknown"),
+        "quant": payload.get("model_quant", ""),
+        "runner": payload.get("runner", ""),
+        "prompt_task": "judge_answer_options",
+        "prompt_hash": llm.prompt_hash("judge_answer_options"),
+        "decoding": payload.get("decoding", ""),
+        "answer_seed": payload.get("answer_seed"),
+        "dataset": dataset,
+        "dataset_sha256": hashlib.sha256(raw).hexdigest(),
+        "alpha": round(alpha, 6),
+        "declared_coverage": round(1.0 - alpha, 6),
+    }
+
+
 def report(args: argparse.Namespace) -> int:
     input_path = Path(args.input)
     if not input_path.is_absolute():
@@ -916,13 +978,31 @@ def report(args: argparse.Namespace) -> int:
     evaluated = evaluate_real(payload, splits=args.splits, seed=args.seed)
     calibrations: dict[str, str] = {}
     if not args.no_calibrations:
-        calibration_dir = ROOT / "calibration"
+        calibration_dir = Path(args.calibration_dir)
+        if not calibration_dir.is_absolute():
+            calibration_dir = ROOT / calibration_dir
         for policy, item in evaluated["deployed"].items():
             suffix = "max_score" if policy == "max-score" else "bonferroni"
             filename = "levels_%s_%s.json" % (args.slug, suffix)
             destination = calibration_dir / filename
+            fitted = item["fitted"]
+            item["fitted"] = type(fitted)(
+                **{key: getattr(fitted, key) for key in fitted.__dataclass_fields__ if key != "provenance"},
+                provenance=_provenance(payload, input_path, item["alpha"]),
+            )
             item["fitted"].save(str(destination))
             calibrations[policy] = "calibration/" + filename
+        for key, item in (evaluated.get("gates") or {}).items():
+            alpha_tag = "%.2f" % item["alpha"]
+            filename = "gate_%s_a%s.json" % (args.slug, alpha_tag)
+            destination = calibration_dir / filename
+            fitted = item["fitted"]
+            item["fitted"] = type(fitted)(
+                **{name: getattr(fitted, name) for name in fitted.__dataclass_fields__ if name != "provenance"},
+                provenance=_provenance(payload, input_path, item["alpha"]),
+            )
+            item["fitted"].save(str(destination))
+            calibrations[key] = "calibration/" + filename
     output = Path(args.output)
     if not output.is_absolute():
         output = ROOT / output
@@ -960,6 +1040,215 @@ def report(args: argparse.Namespace) -> int:
         )
     for policy, item in evaluated["deployed"].items():
         print("all-row %s:" % policy, json.dumps({k: v for k, v in item.items() if k != "fitted"}, sort_keys=True))
+    for key, item in (evaluated.get("gates") or {}).items():
+        print("all-row %s:" % key, json.dumps({k: v for k, v in item.items() if k != "fitted"}, sort_keys=True))
+    return 0
+
+
+def _transfer(source_rows: list[dict], target_rows: list[dict], alpha: float = 0.10) -> dict:
+    """Fit on one reader and apply to another reader's rows (drift test)."""
+    gate = _fit_gate(source_rows, alpha)
+    gate_metrics = _gate_metrics(target_rows, gate)
+    bonferroni = conformal.fit_level_calibration(
+        [score for row in source_rows for score in row["scores"]],
+        alpha=alpha,
+        max_concepts=max(len(row["labels"]) for row in source_rows),
+    )
+    max_score = conformal.fit_joint_level_calibration(
+        [row["scores"] for row in source_rows], alpha=alpha
+    )
+    level_metrics = _evaluate_rows(target_rows, max_score.quantile_for)
+    bonferroni_metrics = _evaluate_rows(target_rows, bonferroni.quantile_for)
+    return {
+        "gate_alpha": alpha,
+        "gate_threshold": gate.threshold,
+        "gate": gate_metrics,
+        "max_score": level_metrics,
+        "bonferroni": bonferroni_metrics,
+    }
+
+
+def evaluate_models(payloads: dict[str, dict], splits: int = 20, seed: int = 2026) -> dict:
+    """Evaluate each collected reader file and the cross-model transfer."""
+    per_model: dict[str, dict] = {}
+    rows_by_model: dict[str, list[dict]] = {}
+    for slug, payload in payloads.items():
+        evaluated = evaluate_real(payload, splits=splits, seed=seed)
+        rows_by_model[slug] = evaluated["rows"]
+        per_model[slug] = {
+            "model": payload.get("model", "unknown"),
+            "quant": payload.get("model_quant", ""),
+            "runner": payload.get("runner", "unknown"),
+            "raw": evaluated["raw"],
+            "table": evaluated["table"],
+            "gate_table": evaluated["gate_table"],
+            "deployed": {
+                policy: {
+                    key: value
+                    for key, value in item.items()
+                    if key != "fitted"
+                }
+                for policy, item in evaluated["deployed"].items()
+            },
+        }
+    transfer: dict[str, dict] = {}
+    for source in rows_by_model:
+        for target in rows_by_model:
+            if source == target:
+                continue
+            transfer["%s->%s" % (source, target)] = _transfer(
+                rows_by_model[source], rows_by_model[target]
+            )
+    return {"models": per_model, "transfer": transfer}
+
+
+def render_model_comparison(evaluated: dict) -> str:
+    lines = [
+        "# Reader comparison across models",
+        "",
+        "Generated by `scripts/run_real_levels.py compare`. Each row comes from the",
+        "same 350 labeled construction questions, the same reader prompt and the",
+        "engine's `judge_answer_options` task. Confidences are raw model choices.",
+        "",
+        "## Raw reader without conformal abstention",
+        "",
+        "| model | quant | runner | questions | concept accuracy | stated recall | absent false positive | exact row | level accuracy at 0.5 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for slug, item in evaluated["models"].items():
+        raw = item["raw"]
+        lines.append(
+            "| %s | %s | %s | %d | %s | %s | %s | %s | %s |"
+            % (
+                slug,
+                item["quant"] or "-",
+                item["runner"],
+                raw["questions"],
+                _fmt(raw["concept_accuracy"]),
+                _fmt(raw["stated_recall"]),
+                _fmt(raw["absent_false_positive_rate"]),
+                _fmt(raw["row_exact_accuracy"]),
+                _fmt(raw["threshold_level_accuracy"]),
+            )
+        )
+    lines += [
+        "",
+        "## Held-out conformal behavior",
+        "",
+        "| model | alpha | gate threshold | accepted choices | fallback rows | selective risk | max-score committed | max-score coverage |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for slug, item in evaluated["models"].items():
+        for alpha in ALPHAS:
+            gate_row = item["gate_table"]["gate@%.2f" % alpha]
+            level_row = item["table"]["max-score@%.2f" % alpha]
+            lines.append(
+                "| %s | %.2f | %s | %s | %s | %s | %s | %s |"
+                % (
+                    slug,
+                    alpha,
+                    gate_row["threshold"],
+                    _fmt_split(gate_row["accepted_rate"], gate_row["accepted_rate_range"]),
+                    _fmt_split(gate_row["fallback_rows"], gate_row["fallback_rows_range"]),
+                    _fmt_split(gate_row["selective_risk"], gate_row["selective_risk_range"]),
+                    _fmt(level_row["committed"]),
+                    _fmt(level_row["coverage"]),
+                )
+            )
+    if evaluated["transfer"]:
+        lines += [
+            "",
+            "## Transfer across readers (drift, alpha 0.10)",
+            "",
+            "Fit the gate and level calibration on the source reader's rows and apply",
+            "them to every row of the target reader. `accepted` is the target's",
+            "returned choices that clear the source threshold, `fallback rows` is",
+            "the fraction of target rows with no accepted choice, and `committed`",
+            "is the fraction of target questions whose level interval collapses.",
+            "",
+            "| source -> target | threshold | accepted | fallback rows | selective risk | level committed | level coverage |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for key, item in sorted(evaluated["transfer"].items()):
+            gate = item["gate"]
+            level = item["max_score"]
+            lines.append(
+                "| %s | %s | %s | %s | %s | %s | %s |"
+                % (
+                    key,
+                    _fmt(item["gate_threshold"]),
+                    _fmt(gate["accepted_rate"]),
+                    _fmt(gate["fallback_rows"]),
+                    _fmt(gate["selective_risk"]),
+                    _fmt(level["committed"]),
+                    _fmt(level["coverage"]),
+                )
+            )
+        lines += [
+            "",
+            "A calibration that transfers badly is expected when the source and target",
+            "readers emit different confidence patterns. The transfer table is the",
+            "measurement of that drift, not a claim that one model's calibration is",
+            "valid for another.",
+            "",
+        ]
+    lines += [
+        "",
+        "## Reading these numbers",
+        "",
+        "Compare the raw confidence behavior first. If a larger model returns",
+        "graded confidences instead of only 0.0 and 1.0, its held-out level",
+        "calibration can commit on some questions while the smaller model commits",
+        "on none. A model that still commits on none is not broken; it shows that",
+        "binary overconfident confidences are a property of that reader at that",
+        "scale, and that the gate safely abstains.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def compare_command(args: argparse.Namespace) -> int:
+    specs = args.model or []
+    if not specs:
+        raise ValueError("give at least one --model SLUG=PATH")
+    payloads: dict[str, dict] = {}
+    for spec in specs:
+        slug, sep, raw_path = spec.partition("=")
+        if not sep or not slug or not raw_path:
+            raise ValueError("--model needs SLUG=PATH, got %r" % spec)
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = ROOT / path
+        payloads[slug] = json.loads(path.read_text(encoding="utf-8"))
+    evaluated = evaluate_models(payloads, splits=args.splits, seed=args.seed)
+    text = render_model_comparison(evaluated)
+    output = Path(args.output)
+    if not output.is_absolute():
+        output = ROOT / output
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    print("wrote %s" % output)
+    for slug, item in evaluated["models"].items():
+        raw = item["raw"]
+        print(
+            "%s: concept_acc=%.4f absent_fp=%.4f level_acc=%.4f"
+            % (
+                slug,
+                raw["concept_accuracy"],
+                raw["absent_false_positive_rate"],
+                raw["threshold_level_accuracy"],
+            )
+        )
+    for key, item in sorted(evaluated["transfer"].items()):
+        print(
+            "transfer %s: accepted=%.4f risk=%s committed=%.4f"
+            % (
+                key,
+                item["gate"]["accepted_rate"],
+                _fmt(item["gate"]["selective_risk"]),
+                item["max_score"]["committed"],
+            )
+        )
     return 0
 
 
@@ -1003,7 +1292,19 @@ def main(argv: list[str] | None = None) -> int:
     report_parser.add_argument("--splits", type=int, default=20)
     report_parser.add_argument("--seed", type=int, default=2026)
     report_parser.add_argument("--no-calibrations", action="store_true")
+    report_parser.add_argument(
+        "--calibration-dir",
+        default=str(ROOT / "calibration"),
+        help="folder for fitted level and gate JSON files",
+    )
     report_parser.set_defaults(handler=report)
+
+    compare_parser = sub.add_parser("compare", help="compare reader files across models and measure calibration transfer")
+    compare_parser.add_argument("--model", action="append", default=[], metavar="SLUG=PATH", help="a collected reader file to compare")
+    compare_parser.add_argument("--output", default=str(ROOT / "calibration" / "MODEL_COMPARISON.md"))
+    compare_parser.add_argument("--splits", type=int, default=20)
+    compare_parser.add_argument("--seed", type=int, default=2026)
+    compare_parser.set_defaults(handler=compare_command)
 
     spec_parser = sub.add_parser("spec", help="print the labeled question counts without calling a model")
     spec_parser.add_argument("--limit", type=int, default=None)

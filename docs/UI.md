@@ -80,9 +80,10 @@ new UI scoring logic:
   count, skipped probes, early-stop state). When a grounded reader uses a gate
   or conformal level calibration, the card shows the gate alpha and threshold
   with the calibration accepted count, and the level calibration mode
-  (Bonferroni or max-score), alpha, the applied quantile (per concept count
-  for max-score, listed as `m=2`, `m=3`, ...) and the calibration question
-  count.
+  (Bonferroni or max-score), alpha, the applied quantile (per concept count for max-score, listed as `m=2`, `m=3`, ...) and the calibration question
+  count. It also shows calibration provenance (model, quant, runner, prompt
+  hash, dataset digest) and any mismatch warning against the live reader. A
+  warning does not block the run.
 - Conformal level intervals add a badge to each transcript turn: `reader:
   level interval committed`, `reader: level interval abstained`, `reader: gate
   abstained` or `reader: option ids`, with the full status text in the
@@ -93,6 +94,13 @@ new UI scoring logic:
   trace under `planner`. Compare uses the same deterministic key as `rank`;
   the rank response and the saved run metadata keep the ranking certificate
   produced by `Interviewer.rank`.
+
+The report also shows evidence-necessity ablation results as fragile and
+load-bearing lines, change-verdict conditions, rank reason details, and a
+reader fallback callout when a gate or level interval abstains. Each project
+card carries the conditions that would change its verdict. The Compare table
+can expand each rank reason to show the skill, job-fit and project evidence
+behind the order.
 
 The method flags below are read from the environment of the server process
 when an interview starts, so the same flags work for the CLI, the harness and
@@ -140,7 +148,8 @@ simple requests without CORS preflight.
 | GET | `/api/runs/{id}` | full saved run payload (brief, report, notes, turns, resume and job text, meta) |
 | GET | `/api/runs/{id}/evidence` | evidence lookup for a saved run |
 | GET | `/api/runs/{id}/file?name=` | download one allowed run file |
-| POST | `/api/rank` | rank selected runs with `Interviewer.rank` |
+| GET | `/api/runs/{id}/bundle` | download a zip bundle of the run JSON files, evidence summary, certificates, metadata and `evidence.md` |
+| POST | `/api/rank` | rank selected runs with `Interviewer.rank`; each reason includes a detail breakdown |
 
 `mode` is `copilot` (default) or `ai_only`. `fetch` turns on network cloning
 for that session only; local repository paths work without it. Repository rows
@@ -149,7 +158,12 @@ repository is read on its own default branch.
 
 ## Saved runs
 
-A finished UI interview is written to `ui-runs/<run-id>/`:
+A finished UI interview is written to `ui-runs/<run-id>/`. `python -m app.cli
+demo` seeds one complete run by cloning the sample repositories into a
+temporary folder and running the ten-turn scripted flow:
+
+```text
+ui-runs/<run-id>/
 
 ```text
 ui-runs/ui-20261223-160625-tejas-sidhwani/
@@ -206,7 +220,9 @@ and its file.
 - `INTERVIEW_COUNTERFACTUAL=1` runs the allowlisted test command on a bounded
   temporary copy of candidate code inside the server process. It is off by
   default; review `docs/LIMITS.md` before enabling it on untrusted
-  repositories. That runner is not an operating-system sandbox.
+  repositories. That runner is not an operating-system sandbox. On Windows,
+  the Docker harness converts a drive path such as `C:\data` to `/c/data`-style
+  host syntax and rejects paths with a colon that it cannot convert.
 
 The UI is a single-user local tool. It has no login because it binds loopback
 only. Do not expose it on a network interface. The server does not support
@@ -219,9 +235,10 @@ remote hosting in this version.
 scripts, Origin and content-type refusals, meta, resume/job parsing from text
 and upload, the multi-resume page-range response, the full start to report flow
 and saved files (including the methods snapshot and certificate counts),
-session reload and clean errors, session restore after a restart, repo snapshot
-evidence after the checkout is removed, ranking, run lookup and evidence path
-guards. Browser behavior was
+bundle download, rank detail, session reload and clean errors, session restore
+after a restart, repo snapshot evidence after the checkout is removed,
+ranking, run lookup and evidence path guards. `tests/test_evidence_ux.py`
+covers the change-verdict and ranking detail payloads. Browser behavior was
 checked manually with headless Chrome over the DevTools protocol, including a
 real resume, two repositories, ten turns, the report tabs, the evidence modal,
 the runs library, comparison, the command palette, the theme toggle and a

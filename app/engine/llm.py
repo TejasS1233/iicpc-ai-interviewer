@@ -458,6 +458,30 @@ class TaskResult:
         return self.payload is not None
 
 
+READER_PROMPTS = {
+    "judge_answer": JUDGE_PROMPT,
+    "judge_answer_options": JUDGE_OPTIONS_PROMPT,
+    "follow_up": FOLLOWUP_PROMPT,
+    "classify_question": CLASSIFY_PROMPT,
+}
+
+
+def prompt_hash(task: str = "judge_answer_options") -> str:
+    """SHA-256 of a reader prompt, used to bind a calibration to its prompt."""
+    prompt = READER_PROMPTS.get(task)
+    if prompt is None:
+        raise ValueError("unknown reader task: %s" % task)
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+
+
+def model_identity() -> dict:
+    """The operator-declared live model name and quantization, if set."""
+    return {
+        "model": os.environ.get("INTERVIEW_MODEL_NAME", "").strip(),
+        "quant": os.environ.get("INTERVIEW_MODEL_QUANT", "").strip(),
+    }
+
+
 def task_config(root: str | None = None) -> Config:
     """The same operator configuration as the extractor, with a short timeout."""
     return Config.from_env(root or root_dir())

@@ -54,9 +54,15 @@ was **0.094 s**, about 0.47 % of the 20 s limit.
 - All numbers in this file were measured with no model configured. When a local
   model is configured (`INTERVIEW_MODEL_CMD`), each reader call has its own
   timeout (default 10 s, capped at 15 s), is validated, and is stored in a
-  content-addressed cache before it is used. A replay reads the cache. Real-model
-  latency on a GPU is not measured in this repository; the reader paths were
-  tested with a fake local command only.
+  content-addressed cache before it is used. A replay reads the cache. A local
+  reader check on 2026-12-26 with Qwen2.5-1.5B-Instruct Q4_K_M served by
+  llama.cpp b13718 on CPU (8 threads, context 2048) over 350 rows (349 fresh
+  `judge_answer_options` calls and one content-cache hit) took 891.0 s in
+  total (2.55 s mean per row, including process spawn and bridge overhead)
+  with 0 failed replies; see `docs/METHODS.md` and
+  `calibration/REAL_LEVELS.md`. Real-model latency on a
+  GPU is not measured in this repository; the Colab path is provided without a
+  committed GPU result.
 
 ## Reproduce
 

@@ -194,7 +194,8 @@ split-conformal prediction sets at alpha 0.10 achieved empirical coverage
 0.8992 with mean set size 1.23. These are properties of the calibration math
 on simulated confidence scores. A real risk claim needs calibration choices
 from the actual local model and the exchangeability assumption stated in
-`docs/LIMITS.md`.
+`docs/LIMITS.md`. A real-reader check of the same gate on 350 labeled
+questions is reported in section 6 and in `calibration/REAL_LEVELS.md`.
 
 ## 5. Whole-report proof chain and ranking certificates
 
@@ -375,6 +376,71 @@ any real model. The real-model requirement (a calibration split from that
 model, stratified by concept count, with exchangeability checked by a drift
 test like the one above) is stated in `docs/LIMITS.md`.
 
+### Real local reader check
+
+`scripts/run_real_levels.py` exercises the gate and both level calibrations
+on real confidences. It builds 350 construction-labeled questions from 134
+unique overlap-free real probes drawn from 40 candidates in the 120-candidate
+calibration corpus (concepts per question 3: 90, 4: 98, 5: 66, 6: 96).
+Answers are scripted from rubric terms, with every chosen stated subset and
+every excluded group's vocabulary verified by the deterministic scorer, then
+passed through the engine's exact `judge_answer_options` prompt and option
+list. This is scripted answer text, not human interview answers, and the true
+state comes from construction rather than from the model.
+
+The model was Qwen2.5-1.5B-Instruct Q4_K_M served by llama.cpp b13718 on CPU
+(8 threads, context 2048) through `scripts/model_bridge.py`, with the engine
+prompt, temperature 0, top_p 0.1, seed 0 and JSON-schema-constrained decoding.
+All 350 rows produced accepted payloads (0 failed; 349 fresh reader calls and
+1 content-cache hit) in 891.0 s, about 2.55 s per row. Every returned
+confidence was exactly 1.0 (213 choices); every
+unreturned concept had confidence 0.0 (1355 concepts). On the raw threshold
+path at confidence 0.5, concept accuracy was 0.6320 (inflated by the absent
+majority), stated concept recall 0.2507, absent concept false-positive rate
+0.0358, question-level exact accuracy 0.1686 and level accuracy 0.2743.
+
+Twenty repeated stratified 60/40 calibration/test splits gave the same
+all-or-nothing gate behavior at every alpha. The gate is fitted on returned
+choices only; a choice is correct when its concept is truly stated.
+
+| policy | alpha | threshold | accepted choices | fallback rows | selective risk | stated concepts passed |
+| --- | --- | --- | --- | --- | --- | --- |
+| raw reader | - | - | 1.0000 | 0.4475 (0.3741 to 0.5108) | 0.1456 (0.0800 to 0.2069) | 0.2530 (0.2302 to 0.2872) |
+| conformal gate | 0.05 | 1.0001 | 0.0000 | 1.0000 | n/a | 0.0000 |
+| conformal gate | 0.10 | 1.0001 | 0.0000 | 1.0000 | n/a | 0.0000 |
+| conformal gate | 0.20 | 1.0000 | 1.0000 | 0.4475 (0.3741 to 0.5108) | 0.1456 (0.0800 to 0.2069) | 0.2530 (0.2302 to 0.2872) |
+
+The raw reader has no accepted choices on 44.75 percent of questions because
+it returned an empty list there; the engine already falls back on those rows.
+At alpha 0.05 and 0.10 the gate rejects every returned choice (threshold
+1.0001), so every held-out answer uses deterministic keyword scoring. At alpha
+0.20 it accepts every returned choice because all have confidence 1.0; the
+mean selective risk is 0.1456 but one split reaches 0.2069, above the target,
+which is why the finite-sample bound is an average over draws rather than a
+per-split guarantee. The gate can only drop returned choices; it cannot
+recover the roughly three quarters of stated concepts the reader omitted.
+
+For the level calibrations, both Bonferroni (pooled over 1568 concepts) and
+max-score (per concept count) fit a quantile of 1.0 at every alpha. Joint
+concept coverage and level coverage are then 1.0 by construction, committed
+questions are 0.0000 and correct when committed is undefined, so the reader
+abstains to deterministic keyword scoring on every question instead of
+certifying its raw level accuracy of 0.2743. This is the calibration refusing
+to certify an overconfident binary signal. It is not evidence that the
+method works as a deployment pass for this model, and the calibration files
+are specific to this model, quantization, prompt, rubric and input
+distribution. The full tables and fitted reference files are in
+`calibration/REAL_LEVELS.md` and `calibration/real_levels.json`, with fitted
+files `calibration/levels_qwen2.5-1.5b-instruct-q4_k_m_bonferroni.json` and
+`calibration/levels_qwen2.5-1.5b-instruct-q4_k_m_max_score.json`.
+
+For a larger model on a free Colab T4 GPU, `scripts/colab_collect.py` and
+`scripts/colab_real_levels.ipynb` run the same reader prompt and validation
+through Transformers in 4-bit (no grammar constraint, one retry on invalid
+JSON) and write a compatible JSON file. No Colab GPU run is recorded in this
+repository yet; `scripts/run_real_levels.py report --input <json> --slug <slug>`
+evaluates that file unchanged once collected.
+
 ## 7. Evidence-necessity ablation
 
 A verdict is only as strong as the evidence it depends on. `ablation.py` tests
@@ -473,7 +539,14 @@ parameters. See `docs/LIMITS.md`.
 .venv\Scripts\python.exe scripts\eval_methods.py              # full report, writes calibration/METHODS.md
 .venv\Scripts\python.exe scripts\eval_methods.py --skip-pcv --skip-corpus  # fast; simulations only
 .venv\Scripts\python.exe scripts\eval_methods.py --no-write --pcv-limit 24 --corpus-limit 12
+.venv\Scripts\python.exe scripts\run_real_levels.py report    # regenerate calibration/REAL_LEVELS.md
 ```
+
+The real-reader collection step needs a local model server configured through
+`INTERVIEW_MODEL_CMD` and `LLAMA_SERVER_URL`; it is documented in `README.md`.
+`scripts/colab_collect.py` and `scripts/colab_real_levels.ipynb` run the same
+reader prompt on a Colab GPU for a larger model and write a JSON file that
+`scripts/run_real_levels.py report` evaluates unchanged.
 
 `tests/test_certificates.py`, `tests/test_counterfactual.py`,
 `tests/test_active.py`, `tests/test_conformal.py`, `tests/test_report_proof.py`,

@@ -1,0 +1,7 @@
+{
+  "alpha": 0.1,
+  "calibration": 1568,
+  "max_concepts": 6,
+  "method": "split-conformal-concepts",
+  "quantile": 1.0
+}

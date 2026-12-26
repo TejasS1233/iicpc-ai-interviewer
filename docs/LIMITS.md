@@ -280,8 +280,15 @@ These eight layers are opt-in or additive and are documented in
   no risk control. Operators must check that the file loaded if a gate is
   required. The option set itself comes from the rubric, so it can
   still omit a right concept or include a misleading one. The simulations in
-  `docs/METHODS.md` use synthetic confidences and test the calibration code,
-  not a real model's accuracy. Split-conformal prediction sets are evaluated
+  `docs/METHODS.md` use synthetic confidences. A real local reader check on
+  Qwen2.5-1.5B-Instruct Q4_K_M over 350 construction-labeled questions
+  (`calibration/REAL_LEVELS.md`) found the gate rejects every returned choice
+  at alpha 0.05 and 0.10 and accepts every returned choice at alpha 0.20,
+  where mean selective risk was 0.1456 and one of 20 splits reached 0.2069.
+  The gate only filters returned choices and cannot recover concepts the
+  reader omitted; only 25.30 percent of truly stated concepts were returned
+  and accepted, and 44.75 percent of questions received no choice at all and
+  fell back deterministically. Split-conformal prediction sets are evaluated
   for the three-class reader and the level calibration below; they do not
   change a claim verdict.
 - **Whole-report proof chains and ranking certificates** re-derive the
@@ -313,8 +320,19 @@ These eight layers are opt-in or additive and are documented in
   about 25 percent of the time. A calibration file is therefore evidence only
   for a reader and input distribution that match its calibration split; a
   real deployment should calibrate on that model's own answers, stratify by
-  concept count and run a drift check. The main evaluation also uses a
-  simulated per-concept reader, not real model confidences. A missing or
+  concept count and run a drift check. The main evaluation uses a simulated
+  per-concept reader. A separate real local check on Qwen2.5-1.5B-Instruct
+  Q4_K_M (`calibration/REAL_LEVELS.md`, 350 construction-labeled questions)
+  observed only binary confidences: 213 returned choices at 1.0 and 1355
+  unreturned concepts at 0.0, with stated recall 0.2507 and raw level
+  accuracy 0.2743. Both calibrations fit quantile 1.0 at alpha 0.05, 0.10 and
+  0.20 and committed to no held-out level, abstaining to deterministic
+  scoring on every question. That is the safe outcome, and it shows this
+  reader's confidences do not support certified levels. The answers are
+  scripted construction-labeled text, not human interview answers, and the
+  run is CPU-only for one model, prompt and quantization; no Colab GPU result
+  is recorded yet (`scripts/colab_collect.py` and
+  `scripts/colab_real_levels.ipynb` provide that path). A missing or
   malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not configured
   (`load_level_calibration` returns `None`), so the reader runs without
   level-interval abstention. Abstention falls back to keyword scoring, so a

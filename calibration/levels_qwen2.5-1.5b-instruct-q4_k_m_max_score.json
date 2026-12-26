@@ -1,0 +1,13 @@
+{
+  "alpha": 0.1,
+  "calibration": 350,
+  "max_concepts": 6,
+  "method": "max-score-conformal-concepts",
+  "quantile": null,
+  "quantiles": {
+    "3": 1.0,
+    "4": 1.0,
+    "5": 1.0,
+    "6": 1.0
+  }
+}

@@ -102,6 +102,15 @@ the raw payload shown on the report's Integrity tab. `python -m app.cli
 verify-report <report-or-rank.json>` checks the same chain from the command
 line without opening the UI.
 
+The conformal files are ordinary calibration JSON, so a real-model calibration
+fitted by `scripts/run_real_levels.py report` is displayed by the same card
+and turn badges when named by `INTERVIEW_CONFORMAL_LEVELS` or
+`INTERVIEW_CONFORMAL_GATE`; no UI code changes are needed to switch from the
+synthetic evaluation to a locally collected calibration. The report card
+shows the loaded mode, alpha, applied quantiles and calibration size, so an
+all-ambiguous calibration that abstains on every turn is visible rather than
+silently treated as a pass.
+
 ## API
 
 All endpoints are JSON under `/api`. The server only answers when the `Host`

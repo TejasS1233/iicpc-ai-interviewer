@@ -4,10 +4,12 @@
  "model": "Qwen2.5-1.5B-Instruct",
  "model_quant": "Q4_K_M",
  "runner": "llama.cpp b13718 CPU, 8 threads, context 2048",
+ "decoding": "temperature 0, top_p 0.1, seed 0, JSON schema",
  "prompt_task": "judge_answer_options",
  "answer_seed": 2026,
  "requested": 350,
  "failed": 0,
+ "elapsed_seconds": 710.8,
  "rows": [
   {
    "id": "rl_0000",
@@ -110,7 +112,9 @@
     "flow"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "flow": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -217,7 +221,8 @@
    ],
    "hits": 2,
    "choices": {
-    "flow": 1.0
+    "flow": 1.0,
+    "onboard": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -287,7 +292,9 @@
     "plan"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "plan": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -393,7 +400,9 @@
     "after"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -461,7 +470,9 @@
     "essay"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -494,7 +505,9 @@
     "essay"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -564,7 +577,9 @@
     "launch"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "launch": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -633,7 +648,9 @@
     "after"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -666,7 +683,9 @@
     "after"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -772,7 +791,8 @@
    ],
    "hits": 2,
    "choices": {
-    "field": 1.0
+    "field": 1.0,
+    "study": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -878,7 +898,7 @@
    ],
    "hits": 2,
    "choices": {
-    "after": 1.0
+    "week": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -912,7 +932,9 @@
     "course"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "week": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1160,7 +1182,9 @@
     "after"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "flow": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1229,7 +1253,9 @@
     "after"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "flow": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1334,7 +1360,9 @@
     "after"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1438,7 +1466,9 @@
     "plan"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "plan": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1508,7 +1538,9 @@
     "launch"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "launch": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1578,7 +1610,9 @@
     "essay"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1611,7 +1645,9 @@
     "launch"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "launch": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1646,7 +1682,7 @@
    ],
    "hits": 2,
    "choices": {
-    "launch": 1.0
+    "essay": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -1681,7 +1717,9 @@
     "launch"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1714,7 +1752,9 @@
     "study"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "study": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1783,7 +1823,9 @@
     "study"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "study": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1851,7 +1893,9 @@
     "study"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "study": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -1921,7 +1965,7 @@
    ],
    "hits": 2,
    "choices": {
-    "after": 1.0
+    "course": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -1993,7 +2037,7 @@
    ],
    "hits": 2,
    "choices": {
-    "after": 1.0
+    "course": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -2241,7 +2285,9 @@
     "after"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "flow": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2454,7 +2500,9 @@
     "after"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2489,7 +2537,7 @@
    ],
    "hits": 2,
    "choices": {
-    "after": 1.0
+    "plan": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -2559,7 +2607,9 @@
     "essay"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2592,7 +2642,9 @@
     "essay"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2626,7 +2678,9 @@
     "essay"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2732,7 +2786,9 @@
     "launch"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2766,7 +2822,9 @@
     "study"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "study": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2837,7 +2895,8 @@
    ],
    "hits": 2,
    "choices": {
-    "field": 1.0
+    "field": 1.0,
+    "study": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -2871,7 +2930,9 @@
     "study"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "study": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2904,7 +2965,9 @@
     "field"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "field": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -2938,7 +3001,9 @@
     "field"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "field": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -3079,7 +3144,9 @@
     "week"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "week": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -3193,7 +3260,7 @@
    ],
    "hits": 2,
    "choices": {
-    "TestCase": 1.0
+    "fail": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -3291,7 +3358,9 @@
     "break"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -3341,7 +3410,9 @@
     "rows"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -3389,7 +3460,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -3437,7 +3510,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -3592,7 +3667,7 @@
    ],
    "hits": 1,
    "choices": {
-    "payload": 1.0
+    "wrote": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -3685,7 +3760,9 @@
     "example"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "fail": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -3835,7 +3912,7 @@
    ],
    "hits": 2,
    "choices": {
-    "empty": 1.0
+    "break": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -3886,7 +3963,9 @@
     "empty"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4041,7 +4120,9 @@
     "char"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "break": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4091,7 +4172,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "handle_ingestion_pipeline": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4141,7 +4224,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "handle_ingestion_pipeline": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4184,7 +4269,7 @@
    ],
    "hits": 2,
    "choices": {
-    "core": 1.0
+    "fail": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -4382,7 +4467,9 @@
     "graphql"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "graphql": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4482,7 +4569,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4532,7 +4621,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4583,7 +4674,9 @@
     "empty"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "empty": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4635,7 +4728,11 @@
     "break"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0,
+    "empty": 1.0,
+    "break": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4683,7 +4780,9 @@
     "wrote"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4733,7 +4832,11 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0,
+    "empty": 1.0,
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4836,7 +4939,9 @@
     "break"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "break": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4886,7 +4991,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -4934,7 +5041,9 @@
     "char"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5089,7 +5198,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "handleRequestRouter": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5138,7 +5249,9 @@
     "wrote"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "handleRequestRouter": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5296,7 +5409,9 @@
     "SpringApplication"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "SpringApplication": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5344,7 +5459,9 @@
     "IllegalArgumentException"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5394,7 +5511,9 @@
     "break"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "break": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5599,7 +5718,9 @@
     "break"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5702,7 +5823,9 @@
     "wrote"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5752,8 +5875,7 @@
    ],
    "hits": 2,
    "choices": {
-    "payload": 1.0,
-    "rows": 1.0
+    "wrote": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -5804,7 +5926,9 @@
     "handleScoringModel"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handleScoringModel": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -5957,7 +6081,9 @@
     "wrote"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "handleScoringModel": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -6303,7 +6429,9 @@
     "wrote"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -6351,7 +6479,9 @@
     "handle_offline_sync"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handle_offline_sync": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -6508,7 +6638,8 @@
    ],
    "hits": 2,
    "choices": {
-    "Session": 1.0
+    "Session": 1.0,
+    "break": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -6611,7 +6742,9 @@
     "Session"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -6661,7 +6794,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -6712,7 +6847,7 @@
    ],
    "hits": 1,
    "choices": {
-    "handle_filter_panel": 1.0
+    "break": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -6764,7 +6899,9 @@
     "handle_filter_panel"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "handle_filter_panel": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -6813,7 +6950,9 @@
     "wrote"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -6861,7 +7000,9 @@
     "handle_filter_panel"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handle_filter_panel": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7326,7 +7467,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7374,7 +7517,9 @@
     "wrote"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7426,7 +7571,9 @@
     "break"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "break": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7478,7 +7625,9 @@
     "handle_deploy_pipeline"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "handle_deploy_pipeline": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7528,7 +7677,9 @@
     "wrote"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7576,7 +7727,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7733,7 +7886,9 @@
     "handleSessionGate"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "handleSessionGate": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7783,7 +7938,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "break": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7831,7 +7988,9 @@
     "handleSessionGate"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handleSessionGate": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7879,7 +8038,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7929,7 +8090,9 @@
     "char"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "char": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -7980,7 +8143,9 @@
     "break"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "break": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8029,7 +8194,9 @@
     "handle_request_router"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "handle_request_router": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8078,7 +8245,9 @@
     "wrote"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "wrote": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8130,7 +8299,9 @@
     "rows"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8185,7 +8356,12 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "rows": 1.0,
+    "ValueError": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8238,7 +8414,9 @@
     "ValueError"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8291,7 +8469,12 @@
     "step"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "graphql": 1.0,
+    "handleFilterPanel": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8344,7 +8527,10 @@
     "graphql"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "graphql": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8452,7 +8638,11 @@
     "example"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0,
+    "empty": 1.0,
+    "example": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8505,7 +8695,10 @@
     "empty"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0,
+    "empty": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8558,7 +8751,11 @@
     "example"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0,
+    "empty": 1.0,
+    "example": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8664,7 +8861,10 @@
     "char"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "char": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8716,7 +8916,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8769,7 +8971,10 @@
     "rows"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8822,7 +9027,9 @@
     "step"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "ValueError": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8874,7 +9081,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "payload": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -8928,7 +9137,8 @@
    ],
    "hits": 2,
    "choices": {
-    "handleDeployPipeline": 1.0
+    "handleDeployPipeline": 1.0,
+    "step": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -8981,7 +9191,9 @@
     "graphql"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "graphql": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9035,7 +9247,11 @@
     "handleDeployPipeline"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "graphql": 1.0,
+    "handleDeployPipeline": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9087,7 +9303,9 @@
     "char"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "char": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9143,7 +9361,10 @@
    ],
    "hits": 4,
    "choices": {
-    "payload": 1.0
+    "payload": 1.0,
+    "char": 1.0,
+    "handle_session_gate": 1.0,
+    "sqlite3": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -9196,7 +9417,9 @@
     "handle_session_gate"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handle_session_gate": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9250,7 +9473,9 @@
    ],
    "hits": 2,
    "choices": {
-    "payload": 1.0
+    "payload": 1.0,
+    "handleRequestRouter": 1.0,
+    "empty": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -9305,7 +9530,10 @@
     "step"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9359,7 +9587,10 @@
     "empty"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "handleRequestRouter": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9414,7 +9645,9 @@
    ],
    "hits": 3,
    "choices": {
-    "payload": 1.0
+    "payload": 1.0,
+    "IllegalArgumentException": 1.0,
+    "SpringApplication": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -9470,7 +9703,9 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9525,7 +9760,12 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0,
+    "SpringApplication": 1.0,
+    "boot": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9579,7 +9819,11 @@
     "step"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "handle_checkout_flow": 1.0,
+    "sqlite3": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9632,7 +9876,9 @@
     "step"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9740,7 +9986,9 @@
     "rows"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9793,7 +10041,10 @@
     "step"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -9847,7 +10098,11 @@
     "Flask"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "rows": 1.0,
+    "Flask": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10070,7 +10325,13 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "IllegalArgumentException": 1.0,
+    "empty": 1.0,
+    "example": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10122,7 +10383,9 @@
     "empty"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10176,7 +10439,11 @@
     "step"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "IllegalArgumentException": 1.0,
+    "empty": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10285,7 +10552,9 @@
     "handle_offline_sync"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handle_offline_sync": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10340,7 +10609,10 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10395,7 +10667,7 @@
    ],
    "hits": 3,
    "choices": {
-    "payload": 1.0
+    "step": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -10449,7 +10721,9 @@
     "empty"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "empty": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10504,7 +10778,12 @@
     "empty"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "IllegalArgumentException": 1.0,
+    "Session": 1.0,
+    "empty": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10559,7 +10838,12 @@
     "strlen"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "char": 1.0,
+    "handle_filter_panel": 1.0,
+    "strlen": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10612,7 +10896,9 @@
     "handle_filter_panel"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "handle_filter_panel": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10667,7 +10953,9 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10719,7 +11007,9 @@
     "handleIngestionPipeline"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handleIngestionPipeline": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10775,7 +11065,6 @@
    "hits": 3,
    "choices": {
     "payload": 1.0,
-    "handleIngestionPipeline": 1.0,
     "step": 1.0
    },
    "used": true,
@@ -10830,7 +11119,10 @@
     "step"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "handleIngestionPipeline": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10885,7 +11177,13 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "IllegalArgumentException": 1.0,
+    "Session": 1.0,
+    "SpringApplication": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -10941,7 +11239,8 @@
    "hits": 3,
    "choices": {
     "IllegalArgumentException": 1.0,
-    "SpringApplication": 1.0
+    "SpringApplication": 1.0,
+    "step": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -10997,7 +11296,12 @@
     "SpringApplication"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "IllegalArgumentException": 1.0,
+    "Session": 1.0,
+    "SpringApplication": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11049,7 +11353,9 @@
     "char"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "char": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11104,7 +11410,10 @@
     "step"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "sqlite3": 1.0,
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11157,7 +11466,9 @@
     "sqlite3"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "sqlite3": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11209,7 +11520,9 @@
     "payload"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "payload": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11263,7 +11576,10 @@
     "step"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "Flask": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11317,7 +11633,10 @@
     "step"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "payload": 1.0,
+    "rows": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11425,7 +11744,9 @@
     "step"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "payload": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11477,7 +11798,9 @@
     "handleSessionGate"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "handleSessionGate": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11529,7 +11852,9 @@
     "step"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11582,7 +11907,9 @@
     "handle_request_router"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "handle_request_router": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11637,7 +11964,8 @@
    ],
    "hits": 3,
    "choices": {
-    "payload": 1.0
+    "payload": 1.0,
+    "step": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -11686,7 +12014,10 @@
     "empty"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "osprey notes": 1.0,
+    "python": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11733,7 +12064,8 @@
    ],
    "hits": 2,
    "choices": {
-    "python": 1.0
+    "payload": 1.0,
+    "empty": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -11786,6 +12118,7 @@
    ],
    "hits": 1,
    "choices": {
+    "designed": 1.0,
     "after": 1.0
    },
    "used": true,
@@ -11839,10 +12172,11 @@
    ],
    "hits": 1,
    "choices": {
-    "designed": 1.0
+    "designed": 1.0,
+    "flow": 1.0
    },
    "used": true,
-   "status": "cached"
+   "status": "fresh"
   },
   {
    "id": "rl_0258",
@@ -11894,7 +12228,9 @@
     "plan"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11945,7 +12281,9 @@
     "activation"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -11996,7 +12334,9 @@
     "after"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -12049,7 +12389,13 @@
     "after"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "metric": 1.0,
+    "shipped": 1.0,
+    "activation": 1.0,
+    "after": 1.0,
+    "plan": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -12157,7 +12503,7 @@
    ],
    "hits": 4,
    "choices": {
-    "trade": 1.0
+    "activation": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -12210,7 +12556,10 @@
     "after"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "activation": 1.0,
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -12266,6 +12615,7 @@
    "choices": {
     "led": 1.0,
     "first": 1.0,
+    "changed": 1.0,
     "activation": 1.0,
     "after": 1.0,
     "plan": 1.0
@@ -12324,7 +12674,14 @@
     "launch"
    ],
    "hits": 5,
-   "choices": {},
+   "choices": {
+    "piece": 1.0,
+    "structure": 1.0,
+    "audience": 1.0,
+    "after": 1.0,
+    "essay": 1.0,
+    "launch": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -12379,7 +12736,9 @@
     "launch"
    ],
    "hits": 5,
-   "choices": {},
+   "choices": {
+    "audience": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -12434,7 +12793,10 @@
     "launch"
    ],
    "hits": 5,
-   "choices": {},
+   "choices": {
+    "audience": 1.0,
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -12486,7 +12848,10 @@
     "essay"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "audience": 1.0,
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -12701,7 +13066,8 @@
    ],
    "hits": 1,
    "choices": {
-    "wrote": 1.0
+    "wrote": 1.0,
+    "essay": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -12810,7 +13176,7 @@
    ],
    "hits": 3,
    "choices": {
-    "validity": 1.0
+    "after": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -12919,7 +13285,8 @@
    ],
    "hits": 2,
    "choices": {
-    "designed": 1.0
+    "designed": 1.0,
+    "first": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -12973,7 +13340,9 @@
     "week"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "week": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -13025,7 +13394,9 @@
     "step"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "goal": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -13080,7 +13451,8 @@
    ],
    "hits": 4,
    "choices": {
-    "step": 1.0
+    "step": 1.0,
+    "check": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -13137,7 +13509,10 @@
    ],
    "hits": 5,
    "choices": {
-    "goal": 1.0
+    "goal": 1.0,
+    "step": 1.0,
+    "check": 1.0,
+    "after": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -13193,7 +13568,8 @@
    ],
    "hits": 4,
    "choices": {
-    "because": 1.0
+    "trade": 1.0,
+    "week": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -13356,7 +13732,8 @@
    ],
    "hits": 1,
    "choices": {
-    "wrote": 1.0
+    "wrote": 1.0,
+    "course": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -13453,7 +13830,13 @@
     "handle"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "java": 1.0,
+    "payload": 1.0,
+    "string": 1.0,
+    "empty": 0.0,
+    "handle": 0.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -13508,7 +13891,9 @@
    ],
    "hits": 4,
    "choices": {
-    "after": 1.0
+    "after": 1.0,
+    "flow": 1.0,
+    "onboard": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -13619,7 +14004,10 @@
     "after"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "metric": 1.0,
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -13670,7 +14058,9 @@
     "activation"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -13721,7 +14111,9 @@
     "after"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -13775,7 +14167,8 @@
    ],
    "hits": 3,
    "choices": {
-    "after": 1.0
+    "after": 1.0,
+    "plan": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -13993,7 +14386,8 @@
    ],
    "hits": 2,
    "choices": {
-    "first": 1.0
+    "led": 1.0,
+    "activation": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -14047,7 +14441,10 @@
     "launch"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "after": 1.0,
+    "launch": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -14099,7 +14496,9 @@
     "after"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "after": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -14153,7 +14552,8 @@
    ],
    "hits": 3,
    "choices": {
-    "audience": 1.0
+    "audience": 1.0,
+    "essay": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -14210,7 +14610,10 @@
    ],
    "hits": 5,
    "choices": {
-    "audience": 1.0
+    "audience": 1.0,
+    "after": 1.0,
+    "essay": 1.0,
+    "launch": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -14477,7 +14880,9 @@
     "because"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "alternative": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -14589,7 +14994,8 @@
    ],
    "hits": 5,
    "choices": {
-    "field": 1.0
+    "field": 1.0,
+    "study": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -14642,7 +15048,8 @@
    ],
    "hits": 1,
    "choices": {
-    "revised": 1.0
+    "revised": 1.0,
+    "after": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -14696,7 +15103,10 @@
     "check"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "goal": 1.0,
+    "check": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -14747,7 +15157,9 @@
     "step"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "step": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -14801,7 +15213,11 @@
    ],
    "hits": 3,
    "choices": {
-    "step": 1.0
+    "step": 1.0,
+    "check": 1.0,
+    "after": 1.0,
+    "course": 1.0,
+    "week": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -14857,7 +15273,10 @@
    ],
    "hits": 4,
    "choices": {
-    "after": 1.0
+    "check": 1.0,
+    "after": 1.0,
+    "course": 1.0,
+    "week": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -14966,7 +15385,8 @@
    ],
    "hits": 2,
    "choices": {
-    "trade": 1.0
+    "trade": 1.0,
+    "after": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -15020,7 +15440,8 @@
    ],
    "hits": 2,
    "choices": {
-    "after": 1.0
+    "after": 1.0,
+    "week": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -15076,7 +15497,8 @@
    ],
    "hits": 4,
    "choices": {
-    "wrote": 1.0
+    "wrote": 1.0,
+    "course": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -15122,7 +15544,9 @@
     "clean"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "clean": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -15168,7 +15592,10 @@
     "clean"
    ],
    "hits": 2,
-   "choices": {},
+   "choices": {
+    "python": 1.0,
+    "clean": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -15336,7 +15763,9 @@
     "after"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -15389,7 +15818,11 @@
     "plan"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "metric": 1.0,
+    "shipped": 1.0,
+    "activation": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -15550,7 +15983,9 @@
    ],
    "hits": 3,
    "choices": {
-    "evidence": 1.0
+    "trade": 1.0,
+    "evidence": 1.0,
+    "after": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -15604,7 +16039,11 @@
     "plan"
    ],
    "hits": 3,
-   "choices": {},
+   "choices": {
+    "activation": 1.0,
+    "after": 1.0,
+    "plan": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -15659,8 +16098,11 @@
    "hits": 3,
    "choices": {
     "led": 1.0,
+    "first": 1.0,
     "changed": 1.0,
-    "activation": 1.0
+    "activation": 1.0,
+    "after": 1.0,
+    "plan": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -15769,7 +16211,10 @@
     "launch"
    ],
    "hits": 5,
-   "choices": {},
+   "choices": {
+    "structure": 1.0,
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -15824,7 +16269,12 @@
     "essay"
    ],
    "hits": 5,
-   "choices": {},
+   "choices": {
+    "structure": 1.0,
+    "audience": 1.0,
+    "after": 1.0,
+    "essay": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -15878,7 +16328,8 @@
    ],
    "hits": 3,
    "choices": {
-    "audience": 1.0
+    "audience": 1.0,
+    "essay": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -15932,7 +16383,8 @@
    ],
    "hits": 2,
    "choices": {
-    "audience": 1.0
+    "audience": 1.0,
+    "essay": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -15989,7 +16441,8 @@
    ],
    "hits": 5,
    "choices": {
-    "constraint": 1.0
+    "constraint": 1.0,
+    "essay": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -16310,7 +16763,8 @@
    ],
    "hits": 1,
    "choices": {
-    "revised": 1.0
+    "revised": 1.0,
+    "field": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -16364,7 +16818,8 @@
    ],
    "hits": 2,
    "choices": {
-    "revised": 1.0
+    "revised": 1.0,
+    "after": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -16419,7 +16874,9 @@
     "week"
    ],
    "hits": 4,
-   "choices": {},
+   "choices": {
+    "check": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -16470,7 +16927,9 @@
     "check"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "check": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -16575,7 +17034,9 @@
     "course"
    ],
    "hits": 1,
-   "choices": {},
+   "choices": {
+    "course": 1.0
+   },
    "used": true,
    "status": "fresh"
   },
@@ -16631,7 +17092,8 @@
    ],
    "hits": 5,
    "choices": {
-    "trade": 1.0
+    "trade": 1.0,
+    "cost": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -16687,7 +17149,9 @@
    ],
    "hits": 4,
    "choices": {
-    "trade": 1.0
+    "after": 1.0,
+    "course": 1.0,
+    "week": 1.0
    },
    "used": true,
    "status": "fresh"
@@ -16796,12 +17260,12 @@
    ],
    "hits": 4,
    "choices": {
-    "wrote": 1.0
+    "wrote": 1.0,
+    "course": 1.0,
+    "week": 1.0
    },
    "used": true,
    "status": "fresh"
   }
- ],
- "decoding": "temperature 0, top_p 0.1, seed 0, JSON schema",
- "elapsed_seconds": 891.0
+ ]
 }

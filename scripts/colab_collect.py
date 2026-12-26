@@ -143,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     import torch
+    import transformers
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
     input_path = Path(args.input)
@@ -216,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 "model": args.model,
                 "model_quant": args.quant,
                 "runner": "Transformers %s on %s"
-                % (torch.__version__, torch.cuda.get_device_name(0) if device == "cuda" else "CPU"),
+                % (transformers.__version__, torch.cuda.get_device_name(0) if device == "cuda" else "CPU"),
                 "decoding": "Transformers greedy decoding, no grammar constraint (one retry on invalid JSON)",
                 "prompt_task": "judge_answer_options",
                 "answer_seed": payload.get("answer_seed"),

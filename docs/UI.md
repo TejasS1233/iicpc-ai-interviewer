@@ -52,10 +52,13 @@ Every evidence chip opens a modal:
 During an active interview the modal reads the repository path recorded in the
 session. When a run is saved, each local checkout is copied into the run folder
 as `data/repos/<name>` (up to 60 MB, skipping `node_modules`, virtualenvs,
-caches and build output), and the modal reads that copy first. If no copy was
-made, it falls back to the source path in `meta.json`. The path is checked so a
-citation cannot leave the repository folder. If a checkout has moved or was
-removed and no copy exists, the modal says so and never invents content.
+caches and build output), and captured build and run logs are copied to
+`data/build_results/<repo>/build.log` and `run_output.txt`, and the modal reads
+those copies first. If no copy was made, it falls back to the source paths in
+`meta.json`, including `build_log_path` and `run_output_path` for build
+evidence. Repository paths are checked so a citation cannot leave the
+repository folder. If evidence was never supplied, the modal says so and never
+invents content.
 
 ## Research methods
 
@@ -154,7 +157,7 @@ ui-runs/ui-20261223-160625-tejas-sidhwani/
   notes.json
   report.json
   transcript.json      harness-shaped: candidate, mode, interview_mode, calls[]
-  meta.json            inputs, repository sources, build results, timing, snapshots
+  meta.json            inputs, repository sources, build results, timing, snapshots, build snapshots
   data/resume.txt
   data/job_description.md
   data/repos/<name>/   copy of each local checkout when it is 60 MB or smaller

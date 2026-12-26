@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from app import cli, ui
+from app import cli, ui, viewer
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "starter-kit" / "candidates" / "candidate_01"
@@ -398,6 +398,50 @@ def test_saved_run_keeps_its_repo_evidence_after_the_checkout_moves(tmp_path, co
     commit = reloaded.evidence(run_id, {"kind": ["commit"], "repo": ["selfchat"], "commit": [head]})
     assert "error" not in commit, commit
     assert head[:7] in commit["text"]
+
+
+def test_build_evidence_reads_paths_and_survives_log_removal(tmp_path, corpus):
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    build_log = logs / "build.log"
+    run_output = logs / "run_output.txt"
+    build_log.write_text("collected 0 items\n", encoding="utf-8")
+    run_output.write_text("9 passed in 0.2s\n", encoding="utf-8")
+    app = ui.UiApp(str(tmp_path / "runs"))
+    started = app.start_session(
+        {
+            "resume": {"path": str(corpus.resume("candidate_01"))},
+            "job": {"path": str(corpus.job("candidate_01"))},
+            "repos": [{"name": "selfchat", "path": str(corpus.repo_path("candidate_01", "selfchat"))}],
+            "build_results": [
+                {
+                    "repo": "selfchat",
+                    "status": "passed",
+                    "build_command": "python -m build",
+                    "build_log_path": str(build_log),
+                    "run_command": "python -m pytest",
+                    "run_output_path": str(run_output),
+                }
+            ],
+            "mode": "copilot",
+        }
+    )
+    live = app.session_evidence(started["id"], {"kind": ["build"], "repo": ["selfchat"]})
+    assert "error" not in live, live
+    assert "9 passed in 0.2s" in live["text"]
+    finished = app.finish(started["id"])
+    run_id = finished["run_id"]
+    run_dir = Path(app.runs_dir) / run_id
+    assert (run_dir / "data" / "build_results" / "selfchat" / "run_output.txt").exists()
+    build_log.unlink()
+    run_output.unlink()
+    reloaded = ui.UiApp(str(tmp_path / "runs"))
+    saved = reloaded.evidence(run_id, {"kind": ["build"], "repo": ["selfchat"]})
+    assert "error" not in saved, saved
+    assert "9 passed in 0.2s" in saved["text"]
+    assert "collected 0 items" in viewer.read_build(str(run_dir), "selfchat")["text"]
 
 
 def test_rank_orders_saved_runs(server):

@@ -880,12 +880,47 @@ class UiApp:
         snapshots = self._snapshot_repos(session, folder)
         if snapshots:
             meta["snapshots"] = snapshots
+        builds = self._snapshot_build_logs(session, folder)
+        if builds:
+            meta["build_snapshots"] = builds
         _write_json(os.path.join(folder, "meta.json"), meta)
         with open(os.path.join(folder, "data", "resume.txt"), "w", encoding="utf-8") as handle:
             handle.write(session.get("resume_text") or "")
         with open(os.path.join(folder, "data", "job_description.md"), "w", encoding="utf-8") as handle:
             handle.write(session.get("job_text") or "")
         return run_id
+
+    def _snapshot_build_logs(self, session: dict, folder: str) -> dict:
+        """Copy captured build logs to `data/build_results/<repo>` so evidence survives."""
+        results = session.get("build_results") or []
+        if not isinstance(results, list):
+            return {}
+        dest_root = os.path.join(folder, "data", "build_results")
+        saved: dict[str, bool] = {}
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            repo = item.get("repo")
+            if not isinstance(repo, str) or not SAFE_COMPONENT.match(repo) or ".." in repo:
+                continue
+            target = os.path.join(dest_root, repo)
+            wrote = False
+            for key, name in (("build_log", "build.log"), ("run_output", "run_output.txt")):
+                text = item.get(key)
+                if not (isinstance(text, str) and text.strip()):
+                    path = item.get(key + "_path")
+                    text = _read_text(path, MAX_LOG_CHARS) if isinstance(path, str) and path else ""
+                if not (isinstance(text, str) and text.strip()):
+                    continue
+                try:
+                    os.makedirs(target, exist_ok=True)
+                    with open(os.path.join(target, name), "w", encoding="utf-8") as handle:
+                        handle.write(text[:MAX_LOG_CHARS])
+                    wrote = True
+                except OSError:
+                    pass
+            saved[repo] = wrote
+        return saved
 
     def _snapshot_repos(self, session: dict, folder: str) -> dict:
         """Copy local checkouts to `data/repos/<name>` so run evidence stays available."""
@@ -1215,6 +1250,9 @@ class UiApp:
                         pieces = []
                         for key in ("build_log", "run_output"):
                             text = item.get(key)
+                            if not (isinstance(text, str) and text.strip()):
+                                path = item.get(key + "_path")
+                                text = _read_text(path, MAX_LOG_CHARS) if isinstance(path, str) and path else ""
                             if isinstance(text, str) and text.strip():
                                 pieces.append("=== %s ===\n%s" % (key, text[:MAX_LOG_CHARS]))
                         if pieces:

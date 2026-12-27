@@ -53,7 +53,7 @@ builds once.
 | method | what this system does |
 | --- | --- |
 | `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts and transformed text matrices; a multi-resume PDF asks for a page range instead of guessing, and `--pages` selects one segment), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. A repository is matched by name, URL, contact link or a monorepo `scope`; ties stay ambiguous. Projects and experience entries with no matching supplied repository are listed under `resume_projects` with `unverifiable` claims and resume-only probes, never as verified projects. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
-| `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. With a model configured, the follow-up is written from the missing concept and the code identifiers. |
+| `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe. With a model configured, the first follow-up is written from the missing concept and the code identifiers; the second asks for the concrete file, function or commit. Repository-metric probes carry their metric value in `metrics`. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. With a model configured, its area, level and rubric terms are read from the question's own content words. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
 | `notes` | Live `verified` / `contradicted` / `unclear` notes, each citing code or a conversation turn. |
@@ -183,12 +183,12 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 427 collected tests (unit, UI server and harness integration) |
+| test suite | 435 collected tests (unit, UI server and harness integration) |
 | hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | research methods | 498 / 498 claim certificates and 120 / 120 whole-report chains verify, 840 / 840 report tamperings rejected, 6 / 6 mutants killed by their own tests, conformal level coverage at or above each target over 10 splits and collapsed under the drift stress test (see `docs/METHODS.md`) |
 | real local reader | Qwen2.5-1.5B-Instruct Q4_K_M on CPU (350 questions, 710.8 s, 0 failed) and Qwen2.5-7B-Instruct 4-bit NF4 on a Tesla T4 (349 of 350 questions used, 1 failed): raw level accuracy 0.5086 and 0.6905; both max-score level calibrations commit on 0 percent at alpha 0.05 and 0.10; the 1.5B gate rejects every returned choice at alpha 0.05 / 0.10, while the 7B gate accepts 0.9956 at selective risk 0.0224 (see `docs/METHODS.md` and `calibration/MODEL_COMPARISON.md`) |
-| natural answer benchmark | 48 hand-written answers on 8 real probes in 6 styles: the raw 1.5B reader has 58 false accepts, 38 false rejects and exact row 0.104; all gates and level calibrations at alpha 0.05 / 0.10 fall back to keyword scoring; the gate at alpha 0.20 has exact row 0.104; the keyword baseline has exact row 0.396 (see `calibration/NATURAL_ANSWERS.md`) |
+| natural answer benchmark | 48 hand-written answers on 8 real probes in 6 styles: the raw 1.5B reader has 58 false accepts, 38 false rejects and exact row 0.104; all gates and level calibrations at alpha 0.05 / 0.10 fall back to keyword scoring; the gate at alpha 0.20 has exact row 0.104; the negation-aware keyword baseline has 71 false accepts, 6 false rejects and exact row 0.417 (see `calibration/NATURAL_ANSWERS.md`) |
 | preparation time | about 5.5 s per candidate in-process (limit 600 s) |
 | slowest other reply | 0.094 s (limit 20 s) |
 | memory | about 26 MB peak RSS; 0 MB VRAM |
@@ -355,7 +355,7 @@ inputs before the first question.
 
 **Live interview.** The interviewer suggests a question from the plan and cites the exact
 file line it came from. The candidate answer earns a level from rubric coverage, not from
-length or style. A weak answer gets one follow-up on the same probe.
+length or style. A weak answer gets up to two follow-ups on the same probe.
 
 | Suggested question and candidate answer | Assessment, evidence chips and plan rail |
 | --- | --- |
@@ -392,7 +392,7 @@ Compare uses the same deterministic key as the `rank` method.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 427 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 435 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py
@@ -560,7 +560,8 @@ app/
     roles.py          strict role-config loader, detection and concept expansion
   roles/              17 validated JSON role definitions
   engine/
-    repo.py           repository facts: files, commits, authorship, tests, manifests
+    repo.py           repository facts: files, commits, authorship, tests, manifests, tags
+    metrics.py        deterministic repository metrics: commit shape, rework, bus factor, tests, smells, dependencies, hygiene
     resume.py         resume and job-description parsing
     verify.py         claim verification against code, manifests and build logs
     certificates.py   proof-carrying claim verification: build and re-check certificates
@@ -574,7 +575,7 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (seven tasks)
 calibration/          manifest, results, real-reader confidences and generated reports for the labelled set and methods
-tests/                427 unit, UI and harness-integration tests, including reader, hold-out, persona, methods and real-reader tests
+tests/                435 unit, UI and harness-integration tests, including reader, hold-out, persona, methods, depth and real-reader tests
 scripts/             run drivers, calibration builder and runner, methods evaluation, real-reader collection and report, Colab collector, hold-out check
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/METHODS.md       eight research additions, algorithms, measurements and their limits

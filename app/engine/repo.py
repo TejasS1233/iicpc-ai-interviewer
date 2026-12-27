@@ -176,6 +176,7 @@ class RepoFacts:
     scope: str | None = None
     truncated: bool = False
     commits: list[Commit] = field(default_factory=list)
+    tags: tuple[str, ...] = ()
     files: list[CodeFile] = field(default_factory=list)
     _by_path: dict[str, CodeFile] = field(default_factory=dict)
     _source_terms: set[str] = field(default_factory=set)
@@ -198,6 +199,7 @@ class RepoFacts:
         facts = cls(name=name, path=path, branch=branch, scope=scope)
         facts.head = text_of(git(path, "rev-parse", "%s^{commit}" % branch)).strip()
         facts.commits, commit_cut = _read_commits(path, branch, scope, max_commits)
+        facts.tags = _read_tags(path)
         facts.files, files_cut = _read_files(path, branch, scope, max_files)
         facts.truncated = commit_cut or files_cut
         facts._by_path = {item.path: item for item in facts.files}
@@ -436,6 +438,14 @@ class RepoFacts:
             elif item.path.endswith("Makefile"):
                 found.extend(re.findall(r"(?m)^([A-Za-z0-9_.-]+)\s*:", item.text))
         return unique(found)
+
+
+def _read_tags(path: str) -> tuple[str, ...]:
+    try:
+        raw = text_of(git(path, "tag", "--list", "--sort=refname"))
+    except RuntimeError:
+        return ()
+    return tuple(line.strip() for line in raw.split("\n") if line.strip())
 
 
 def _suffix(path: str) -> str:

@@ -477,9 +477,11 @@ test. On Qwen2.5-1.5B choices, the raw reader has 58 false accepts, 38 false
 rejects, exact row 0.1042 and level accuracy 0.3750. All gates and level
 calibrations at alpha 0.05 and 0.10 fall back to keyword scoring on every row.
 The gate at alpha 0.20 has 60 false accepts, 37 false rejects, exact row
-0.1042 and level accuracy 0.3750. The keyword baseline has 93 false accepts,
-5 false rejects, exact row 0.3958 and level accuracy 0.6042. This is a negative
-transfer result for the 1.5B reader. See `calibration/NATURAL_ANSWERS.md`.
+0.1042 and level accuracy 0.3750. The negation-aware keyword baseline has 71
+false accepts, 6 false rejects, exact row 0.4167 and level accuracy 0.6458
+(the negation fix removed 22 false accepts and added 1 false reject).
+This is a negative transfer result for the 1.5B reader. See
+`calibration/NATURAL_ANSWERS.md`.
 
 ## 7. Evidence-necessity ablation
 
@@ -572,6 +574,48 @@ models roughly agree; the robust selector is the conservative alternative
 that refuses a probe whose value depends on an optimistic response model. The
 four response models and thresholds are declared priors, not fitted
 parameters. See `docs/LIMITS.md`.
+
+## 9. Deeper question layer
+
+`app/engine/metrics.py` derives deterministic metrics from `RepoFacts`:
+commit shape (commit count, mean files per commit, largest change, bulk share),
+rework (files changed three or more times, top source hotspot, churn),
+bus factor (authors, top-author share, authors needed to cover half the
+commits), tests (test and source line counts, untested source files), declared
+dependencies, code smells (TODO/FIXME, debug statements, lines over 120
+characters) and hygiene (tags, README, license, CI, manifest). Every value is a
+pure function of the branch that was read; nothing calls a model, reads the
+clock or touches the network. GitHub issue and pull-request counts are not
+available offline and are not guessed.
+
+`app/engine/probes.py` adds one probe per metric that has a concrete value
+(`metric_commit_shape`, `metric_rework`, `metric_bus_factor`,
+`metric_untested`, `metric_dependencies`, `metric_smells`), plus:
+
+- `numeric`: asks for an exact count (test functions or commits); the answer
+  key is stored on the probe in `metrics`;
+- `trace`: uses the code index to name one call or one function in the core
+  file and asks the candidate to follow its input and return value;
+- `cross`: when two repositories are attached, compares a shared dependency or
+  language, or compares the design choices when there is no shared technology;
+- `claim_unverified_N`: asks for the file or commit behind a claim that code
+  could not confirm.
+
+Each probe stores its metric value in `Probe.metrics` and returns it in the
+suggestion reply under `metrics`. The report and brief also carry
+`repo_metrics` for every attached repository. These probes are appended after
+the core narrative (what, how, ownership, job fit, why, tests, adapt) and fill
+spare budget slots, so they never displace a question that decides a verdict.
+
+Scoring keeps the same thresholds. A rubric word inside a negated clause no
+longer counts: `_term_is_negated` splits the answer into clauses and checks
+for a negation marker before the hit (up to eight words) or after it (up to
+three words), with common idioms such as "no doubt" excluded. A weak answer
+gets up to two follow-ups on the same probe: the first may be written by the
+local model from the missing concept, and the second asks for one concrete
+file, function or commit without another model call. If a repository link does
+not match a supplied repository, the ingestion warnings include a hint to
+clone it locally and use the Local path field.
 
 ## Reproducing the measurements
 

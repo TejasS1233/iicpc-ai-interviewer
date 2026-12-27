@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from .probes import Probe
 from .resume import ResumeProject
+from .verify import UNVERIFIABLE
 
 MAX_QUESTIONS = 10
 
@@ -83,6 +84,13 @@ def order_questions(contexts: list[ProjectContext], extras: list[Probe] | None =
     take(secondary, "how")
     take(secondary, "why")
     take(secondary, "tests")
+    # Deeper probes fill only the slots left after the core narrative and the
+    # second project's ownership probe, so a metric question never pushes out
+    # a question that decides a verdict.
+    take(primary, "cross")
+    take(primary, "metric_")
+    take(primary, "trace")
+    take(primary, "numeric")
 
     # Any remaining project probe, in repo order, fills the rest of the budget.
     # A full project script leaves no room for resume-only item probes: a
@@ -114,7 +122,11 @@ def _add(script: list[Probe], probe: Probe | None) -> None:
     script.append(probe)
 
 
-def plan_for_brief(contexts: list[ProjectContext], extras: list[Probe] | None = None) -> list[dict]:
+def plan_for_brief(
+    contexts: list[ProjectContext],
+    extras: list[Probe] | None = None,
+    verdicts: dict[str, list] | None = None,
+) -> list[dict]:
     """The four-area plan, phrased around this candidate's actual projects."""
     plan: list[dict] = []
     primary = contexts[0] if contexts else None
@@ -157,6 +169,17 @@ def plan_for_brief(contexts: list[ProjectContext], extras: list[Probe] | None = 
         focus = "Start with what %s does; there is no repository to cite." % primary.project.name
     plan.append({"area": "understanding", "focus": focus})
 
+    unverified = [
+        verdict
+        for verdict in (verdicts or {}).get(primary.project.name, [])
+        if getattr(verdict, "status", "") == UNVERIFIABLE
+    ]
+    unverified_note = ""
+    if repo is not None and unverified:
+        unverified_note = (
+            " %d claim(s) are not confirmed by code; ask which commit or file shows them."
+            % len(unverified)
+        )
     if repo is not None and getattr(repo, "commits", None):
         authors = repo.author_counts()
         detail = "The history has %d commit(s)" % len(repo.commits)
@@ -165,19 +188,30 @@ def plan_for_brief(contexts: list[ProjectContext], extras: list[Probe] | None = 
         plan.append(
             {
                 "area": "ownership",
-                "focus": "%s. Ask which parts the candidate wrote and compare with %s."
-                % (detail, repo.commits[0].sha[:10]),
+                "focus": "%s. Ask which parts the candidate wrote and compare with %s.%s"
+                % (detail, repo.commits[0].sha[:10], unverified_note),
             }
         )
     else:
-        plan.append({"area": "ownership", "focus": "Ask which parts of %s the candidate wrote." % primary.project.name})
+        plan.append(
+            {
+                "area": "ownership",
+                "focus": "Ask which parts of %s the candidate wrote.%s" % (primary.project.name, unverified_note),
+            }
+        )
 
     if repo is not None:
+        cross_note = ""
+        if secondary is not None:
+            cross_note = " Compare the shared parts of %s and %s." % (
+                primary.project.name,
+                secondary.project.name,
+            )
         plan.append(
             {
                 "area": "design_reasoning",
-                "focus": "Probe the decisions in %s and the trade-offs behind them."
-                % (_core_path(primary) or primary.project.name),
+                "focus": "Probe the decisions in %s and the trade-offs behind them, using commit shape, rework, dependencies and test ratios.%s"
+                % (_core_path(primary) or primary.project.name, cross_note),
             }
         )
     else:

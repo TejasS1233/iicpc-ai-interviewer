@@ -79,6 +79,58 @@ def _quote(answer: str) -> str | None:
     return " ".join(words[:10])
 
 
+# Negation markers that cancel a rubric concept when they precede it in the
+# same clause. "I have not used Java" must not count as stating Java.
+_NEGATION_MARKERS = (
+    "no", "not", "never", "without", "none", "nor", "neither", "cannot", "can't",
+    "couldn't", "don't", "doesn't", "didn't", "haven't", "hasn't", "hadn't",
+    "isn't", "aren't", "wasn't", "weren't", "won't", "wouldn't", "shouldn't",
+    "lack", "lacks", "lacked", "missing", "absent", "zero",
+)
+_NEGATION_PHRASES = ("instead of", "rather than", "lack of", "free of")
+_CONTRAST = re.compile(r"\b(?:but|however|although|though|yet|whereas|while|except)\b", re.IGNORECASE)
+_CLAUSE_SPLIT = re.compile(r"[.;:!?]")
+_NEGATION_IDIOMS = ("no doubt", "no problem", "not only", "not just", "not sure", "no wonder", "no matter")
+
+
+def _clauses(text: str) -> list[str]:
+    """Split text on sentence ends and contrast words, not on list commas."""
+    parts = [text]
+    for splitter in (_CLAUSE_SPLIT, _CONTRAST):
+        next_parts: list[str] = []
+        for part in parts:
+            next_parts.extend(splitter.split(part))
+        parts = next_parts
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _term_is_negated(term: str, text: str) -> bool:
+    """Whether every occurrence of `term` sits inside a negated clause."""
+    if not term:
+        return False
+    lowered = term.lower()
+    pattern = re.compile(r"\b%s\b" % re.escape(lowered))
+    term_words = len(lowered.split())
+    found_any = False
+    for clause in _clauses(text.lower()):
+        clean = clause
+        for idiom in _NEGATION_IDIOMS:
+            clean = clean.replace(idiom, " ")
+        words = re.findall(r"[a-z0-9_+#.\-/']+", clean)
+        for match in pattern.finditer(clean):
+            found_any = True
+            before = len(re.findall(r"[a-z0-9_+#.\-/']+", clean[: match.start()]))
+            window = words[max(0, before - 8) : before]
+            after = words[before + term_words : before + term_words + 3]
+            phrase = " ".join(window + [lowered] + after)
+            negated = any(item in _NEGATION_MARKERS for item in window + after) or any(
+                item in phrase for item in _NEGATION_PHRASES
+            )
+            if not negated:
+                return False
+    return found_any
+
+
 def _group_labels(probe: Probe) -> list[str]:
     groups = probe.rubric or (tuple(AREA_FALLBACK.get(probe.area, ())),)
     return [str(group[0]) for group in groups if group and isinstance(group[0], str)]
@@ -114,7 +166,16 @@ def _score(
         hits_list = []
         for group in groups:
             words = tuple(item for item in group if isinstance(item, str))
-            if any(term_hit(word.lower(), answer_tokens) for word in words):
+            matched = None
+            for word in words:
+                if not term_hit(word.lower(), answer_tokens):
+                    continue
+                # A keyword in a negated clause is not a stated concept.
+                if _term_is_negated(word, text):
+                    continue
+                matched = word
+                break
+            if matched is not None:
                 hits_list.append(words[0] if words else "")
         judged = "lexical"
     hits = tuple(hits_list)

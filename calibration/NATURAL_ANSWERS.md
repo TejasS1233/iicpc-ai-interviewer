@@ -25,42 +25,42 @@ whose predicted level equals the level implied by the true concept states
 
 | method | false accept | false reject | precision | recall | exact row | level acc | fallback |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| deterministic keyword matcher | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 0.000 |
+| deterministic keyword matcher | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 0.000 |
 
 ### Model: natural_answers_qwen2.5-1.5b
 
 | method | false accept | false reject | precision | recall | exact row | level acc | fallback |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| gate@0.05 | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 1.000 |
-| gate@0.10 | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 1.000 |
+| gate@0.05 | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 1.000 |
+| gate@0.10 | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 1.000 |
 | gate@0.20 | 60 | 37 | 0.394 | 0.513 | 0.104 | 0.375 | 0.000 |
-| lexical | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 0.000 |
-| max-score@0.05 | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 1.000 |
-| max-score@0.05+gate | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 1.000 |
-| max-score@0.10 | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 1.000 |
-| max-score@0.10+gate | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 1.000 |
-| max-score@0.20 | 93 | 5 | 0.433 | 0.934 | 0.396 | 0.604 | 1.000 |
+| lexical | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 0.000 |
+| max-score@0.05 | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 1.000 |
+| max-score@0.05+gate | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 1.000 |
+| max-score@0.10 | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 1.000 |
+| max-score@0.10+gate | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 1.000 |
+| max-score@0.20 | 71 | 6 | 0.496 | 0.921 | 0.417 | 0.646 | 1.000 |
 | raw_reader@0.5 | 58 | 38 | 0.396 | 0.500 | 0.104 | 0.375 | 0.000 |
 
 ## False accepts and rejects by answer style
 
 | model / method | style | false accepts | false rejects | exact row | level acc | fallback |
 | --- | --- | --- | --- | --- | --- | --- |
-| deterministic | all | 93 | 5 | 0.396 | 0.604 | 0.000 |
-| deterministic | confident_wrong | 28 | 0 | 0.000 | 0.250 | 0.000 |
-| deterministic | contradictory | 27 | 0 | 0.000 | 0.375 | 0.000 |
+| deterministic | all | 71 | 6 | 0.417 | 0.646 | 0.000 |
+| deterministic | confident_wrong | 7 | 1 | 0.125 | 0.500 | 0.000 |
+| deterministic | contradictory | 26 | 0 | 0.000 | 0.375 | 0.000 |
 | deterministic | evasive | 0 | 0 | 1.000 | 1.000 | 0.000 |
 | deterministic | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 0.000 |
 | deterministic | partial | 0 | 0 | 1.000 | 1.000 | 0.000 |
 | deterministic | strong_unpolished | 0 | 5 | 0.375 | 1.000 | 0.000 |
-| natural_answers_qwen2.5-1.5b · gate@0.05 | confident_wrong | 28 | 0 | 0.000 | 0.250 | 1.000 |
-| natural_answers_qwen2.5-1.5b · gate@0.05 | contradictory | 27 | 0 | 0.000 | 0.375 | 1.000 |
+| natural_answers_qwen2.5-1.5b · gate@0.05 | confident_wrong | 7 | 1 | 0.125 | 0.500 | 1.000 |
+| natural_answers_qwen2.5-1.5b · gate@0.05 | contradictory | 26 | 0 | 0.000 | 0.375 | 1.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.05 | evasive | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.05 | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.05 | partial | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.05 | strong_unpolished | 0 | 5 | 0.375 | 1.000 | 1.000 |
-| natural_answers_qwen2.5-1.5b · gate@0.10 | confident_wrong | 28 | 0 | 0.000 | 0.250 | 1.000 |
-| natural_answers_qwen2.5-1.5b · gate@0.10 | contradictory | 27 | 0 | 0.000 | 0.375 | 1.000 |
+| natural_answers_qwen2.5-1.5b · gate@0.10 | confident_wrong | 7 | 1 | 0.125 | 0.500 | 1.000 |
+| natural_answers_qwen2.5-1.5b · gate@0.10 | contradictory | 26 | 0 | 0.000 | 0.375 | 1.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.10 | evasive | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.10 | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.10 | partial | 0 | 0 | 1.000 | 1.000 | 1.000 |
@@ -71,38 +71,38 @@ whose predicted level equals the level implied by the true concept states
 | natural_answers_qwen2.5-1.5b · gate@0.20 | keyword_stuffed_bluff | 15 | 0 | 0.000 | 0.250 | 0.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.20 | partial | 6 | 7 | 0.125 | 0.250 | 0.000 |
 | natural_answers_qwen2.5-1.5b · gate@0.20 | strong_unpolished | 0 | 23 | 0.125 | 0.375 | 0.000 |
-| natural_answers_qwen2.5-1.5b · lexical | confident_wrong | 28 | 0 | 0.000 | 0.250 | 0.000 |
-| natural_answers_qwen2.5-1.5b · lexical | contradictory | 27 | 0 | 0.000 | 0.375 | 0.000 |
+| natural_answers_qwen2.5-1.5b · lexical | confident_wrong | 7 | 1 | 0.125 | 0.500 | 0.000 |
+| natural_answers_qwen2.5-1.5b · lexical | contradictory | 26 | 0 | 0.000 | 0.375 | 0.000 |
 | natural_answers_qwen2.5-1.5b · lexical | evasive | 0 | 0 | 1.000 | 1.000 | 0.000 |
 | natural_answers_qwen2.5-1.5b · lexical | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 0.000 |
 | natural_answers_qwen2.5-1.5b · lexical | partial | 0 | 0 | 1.000 | 1.000 | 0.000 |
 | natural_answers_qwen2.5-1.5b · lexical | strong_unpolished | 0 | 5 | 0.375 | 1.000 | 0.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.05 | confident_wrong | 28 | 0 | 0.000 | 0.250 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.05 | contradictory | 27 | 0 | 0.000 | 0.375 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.05 | confident_wrong | 7 | 1 | 0.125 | 0.500 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.05 | contradictory | 26 | 0 | 0.000 | 0.375 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05 | evasive | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05 | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05 | partial | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05 | strong_unpolished | 0 | 5 | 0.375 | 1.000 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.05+gate | confident_wrong | 28 | 0 | 0.000 | 0.250 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.05+gate | contradictory | 27 | 0 | 0.000 | 0.375 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.05+gate | confident_wrong | 7 | 1 | 0.125 | 0.500 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.05+gate | contradictory | 26 | 0 | 0.000 | 0.375 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05+gate | evasive | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05+gate | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05+gate | partial | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.05+gate | strong_unpolished | 0 | 5 | 0.375 | 1.000 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.10 | confident_wrong | 28 | 0 | 0.000 | 0.250 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.10 | contradictory | 27 | 0 | 0.000 | 0.375 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.10 | confident_wrong | 7 | 1 | 0.125 | 0.500 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.10 | contradictory | 26 | 0 | 0.000 | 0.375 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10 | evasive | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10 | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10 | partial | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10 | strong_unpolished | 0 | 5 | 0.375 | 1.000 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.10+gate | confident_wrong | 28 | 0 | 0.000 | 0.250 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.10+gate | contradictory | 27 | 0 | 0.000 | 0.375 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.10+gate | confident_wrong | 7 | 1 | 0.125 | 0.500 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.10+gate | contradictory | 26 | 0 | 0.000 | 0.375 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10+gate | evasive | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10+gate | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10+gate | partial | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.10+gate | strong_unpolished | 0 | 5 | 0.375 | 1.000 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.20 | confident_wrong | 28 | 0 | 0.000 | 0.250 | 1.000 |
-| natural_answers_qwen2.5-1.5b · max-score@0.20 | contradictory | 27 | 0 | 0.000 | 0.375 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.20 | confident_wrong | 7 | 1 | 0.125 | 0.500 | 1.000 |
+| natural_answers_qwen2.5-1.5b · max-score@0.20 | contradictory | 26 | 0 | 0.000 | 0.375 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.20 | evasive | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.20 | keyword_stuffed_bluff | 38 | 0 | 0.000 | 0.000 | 1.000 |
 | natural_answers_qwen2.5-1.5b · max-score@0.20 | partial | 0 | 0 | 1.000 | 1.000 | 1.000 |

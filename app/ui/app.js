@@ -444,6 +444,26 @@
   }
 
   // ---------------------------------------------------------------- evidence
+  function metricsHtml(metrics) {
+    if (!metrics || typeof metrics !== 'object') return '';
+    const parts = [];
+    const shape = metrics.commit_shape;
+    if (shape && shape.commits) parts.push(`${shape.commits} commit(s), ${shape.mean_files} files/commit`);
+    const rework = metrics.rework;
+    if (rework && rework.top_file) parts.push(`top rework: ${rework.top_file} (${rework.top_changes})`);
+    const bus = metrics.bus_factor;
+    if (bus && bus.authors) parts.push(`bus factor ${bus.bus_factor}`);
+    const tests = metrics.tests;
+    if (tests && tests.source_lines != null) parts.push(`tests ${tests.test_lines}/${tests.source_lines} lines`);
+    const deps = metrics.dependencies;
+    if (deps && deps.count != null) parts.push(`${deps.count} dep(s)`);
+    const smells = metrics.smells;
+    if (smells && (smells.todo || smells.debug || smells.long_lines)) parts.push(`${smells.todo} TODO, ${smells.debug} debug, ${smells.long_lines} long line(s)`);
+    const hygiene = metrics.hygiene;
+    if (hygiene) parts.push(`${hygiene.tags || 0} tag(s)`);
+    if (!parts.length) return '';
+    return `<div class="msg-reason">${icon('info', 12)}<span>Repo metrics: ${esc(parts.join(' · '))}</span></div>`;
+  }
   function evidenceLabel(ev) {
     if (!ev || typeof ev !== 'object') return 'evidence';
     if (ev.type === 'code') return `${basename(ev.path)}:${ev.start_line || 1}`;
@@ -1270,6 +1290,7 @@
       actionHtml = `<div class="composer">
           <div class="composer-head"><div><div class="msg-who accent">Next question · suggested</div><div class="card-sub">Edit the wording if you want. The answer is judged against the question you actually ask.</div></div><div class="row wrap">${area ? `<span class="badge">${esc(area)}</span>` : ''}${suggestion.project ? `<span class="badge accent">${esc(suggestion.project)}</span>` : ''}</div></div>
           <div class="msg-reason mb-2">${icon('sparkles', 14)}<span>${esc(suggestion.reason || '')}</span></div>
+          ${metricsHtml(suggestion.metrics)}
           <textarea class="textarea" id="question-input" placeholder="Question text…" ${busy ? 'disabled' : ''}>${esc(state.draft.question)}</textarea>
           ${evidenceChips(suggestion.evidence, ctx, 4)}
           <div class="composer-foot"><span class="composer-hint">Use the suggestion as written or change it before asking.</span><button type="button" class="btn primary" id="ask-btn" ${busy ? 'disabled' : ''}>${busy === 'asked' ? '<span class="spinner"></span> Asking…' : icon('arrowRight', 15) + ' Ask this question'}</button></div>
@@ -1558,6 +1579,7 @@
       return `<div class="project-card">
         <div class="project-head"><div><div class="project-name">${esc(project.name)}</div><div class="project-overview">${esc(project.overview || '')}</div></div><div class="row wrap">${project.build_status && project.build_status !== 'unknown' ? `<span class="badge ${project.build_status === 'success' ? 'good' : 'bad'}">Build ${esc(project.build_status)}</span>` : ''}${verdict.verdict ? verdictBadge(verdict.verdict) : ''}</div></div>
         ${project.relevance ? `<p class="muted mt-2" style="font-size:12px;">${esc(project.relevance)}</p>` : ''}
+        ${metricsHtml(project.metrics || verdict.metrics)}
         ${changeVerdictHtml(verdict)}
         ${claims.length ? `<div class="claim-list">${claims.map((claim) => `<div class="claim"><div class="claim-top"><div class="claim-text">${esc(claim.claim || '')}</div><div class="row wrap">${claimStatusBadge(claim.status)}${certificateBadge(claim)}</div></div>${(claim.evidence || []).length ? `<div class="claim-ev">${evidenceChips(claim.evidence, ctx, 5)}</div>` : ''}${ablationHtml(claim, ctx)}</div>`).join('')}</div>` : ''}
         ${statements.length ? `<div class="mt-3"><div class="field-label mb-2">Checked statements (${statements.length})</div><div class="col gap-sm">${statements.map((item) => `<div><div style="font-size:12.5px;color:var(--text-2);">${esc(item.text)}</div>${evidenceChips(item.evidence, ctx, 3)}</div>`).join('')}</div></div>` : ''}

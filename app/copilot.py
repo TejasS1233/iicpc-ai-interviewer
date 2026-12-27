@@ -31,6 +31,7 @@ from app.engine import (
 )
 from app.engine import active as active_mod
 from app.engine import build as build_mod
+from app.engine import metrics as metrics_mod
 from app.engine import probes as probe_mod
 from app.engine import resume as resume_mod
 from app.engine.repo import RepoFacts
@@ -85,7 +86,13 @@ class Interviewer:
         self.ingest: dict[str, dict] = {}
         self.ingest_warnings: list[str] = []
         # (project, key), because two projects can share a probe key.
-        self.follow_used: set[tuple[str, str]] = set()
+        self.follow_used: set[tuple[str, str, int]] = set()
+        # Dynamically asked follow-up probes, keyed by (project, key), so the
+        # second follow-up can cite the same root probe and evidence.
+        self.dynamic_probes: dict[tuple[str, str], probe_mod.Probe] = {}
+        # Deterministic repository metrics per attached repository, stored on
+        # the probes that cite them and reported next to the project verdict.
+        self.repo_metrics: dict[str, dict] = {}
         # Per-task counts of model reader use, for the declared heuristics.
         self.model_usage: dict[str, dict] = {}
         # Research methods, each opt-in except the additive proof certificates.
@@ -214,6 +221,8 @@ class Interviewer:
             except (RepositoryError, RuntimeError, OSError) as error:
                 message = "repository %s was skipped during ingestion: %s" % (name, error)
                 self.ingest_warnings.append(message)
+                if repo.get("url"):
+                    self.ingest_warnings.append(_local_copy_hint(name))
                 continue
             facts_by_name[name] = facts
             acquired_by_name[name] = acquired.to_dict()
@@ -247,6 +256,7 @@ class Interviewer:
                         "project %s cites %s, but no supplied repository matched that link or name"
                         % (original, project.url)
                     )
+                    self.ingest_warnings.append(_local_copy_hint(original))
                 elif match_note:
                     self.ingest_warnings.append(
                         "project %s matched repository %s by %s" % (original, facts.name, match_note)
@@ -278,6 +288,7 @@ class Interviewer:
                             "project %s cites %s, but no supplied repository matched that link or name"
                             % (original, project.url)
                         )
+                        self.ingest_warnings.append(_local_copy_hint(original))
                     elif match_note:
                         self.ingest_warnings.append("project %s was kept resume-only: %s" % (original, match_note))
                     project.repo = None
@@ -328,6 +339,7 @@ class Interviewer:
                             "experience %s cites %s, but no supplied repository matched that link or name"
                             % (original, experience.url)
                         )
+                        self.ingest_warnings.append(_local_copy_hint(original))
                     elif match_note:
                         self.ingest_warnings.append(
                             "experience %s matched repository %s but was kept resume-only (%s)"
@@ -374,6 +386,13 @@ class Interviewer:
                 )
             build = self.build_facts.get(facts.name) if facts is not None and facts.name else None
             verdicts = verify.verify_project(facts, project, self.resume.name, build)
+            if facts is not None:
+                self.repo_metrics[facts.name] = metrics_mod.repo_metrics(facts)
+                # Claims the code cannot confirm become explicit ownership
+                # probes, so the plan is driven by the candidate's own claims.
+                unverified = probe_mod.build_unverified_probes(project, verdicts, self.role)
+                if unverified:
+                    probes = probes + unverified
             if _flag(ablation.ENV_FLAG) and facts is not None:
                 # Evidence-necessity ablation: every cited item is removed in
                 # memory and the claim checks are re-run. Fragile verdicts
@@ -390,6 +409,21 @@ class Interviewer:
             self.verdicts[project.name] = verdicts
             self.history[project.name] = verify.history_checks(facts, self.resume.name) if facts else []
             self.injections[project.name] = security.scan(facts) if facts is not None else []
+
+        # One cross-project probe when two repositories share a dependency or
+        # a language. It is appended to the primary project and fills a spare
+        # budget slot after the core narrative.
+        if len(self.contexts) > 1:
+            primary = self.contexts[0]
+            secondary = self.contexts[1]
+            primary_repo = self.facts_by_project.get(primary.project.name)
+            secondary_repo = self.facts_by_project.get(secondary.project.name)
+            if primary_repo is not None and secondary_repo is not None:
+                cross = probe_mod.build_cross_project_probe(
+                    primary_repo, primary.project, secondary_repo, secondary.project
+                )
+                if cross is not None:
+                    primary.probes.append(cross)
 
         # Non-project resume items (certifications, publications, education,
         # activities, languages, coursework) are tiered and become resume-only
@@ -449,7 +483,7 @@ class Interviewer:
         )
 
         brief_projects = [self._brief_project(context) for context in self.contexts]
-        plan = planner.plan_for_brief(self.contexts, extras=extras)
+        plan = planner.plan_for_brief(self.contexts, extras=extras, verdicts=self.verdicts)
         total_claims = sum(len(verdicts) for verdicts in self.verdicts.values())
         contradicted = sum(
             1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == CONTRADICTED
@@ -567,6 +601,10 @@ class Interviewer:
                 "method": selection_method,
                 "cost_aware": self.robust is not None,
             },
+            "repository_metrics": {
+                "method": "deterministic commit shape, rework, bus factor, tests, smells, dependencies and hygiene from git on the read branch",
+                "repos": sorted(self.repo_metrics),
+            },
             "grounded_reader": {
                 "enabled": _flag("INTERVIEW_GROUNDED_READER"),
                 "gate": gate.to_dict() if gate is not None else None,
@@ -623,52 +661,84 @@ class Interviewer:
         self.last_suggested = probe
         return probe.to_suggestion()
 
+    def _root_probe(self, project: str, key: str) -> probe_mod.Probe | None:
+        """The planned probe behind a key, following any _follow suffix."""
+        root_key = key
+        if root_key.endswith("_follow2"):
+            root_key = root_key[: -len("_follow2")]
+        elif root_key.endswith("_follow"):
+            root_key = root_key[: -len("_follow")]
+        found = _find_probe(self.queue, root_key, project)
+        if found is not None:
+            return found
+        return self.dynamic_probes.get((project, root_key))
+
     def _adaptive_probe(self) -> probe_mod.Probe | None:
-        """After a weak answer, ask its follow-up before moving on."""
+        """After a weak answer, ask its follow-up, up to two turns deep."""
         if not self.turns:
             return None
         last = self.turns[-1]
-        ident = (last.project, last.probe_key)
-        if last.probe_key.endswith("_follow"):
-            # One follow-up per probe: a weak follow-up moves the plan on.
+        if last.probe_key.endswith("_follow2"):
             return None
-        if last.level is not None or not last.follow_up or ident in self.follow_used:
+        if last.level is not None or not last.follow_up:
             return None
-        parent = _find_probe(self.queue, last.probe_key, last.project)
-        if parent is None:
+        depth = 1 if last.probe_key.endswith("_follow") else 0
+        root = self._root_probe(last.project, last.probe_key)
+        if root is None:
+            return None
+        ident = (root.project, root.key, depth)
+        if ident in self.follow_used:
             return None
         self.follow_used.add(ident)
         # The local model may write a follow-up from the gap in this answer.
         # Its reply is validated, cached and discarded on any doubt; the
-        # static follow-up on the probe is the fallback.
-        repo = self.facts_by_project.get(parent.project)
-        result = llm.follow_up(
-            question=parent.question,
-            answer=last.answer,
-            missing=last.missing,
-            rubric=parent.rubric,
-            identifiers=sorted(repo.distinctive_identifiers())[:20] if repo is not None else [],
-            asked=[turn.question for turn in self.turns],
-        )
-        self._note_model("follow_up", result.status)
-        if result.used:
-            question = result.payload["question"]
-            reason = "Follow-up: %s" % result.payload["reason"]
-        else:
+        # static follow-up on the probe is the fallback. A second follow-up
+        # asks for the concrete file, function or commit behind the claim.
+        if depth:
+            # The second follow-up is static: it asks for the concrete file,
+            # function or commit behind the claim and adds no model call.
             question = last.follow_up
-            reason = "Follow-up: the previous answer did not reach the level this question asks for."
-        return probe_mod.Probe(
-            key=parent.key + "_follow",
-            area=parent.area,
-            level=parent.level,
-            project=parent.project,
+            reason = "Second follow-up: the previous answer still did not reach the level this question asks for."
+        else:
+            repo = self.facts_by_project.get(root.project)
+            result = llm.follow_up(
+                question=root.question,
+                answer=last.answer,
+                missing=last.missing,
+                rubric=root.rubric,
+                identifiers=sorted(repo.distinctive_identifiers())[:20] if repo is not None else [],
+                asked=[turn.question for turn in self.turns],
+            )
+            self._note_model("follow_up", result.status)
+            if result.used:
+                question = result.payload["question"]
+                reason = "Follow-up: %s" % result.payload["reason"]
+            else:
+                question = last.follow_up
+                reason = "Follow-up: the previous answer did not reach the level this question asks for."
+        key = root.key + ("_follow" if depth == 0 else "_follow2")
+        next_static = None
+        if depth == 0:
+            next_static = (
+                "Can you point to one file, function or commit in %s that shows that?" % root.project
+            )
+            if normalize_ws(next_static).lower() in {normalize_ws(turn.question).lower() for turn in self.turns}:
+                next_static = "What concrete change in the code came from that work?"
+        follow_probe = probe_mod.Probe(
+            key=key,
+            area=root.area,
+            level=root.level,
+            project=root.project,
             question=question,
             reason=reason,
-            evidence=parent.evidence,
-            rubric=parent.rubric,
-            follow_up=None,
-            tags=parent.tags + ("follow_up",),
+            evidence=root.evidence,
+            rubric=root.rubric,
+            follow_up=next_static,
+            tags=root.tags + ("follow_up",),
+            metrics=root.metrics,
         )
+        self.dynamic_probes[(root.project, key)] = follow_probe
+        return follow_probe
 
     # ------------------------------------------------------------------ asked
     def asked(self, question):
@@ -867,16 +937,17 @@ class Interviewer:
     def report(self):
         project_reports: list[dict] = []
         for context in self.contexts:
-            project_reports.append(
-                scoring.project_verdict(
-                    context.project,
-                    self.facts_by_project.get(context.project.name),
-                    self.verdicts.get(context.project.name, []),
-                    self.turns,
-                    self.history.get(context.project.name, []),
-                    role=self.role,
-                )
+            decision = scoring.project_verdict(
+                context.project,
+                self.facts_by_project.get(context.project.name),
+                self.verdicts.get(context.project.name, []),
+                self.turns,
+                self.history.get(context.project.name, []),
+                role=self.role,
             )
+            if context.project.repo in self.repo_metrics:
+                decision["metrics"] = self.repo_metrics[context.project.repo]
+            project_reports.append(decision)
 
         verdict = scoring.overall_verdict(project_reports, self.turns)
         skills = {}
@@ -935,6 +1006,7 @@ class Interviewer:
                 "warnings": self.ingest_warnings,
             },
             "answers_graded": answers_graded,
+            "repo_metrics": self.repo_metrics,
             "certificates": certificates_by_project,
             "certificate_summary": certificates.summary(all_certificates),
             "ablation_summary": ablation_summary,
@@ -1113,6 +1185,7 @@ class Interviewer:
             "overview": _one_line(overview),
             "relevance": _one_line(relevance),
             "build_status": build_status,
+            "metrics": self.repo_metrics.get(project.repo or "", {}),
             "claims": claims,
             "statements": [item for item in statements if item["evidence"]],
         }
@@ -1150,6 +1223,14 @@ def _cache_dir() -> str:
     if explicit:
         return explicit
     return os.path.join(tempfile.gettempdir(), "iicpc-repos")
+
+
+def _local_copy_hint(name: str) -> str:
+    return (
+        "Hint for %s: if the repository is private, renamed or removed, clone it locally and "
+        "enter the local folder path in the repository's Local path field (or pass path in the "
+        "repos list of the start call)." % name
+    )
 
 
 def _resume_quote_evidence(project) -> list[dict]:

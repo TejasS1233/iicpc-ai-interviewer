@@ -352,8 +352,8 @@ These eight layers are opt-in or additive and are documented in
   rows from one annotator, 8 probes and 6 styles. Its 1.5B transfer result is
   negative: gates and level calibrations at alpha 0.05 and 0.10 fall back to
   keyword scoring on every row, and the gate at alpha 0.20 has exact row
-  0.1042 against 0.3958 for keyword scoring. This benchmark is small and not a
-  human-interview sample. The 7B natural-answer collection was not run. A
+  0.1042 against 0.417 for negation-aware keyword scoring. This benchmark is
+  small and not a human-interview sample. The 7B natural-answer collection was not run. A
   missing or malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not
   configured (`load_level_calibration` returns `None`), so the reader runs
   without level-interval abstention. Abstention falls back to keyword scoring,
@@ -385,6 +385,19 @@ These eight layers are opt-in or additive and are documented in
 
 - Calibration and thresholds are tuned on the six synthetic candidates in
   `starter-kit/`. Real-world accuracy is not claimed.
+- Negation handling is lexical: a negation marker in the same clause cancels
+  a rubric word. Sarcasm, long-range negation and a word repeated once
+  positively and once negatively are approximated by clauses, not understood.
+- Repository metrics are deterministic counts from the branch read, not
+  quality judgements. A high test-to-source ratio says nothing about test
+  quality. GitHub issue and pull-request metrics are unavailable offline and
+  are not shown. A metric probe only asks about a value that exists; it does
+  not prove the candidate's answer is true, and it keeps the usual rubric
+  thresholds.
+- Cross-project probes claim a shared dependency or language only when both
+  repositories contain it; otherwise they ask a design comparison without
+  claiming a shared technology. Trace probes use the deterministic code index
+  and report best-effort symbols for non-Python languages.
 - No demographic features are read. Names are used only for commit-author
   comparison.
 - Hold-out results on public resumes are in `docs/HOLDOUT.md`; they show the

@@ -8,13 +8,14 @@ candidate supposed to say?".
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..ingest.roles import RoleConfig
+from . import metrics as metrics_mod
 from .repo import CodeFile, RepoFacts
 from .resume import Requirement, ResumeProject
 from .util import content_terms, normalize_ws, tokens, unique
-from .verify import code_evidence, commit_evidence
+from .verify import UNVERIFIABLE, code_evidence, commit_evidence, declared_dependencies
 
 MECHANISM = ("step", "loop", "call", "function", "update", "check", "read", "write", "return", "store", "send", "parse")
 REASONING = ("because", "reason", "chose", "trade", "instead", "faster", "slower", "memory", "simple", "cost", "alternative", "limit", "cheaper")
@@ -80,6 +81,7 @@ class Probe:
     follow_up: str | None = None
     tags: tuple[str, ...] = ()
     asked: bool = False
+    metrics: dict = field(default_factory=dict)
 
     def to_suggestion(self) -> dict:
         reply = {
@@ -90,6 +92,8 @@ class Probe:
         }
         if self.evidence:
             reply["evidence"] = list(self.evidence)
+        if self.metrics:
+            reply["metrics"] = self.metrics
         return reply
 
 
@@ -433,6 +437,500 @@ def build_probes(
             )
         )
 
+    # 8. Deeper probes from deterministic repository metrics. They are appended
+    # after the core narrative and fill only the slots the planner has left.
+    if core is not None:
+        probes.extend(_metric_probes(repo, project, core))
+        trace = _trace_probe(repo, project, core)
+        if trace is not None:
+            probes.append(trace)
+        numeric = _numeric_probe(repo, project, core)
+        if numeric is not None:
+            probes.append(numeric)
+
+    return probes
+
+
+def _metric_probes(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> list[Probe]:
+    """One probe per repository metric that has a concrete value to ask about."""
+    data = metrics_mod.repo_metrics(repo)
+    base_ids = _identifier_groups(core, 3)
+    probes: list[Probe] = []
+    shape = data["commit_shape"]
+    largest = repo.largest_commit()
+    if shape["commits"] and largest is not None:
+        if shape["bulk_share"] >= 0.5 and shape["commits"] <= 6:
+            question = (
+                "The history has %d commit(s), and the largest adds %d of the repository's files in one go. "
+                "What did you build first, and how did you plan that change before committing it?"
+            ) % (shape["commits"], shape["max_files"])
+        else:
+            question = (
+                "The history has %d commit(s), averaging %.1f file(s) per commit, with a largest change of %d file(s). "
+                "Which change was hardest to split into smaller commits, and why?"
+            ) % (shape["commits"], shape["mean_files"], shape["max_files"])
+        probes.append(
+            Probe(
+                key="metric_commit_shape",
+                area="ownership",
+                level=3,
+                project=project.name,
+                question=question,
+                reason=(
+                    "Repository metric (commit shape): %d commit(s), %.2f files per commit on average, "
+                    "largest change %d file(s) (%.0f%% of files)."
+                    % (shape["commits"], shape["mean_files"], shape["max_files"], shape["bulk_share"] * 100)
+                ),
+                evidence=(commit_evidence(repo, largest.sha),),
+                rubric=(("commit", "commits", "split", "plan"), ("first", "because", "reason", "why"), *base_ids),
+                follow_up="Which commit would you squash, and which one would you keep separate?",
+                tags=("metric", "commit_shape"),
+                metrics={"commit_shape": shape},
+            )
+        )
+
+    rework = data["rework"]
+    hotspot = rework.get("top_source_file") or ""
+    hotspot_changes = rework.get("top_source_changes", 0) if hotspot else 0
+    if not hotspot and rework["top_file"] and rework["top_changes"] >= 2:
+        hotspot, hotspot_changes = rework["top_file"], rework["top_changes"]
+    if hotspot and hotspot_changes >= 2:
+        target = repo.file(hotspot)
+        evidence = ()
+        if target is not None:
+            evidence = (_block(repo, target.path, 1, min(3, len(target.lines))),)
+        else:
+            for commit in repo.commits:
+                if hotspot in commit.files:
+                    evidence = (commit_evidence(repo, commit.sha),)
+                    break
+        if evidence:
+            ids = _identifier_groups(target, 3) if target is not None else base_ids
+            probes.append(
+                Probe(
+                    key="metric_rework",
+                    area="design_reasoning",
+                    level=3,
+                    project=project.name,
+                    question=(
+                        "%s changed in %d commit(s), the most of any file. What kept changing there, "
+                        "and which change settled the design?"
+                    )
+                    % (_short_path(hotspot), hotspot_changes),
+                    reason=(
+                        "Repository metric (rework): %d file(s) changed three or more times; %s has %d change(s)."
+                        % (rework["repeated_files"], _short_path(hotspot), hotspot_changes)
+                    ),
+                    evidence=evidence,
+                    rubric=(("changed", "change", "commit", "rewrote"), REASONING, *ids),
+                    follow_up="Which of those changes was a fix, and which was a redesign?",
+                    tags=("metric", "rework"),
+                    metrics={"rework": dict(rework, top_file=hotspot, top_changes=hotspot_changes)},
+                )
+            )
+
+    bus = data["bus_factor"]
+    if shape["commits"]:
+        top_commit = None
+        for commit in repo.commits:
+            if bus["top_author"] and commit.author == bus["top_author"]:
+                top_commit = commit
+                break
+        top_commit = top_commit or repo.commits[0]
+        if bus["authors"] > 1:
+            question = (
+                "The history has %d authors, and %s wrote %d%% of the commits (bus factor %d). "
+                "If that author left, which file would block the project first, and why?"
+            ) % (bus["authors"], bus["top_author"], round(bus["top_author_share"] * 100), bus["bus_factor"])
+        else:
+            question = (
+                "One author wrote all %d commits. Which file would a new contributor break first, and why?"
+                % shape["commits"]
+            )
+        probes.append(
+            Probe(
+                key="metric_bus_factor",
+                area="design_reasoning",
+                level=3,
+                project=project.name,
+                question=question,
+                reason=(
+                    "Repository metric (bus factor): %d author(s); the top author has %d%% of commits."
+                    % (bus["authors"], round(bus["top_author_share"] * 100))
+                ),
+                evidence=(commit_evidence(repo, top_commit.sha),),
+                rubric=(("first", "break", "block", "why"), REASONING, *base_ids),
+                follow_up="What one document or test would reduce that risk most?",
+                tags=("metric", "bus_factor"),
+                metrics={"bus_factor": bus},
+            )
+        )
+
+    tests = data["tests"]
+    target_path = tests["untested_file"] or core.path
+    target = repo.file(target_path)
+    if target is not None and tests["source_files"]:
+        if tests["test_lines"]:
+            question = (
+                "The repository has %d source line(s) and %d test line(s). Which source file has no matching test, "
+                "and what bug would slip through it?"
+            ) % (tests["source_lines"], tests["test_lines"])
+        else:
+            question = (
+                "The repository has %d source line(s) and no test lines. Which file is riskiest to change, "
+                "and what would you test first?"
+            ) % tests["source_lines"]
+        probes.append(
+            Probe(
+                key="metric_untested",
+                area="understanding",
+                level=3,
+                project=project.name,
+                question=question,
+                reason=(
+                    "Repository metric (tests): %d source line(s), %d test line(s), %d untested source file(s); "
+                    "%s has no matching test."
+                    % (
+                        tests["source_lines"],
+                        tests["test_lines"],
+                        tests["untested_count"],
+                        _short_path(target.path),
+                    )
+                ),
+                evidence=(_block(repo, target.path, 1, min(3, len(target.lines))),),
+                rubric=(("test", "tests", "cover", "coverage"), ("fail", "bug", "break", "risk"), *_identifier_groups(target, 2)),
+                follow_up="Which test would catch the most serious of those bugs?",
+                tags=("metric", "untested"),
+                metrics={"tests": tests},
+            )
+        )
+
+    deps = data["dependencies"]
+    if deps["count"] and deps["names"]:
+        dep = deps["names"][0]
+        location = metrics_mod.manifest_line(repo, dep)
+        evidence = ()
+        if location is not None:
+            evidence = (_block(repo, location[0], location[1], location[2]),)
+        elif repo.manifests:
+            item = sorted(repo.manifests, key=lambda entry: entry.path)[0]
+            evidence = (_block(repo, item.path, 1, min(3, len(item.lines))),)
+        if evidence:
+            probes.append(
+                Probe(
+                    key="metric_dependencies",
+                    area="design_reasoning",
+                    level=3,
+                    project=project.name,
+                    question=(
+                        "The project declares %d external dependenc(ies), including %s. "
+                        "Why %s rather than the standard library, and what would replacing it cost?"
+                    )
+                    % (deps["count"], dep, dep),
+                    reason="Repository metric (dependencies): %d declared dependenc(ies) in the manifests." % deps["count"],
+                    evidence=evidence,
+                    rubric=((dep.lower(),), ("because", "why", "reason", "instead"), ("cost", "replace", "remove", "trade", "library", "package")),
+                    follow_up="Which dependency would you remove first if you had to?",
+                    tags=("metric", "dependencies"),
+                    metrics={"dependencies": deps},
+                )
+            )
+    elif repo.manifests:
+        item = sorted(repo.manifests, key=lambda entry: entry.path)[0]
+        probes.append(
+            Probe(
+                key="metric_dependencies",
+                area="design_reasoning",
+                level=3,
+                project=project.name,
+                question="The manifests declare no external dependencies. Why keep it standard-library only, and what did that cost?",
+                reason="Repository metric (dependencies): the manifests declare zero external dependenc(ies).",
+                evidence=(_block(repo, item.path, 1, min(3, len(item.lines))),),
+                rubric=(("because", "why", "reason"), ("cost", "trade", "library", "package", "standard")),
+                follow_up="Which part would be easier with a library, and which part is better without one?",
+                tags=("metric", "dependencies"),
+                metrics={"dependencies": deps},
+            )
+        )
+
+    smells = data["smells"]
+    first = smells.get("first") or {}
+    if smells["todo"] or smells["debug"] or smells["long_lines"]:
+        evidence = ()
+        target = repo.file(first.get("path", "")) if first.get("path") else None
+        if target is not None and first.get("line", 0) >= 1:
+            line = min(first["line"], len(target.lines))
+            evidence = (_block(repo, target.path, line, line),)
+        if not evidence:
+            evidence = (_block(repo, core.path, 1, min(3, len(core.lines))),)
+        probes.append(
+            Probe(
+                key="metric_smells",
+                area="design_reasoning",
+                level=3,
+                project=project.name,
+                question=(
+                    "The source has %d TODO/FIXME marker(s), %d debug statement(s) and %d line(s) over 120 characters. "
+                    "Which of these is real debt for %s, and what would you fix first?"
+                )
+                % (smells["todo"], smells["debug"], smells["long_lines"], project.name),
+                reason=(
+                    "Repository metric (code smells): %d TODO/FIXME, %d debug statement(s), %d long line(s)."
+                    % (smells["todo"], smells["debug"], smells["long_lines"])
+                ),
+                evidence=evidence,
+                rubric=(("fix", "refactor", "remove", "clean"), ("debt", "todo", "because", "why"), *base_ids),
+                follow_up="Which smell would hurt a new contributor most?",
+                tags=("metric", "smells"),
+                metrics={"smells": smells},
+            )
+        )
+    return probes
+
+
+def _short_path(path: str, limit: int = 72) -> str:
+    cleaned = normalize_ws(path or "")
+    if len(cleaned) <= limit:
+        return cleaned
+    return "..." + cleaned[-(limit - 3) :]
+
+
+def _trace_probe(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> Probe | None:
+    """A trace question from the deterministic code index."""
+    index = repo.code_index()
+    symbols = sorted(
+        (
+            symbol
+            for symbol in index.symbols
+            if symbol.path == core.path and symbol.kind in ("function", "method")
+        ),
+        key=lambda symbol: (symbol.line, symbol.name),
+    )
+    if not symbols:
+        return None
+    entry = symbols[0]
+    callee = None
+    end_line = core.lines.__len__()
+    for other in symbols:
+        if other.line > entry.line:
+            end_line = other.line - 1
+            break
+    region = "\n".join(core.lines[entry.line - 1 : end_line])
+    for other in symbols:
+        if other.line == entry.line:
+            continue
+        if re.search(r"\b%s\s*\(" % re.escape(other.name), region):
+            callee = other
+            break
+    if callee is not None:
+        question = (
+            "In %s, %s (line %d) calls %s (line %d). Trace what passes between them, "
+            "and what the caller does with the result."
+        ) % (_short_path(core.path), entry.name, entry.line, callee.name, callee.line)
+        metrics = {"trace": {"file": core.path, "from": entry.name, "to": callee.name, "line": entry.line}}
+        rubric = ((entry.name,), (callee.name,), MECHANISM)
+    else:
+        question = (
+            "In %s, starting at %s (line %d), trace what input it receives and how it builds its return value."
+        ) % (_short_path(core.path), entry.name, entry.line)
+        metrics = {"trace": {"file": core.path, "from": entry.name, "to": "", "line": entry.line}}
+        rubric = ((entry.name,), MECHANISM, *_identifier_groups(core, 2))
+    return Probe(
+        key="trace",
+        area="understanding",
+        level=3,
+        project=project.name,
+        question=question,
+        reason="Code index: %s starts at line %d in %s; trace questions check whether the candidate can follow one call path."
+        % (entry.name, entry.line, _short_path(core.path)),
+        evidence=(_block(repo, core.path, entry.line, min(entry.line + 2, len(core.lines))),),
+        rubric=rubric,
+        follow_up="What would change in that path if the input were empty?",
+        tags=("trace",),
+        metrics=metrics,
+    )
+
+
+def _numeric_probe(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> Probe | None:
+    """A factual numeric question with the answer key stored on the probe."""
+    data = metrics_mod.repo_metrics(repo)
+    tests = data["tests"]
+    if tests["test_functions"]:
+        count = tests["test_functions"]
+        _files_count, test_files = repo.tests()
+        largest = sorted(test_files, key=lambda item: (-len(item.lines), item.path))[0]
+        return Probe(
+            key="numeric",
+            area="understanding",
+            level=2,
+            project=project.name,
+            question="How many test functions does %s contain, and which test file holds the most?" % project.name,
+            reason="Numeric question from the test files on main: the exact count is %d." % count,
+            evidence=(_block(repo, largest.path, 1, min(3, len(largest.lines))),),
+            rubric=((str(count),), ("test", "tests", "suite"), *_identifier_groups(largest, 2)),
+            follow_up="Which test function would fail first if the main module changed?",
+            tags=("numeric",),
+            metrics={"numeric": {"fact": "test_functions", "value": count}},
+        )
+    if data["commit_shape"]["commits"]:
+        count = data["commit_shape"]["commits"]
+        commit = repo.commits[0]
+        return Probe(
+            key="numeric",
+            area="understanding",
+            level=2,
+            project=project.name,
+            question="How many commits are on this branch, and what did the latest one change?",
+            reason="Numeric question from git log on main: the exact count is %d." % count,
+            evidence=(commit_evidence(repo, commit.sha),),
+            rubric=((str(count),), ("commit", "commits", "latest", "change"), *_identifier_groups(core, 2)),
+            follow_up="Which commit changed the most files, and why?",
+            tags=("numeric",),
+            metrics={"numeric": {"fact": "commits", "value": count}},
+        )
+    return None
+
+
+def build_cross_project_probe(
+    primary_repo: RepoFacts,
+    primary_project: ResumeProject,
+    secondary_repo: RepoFacts,
+    secondary_project: ResumeProject,
+) -> Probe | None:
+    """One probe that connects two projects by a shared dependency or language."""
+    deps = set(declared_dependencies(primary_repo)) & set(declared_dependencies(secondary_repo))
+    shared = sorted(deps)
+    kind = "dependency"
+    evidence: list[dict] = []
+    if shared:
+        topic = shared[0]
+        for repo in (primary_repo, secondary_repo):
+            location = metrics_mod.manifest_line(repo, topic)
+            if location is not None:
+                evidence.append(_block(repo, location[0], location[1], location[2]))
+            elif repo.manifests:
+                item = sorted(repo.manifests, key=lambda entry: entry.path)[0]
+                evidence.append(_block(repo, item.path, 1, min(3, len(item.lines))))
+    else:
+        kind = "language"
+        langs = {name.lower() for name, _lines in primary_repo.languages()} & {
+            name.lower() for name, _lines in secondary_repo.languages()
+        }
+        topic = sorted(langs)[0] if langs else ""
+        if topic:
+            for repo in (primary_repo, secondary_repo):
+                candidates = [item for item in repo.source_files if item.language.lower() == topic]
+                if candidates:
+                    item = sorted(candidates, key=lambda entry: (-len(entry.lines), entry.path))[0]
+                    evidence.append(_block(repo, item.path, 1, min(3, len(item.lines))))
+    primary_name = _short_name(primary_project.name)
+    secondary_name = _short_name(secondary_project.name)
+    primary_core = core_file(primary_repo, content_terms(primary_project.text()))
+    secondary_core = core_file(secondary_repo, content_terms(secondary_project.text()))
+    if len(evidence) < 2:
+        # No shared dependency or language: still compare the two projects by
+        # their largest source files, without claiming a shared technology.
+        kind = "portfolio"
+        topic = ""
+        evidence = []
+        for repo, core in ((primary_repo, primary_core), (secondary_repo, secondary_core)):
+            if core is None:
+                sources = sorted(repo.source_files, key=lambda entry: (-len(entry.lines), entry.path))
+                core = sources[0] if sources else None
+            if core is not None:
+                evidence.append(_block(repo, core.path, 1, min(3, len(core.lines))))
+        if len(evidence) < 2:
+            return None
+    ids: list[tuple[str, ...]] = []
+    if primary_core is not None:
+        ids.extend(_identifier_groups(primary_core, 2))
+    if secondary_core is not None:
+        ids.extend(_identifier_groups(secondary_core, 2))
+    groups: list[tuple[str, ...]] = []
+    if topic:
+        groups.append((topic.lower(),))
+    groups.extend([("because", "different", "changed", "carried"), *ids])
+    if topic:
+        question = (
+            "Both %s and %s use %s. What did you carry from %s into %s, "
+            "and what did you change because the second project needed something different?"
+        ) % (primary_name, secondary_name, topic, primary_name, secondary_name)
+        reason = "Cross-project design: both repositories share the %s %s." % (kind, topic)
+    else:
+        question = (
+            "You built both %s and %s. Which design choice from %s did you reuse in %s, "
+            "and which one did you reject after seeing the result?"
+        ) % (primary_name, secondary_name, primary_name, secondary_name)
+        reason = "Cross-project design: the two repositories have no shared dependency or language, so the question compares the design choices across them."
+    return Probe(
+        key="cross",
+        area="design_reasoning",
+        level=4,
+        project=primary_project.name,
+        question=question,
+        reason=reason,
+        evidence=tuple(evidence[:2]),
+        rubric=tuple(groups),
+        follow_up="Which part of the design is better in the older project, and why?",
+        tags=("cross_project", kind),
+        metrics={"cross": {"shared": topic, "kind": kind, "primary": primary_repo.name, "secondary": secondary_repo.name}},
+    )
+
+
+def _short_name(name: str, limit: int = 32) -> str:
+    cleaned = normalize_ws(name)
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 3].rstrip() + "..."
+
+
+def build_unverified_probes(
+    project: ResumeProject,
+    verdicts: list,
+    role: RoleConfig | None = None,
+    limit: int = 2,
+) -> list[Probe]:
+    """Probes for claims that the code could not confirm, built from the claim text."""
+    probes: list[Probe] = []
+    for index, verdict in enumerate(verdicts):
+        if len(probes) >= limit:
+            break
+        if getattr(verdict, "status", "") != UNVERIFIABLE:
+            continue
+        claim = getattr(verdict, "claim", None)
+        quote = normalize_ws(getattr(claim, "quote", "") or "")
+        text = normalize_ws(getattr(claim, "text", "") or "")
+        if not quote or len(text.split()) < 3:
+            continue
+        shown = quote if len(quote) <= 120 else quote[:117].rstrip() + "..."
+        groups: list[tuple[str, ...]] = [(term,) for term in sorted(content_terms(text))[:4]]
+        groups.append(OWNERSHIP)
+        if role is not None:
+            groups.extend(list(role.rubric("ownership"))[:2])
+        if not groups:
+            groups.append(("wrote", "built", "changed", "first"))
+        probes.append(
+            Probe(
+                key="claim_unverified_%d" % index,
+                area="ownership",
+                level=3,
+                project=project.name,
+                question=(
+                    'Your resume says: "%s". The code does not confirm that. '
+                    "Which file or commit shows it, and what was your part?"
+                )
+                % shown,
+                reason=(
+                    "Unverified claim: no file, dependency or test on main confirms it, so the interview "
+                    "asks for the missing artefact."
+                ),
+                evidence=({"type": "resume", "quote": quote},),
+                rubric=tuple(groups[:8]),
+                follow_up="Which commit would show that work, and what did it change?",
+                tags=("unverified_claim",),
+                metrics={"claim": {"status": UNVERIFIABLE, "terms": sorted(content_terms(text))[:6]}},
+            )
+        )
     return probes
 
 

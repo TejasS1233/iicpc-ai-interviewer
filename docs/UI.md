@@ -30,11 +30,11 @@ only.
 | --- | --- |
 | Overview | Saved run count, verified and contradicted claim totals, verdict mix, recent runs and quick actions |
 | New interview | Four steps: resume, job description, repositories, review and start. Resume and job description accept upload, a server file path or pasted text. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. |
-| Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. |
+| Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. |
 | Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
 | Runs | All saved runs: UI runs from `ui-runs/` plus harness sample runs from `starter-kit/runs/`. Search and filter by verdict or origin. |
 | Compare | Select runs and rank them with the same deterministic key as `rank`: verified authorship first, then job fit. A model takes no part. |
-| Help & settings | Workspace paths, model-reader status, fixed thresholds and links to the docs. |
+| Help & settings | Workspace paths, model-reader status, cache entries with size limit and hit/miss counters, fixed thresholds and links to the docs. |
 
 The app also has a sidebar with recent runs, a `Ctrl+K` (`Cmd+K`) command
 palette for pages, actions and recent runs, a light and dark theme toggle
@@ -141,7 +141,9 @@ simple requests without CORS preflight.
 | POST | `/api/session/{id}/suggest` | `Interviewer.suggest` |
 | POST | `/api/session/{id}/asked` | `Interviewer.asked` with the question actually asked |
 | POST | `/api/session/{id}/record` | `Interviewer.record` with a candidate answer |
-| POST | `/api/session/{id}/prefetch` | warm the reader cache for a draft `answer`; changes no turn or session state |
+| POST | `/api/session/{id}/prefetch` | warm the reader cache for a draft `answer`; changes no turn or session state. A newer prefetch or any real action cancels the previous one |
+| POST | `/api/session/{id}/cancelprefetch` | stop a running prefetch for this session; returns `{"cancelled": bool}` |
+| GET | `/api/cache` | reply cache entries, size limit and process counters (hits, misses, writes, evictions, invalid, cancelled) |
 | POST | `/api/session/{id}/finish` | build notes and report, save the run, return the run id |
 | POST | `/api/session/{id}/discard` | drop the session and delete its saved state |
 | GET | `/api/session/{id}/evidence` | code, commit or build evidence for the live session |
@@ -236,8 +238,8 @@ remote hosting in this version.
 scripts, Origin and content-type refusals, meta, resume/job parsing from text
 and upload, the multi-resume page-range response, the full start to report flow
 and saved files (including the methods snapshot and certificate counts),
-bundle download, rank detail, session reload and clean errors, session restore
-after a restart, repo snapshot evidence after the checkout is removed,
+bundle download, rank detail, session reload and clean errors, lazy session
+restore after a restart, repo snapshot evidence after the checkout is removed,
 ranking, run lookup and evidence path guards. `tests/test_evidence_ux.py`
 covers the change-verdict and ranking detail payloads. Browser behavior was
 checked manually with headless Chrome over the DevTools protocol, including a

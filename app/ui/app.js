@@ -280,10 +280,12 @@
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(options.body);
     }
+    if (options.signal) init.signal = options.signal;
     let response;
     try {
       response = await fetch(path, init);
     } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
       throw new Error('Cannot reach the local server. Check that it is still running.');
     }
     let data = null;
@@ -1159,11 +1161,26 @@
 
   // -------------------------------------------------------------- interview
   let answerPrefetchTimer = null;
-  function clearAnswerPrefetch() {
+  let answerPrefetchController = null;
+  let answerPrefetchSession = '';
+  function stopServerPrefetch() {
+    const sid = answerPrefetchSession;
+    answerPrefetchSession = '';
+    answerPrefetchController = null;
+    if (!sid) return;
+    api(`/api/session/${encodeURIComponent(sid)}/cancelprefetch`, { body: {} }).catch(() => {});
+  }
+  function clearAnswerPrefetch(cancelServer = false) {
     if (answerPrefetchTimer) { clearTimeout(answerPrefetchTimer); answerPrefetchTimer = null; }
+    if (answerPrefetchController) {
+      try { answerPrefetchController.abort(); } catch (error) { /* already done */ }
+      answerPrefetchController = null;
+    }
+    if (cancelServer) stopServerPrefetch();
+    else answerPrefetchSession = '';
   }
   function scheduleAnswerPrefetch() {
-    clearAnswerPrefetch();
+    clearAnswerPrefetch(true);
     const session = state.session;
     if (!session || state.busy || !session.question) return;
     const model = state.meta && state.meta.model;
@@ -1172,12 +1189,19 @@
     if (!text) return;
     const sid = session.id;
     // Start the reader while the candidate types, so a matching submit reads
-    // the validated cache. A changed answer simply misses the cache.
+    // the validated cache. A changed answer cancels the old request on the
+    // server, so stale model work stops instead of finishing unused.
     answerPrefetchTimer = setTimeout(() => {
       answerPrefetchTimer = null;
       if (!state.session || state.session.id !== sid || state.busy) return;
       if ((state.draft.answer || '').trim() !== text) return;
-      api(`/api/session/${encodeURIComponent(sid)}/prefetch`, { body: { answer: text } }).catch(() => {});
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      answerPrefetchController = controller;
+      answerPrefetchSession = sid;
+      api(`/api/session/${encodeURIComponent(sid)}/prefetch`, {
+        body: { answer: text },
+        signal: controller ? controller.signal : undefined,
+      }).catch(() => {});
     }, 900);
   }
   function stopTimer() {
@@ -1201,7 +1225,7 @@
   }
   async function pageInterview(sid, seq) {
     stopTimer();
-    clearAnswerPrefetch();
+    clearAnswerPrefetch(true);
     let session;
     try {
       session = await api('/api/session/' + encodeURIComponent(sid));
@@ -1380,7 +1404,7 @@
     if (!session || state.busy) return;
     const question = (state.draft.question || (session.suggestion && session.suggestion.question) || '').trim();
     if (!question) { toast('Type a question before asking.', 'warn'); return; }
-    clearAnswerPrefetch();
+    clearAnswerPrefetch(true);
     state.busy = 'asked';
     renderInterview();
     try {
@@ -1402,7 +1426,7 @@
     const session = state.session;
     if (!session || state.busy) return;
     const answer = state.draft.answer || '';
-    clearAnswerPrefetch();
+    clearAnswerPrefetch(true);
     state.busy = 'record';
     renderInterview();
     try {
@@ -1425,6 +1449,7 @@
     const session = state.session;
     if (!session || state.busy) return;
     if (!(session.turns || []).length && !window.confirm('No answers are recorded yet. Finish anyway and build the report from the brief only?')) return;
+    clearAnswerPrefetch(true);
     state.busy = 'finish';
     renderInterview();
     try {
@@ -1887,6 +1912,13 @@
     const meta = state.meta;
     const constants = meta.constants || {};
     const model = meta.model || {};
+    let cache = meta.cache || {};
+    try { cache = await api('/api/cache'); } catch (error) { cache = meta.cache || {}; }
+    if (seq !== routeSeq) return;
+    const cacheLimit = cache.max_entries ? String(cache.max_entries) : 'no limit';
+    const cacheText = cache.entries == null
+      ? 'not available'
+      : `${cache.entries} / ${cacheLimit} entries · ${cache.hits || 0} hits · ${cache.misses || 0} misses · ${cache.evictions || 0} evicted`;
     $('#view').innerHTML = `
       <div class="page-head"><div><h2>Help &amp; settings</h2><p>Evident is a local, offline-first evidence desk for the interview engine. This page shows what it reads, stores and refuses to guess.</p></div></div>
       <div class="help-grid">
@@ -1927,6 +1959,7 @@
             <div class="kv"><span class="k">Harness runs folder</span><span class="v mono break">${esc(meta.harness_dir || 'not found')}</span></div>
             <div class="kv"><span class="k">Question budget</span><span class="v">${esc(meta.max_questions || 10)} per interview</span></div>
             <div class="kv"><span class="k">Saved runs</span><span class="v">${state.runs.length}</span></div>
+            <div class="kv"><span class="k">Model cache</span><span class="v">${esc(cacheText)}</span></div>
             <div class="kv"><span class="k">Offline</span><span class="v">${meta.offline ? 'Yes · no network assets' : 'No'}</span></div>
           </div>
           <div class="card">

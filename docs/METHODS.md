@@ -614,14 +614,22 @@ three words), with common idioms such as "no doubt" excluded. A weak answer
 gets up to two follow-ups on the same probe. Both may be written by the local
 model from the missing concept and the code identifiers; the second sees the
 first follow-up question and asks again for what is still missing. The project
-name stays an anchor even when the repository has many identifiers, so a
-follow-up that names the project is accepted. The static follow-up on the
-probe is the fallback. In the UI, a prefetch call runs the
+name stays the first anchor, and other code identifiers are ranked by shared
+terms with the missing concept, the question and the answer, so the capped
+prompt list keeps the most useful anchors. Ties use a deterministic order that
+does not depend on set iteration or case-folding collisions. The static
+follow-up on the probe is the fallback. In the UI, a prefetch call runs the
 same validated reader calls while the candidate types, so a matching submit
-reads the cache; a changed answer misses the cache and costs a new call. The
-prefetch changes no turn, model-use count or planner state. If a repository
-link does not match a supplied repository, the ingestion warnings include a
-hint to clone it locally and use the Local path field.
+reads the cache. A changed draft cancels the running prefetch on the server
+and stops the model subprocess; no partial result is cached, and the real call
+for the new text runs fresh. The prefetch changes no turn, model-use count or
+planner state. Reply files are capped by `INTERVIEW_CACHE_MAX_ENTRIES`
+(default 5000, oldest removed first, never the reply just written), and
+hit/miss counters are exposed at `/api/cache` and on the Help page but never
+written into a report. Restored UI sessions rebuild their `Interviewer` on
+first use, so server startup spends no model calls. If a repository link does
+not match a supplied repository, the ingestion warnings include a hint to
+clone it locally and use the Local path field.
 
 ## Reproducing the measurements
 

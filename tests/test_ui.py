@@ -576,3 +576,110 @@ def test_run_lookup_and_evidence_guards(server):
     assert "error" in result
     status, result = _json(base, "/api/runs/v2-01/evidence?kind=commit&repo=selfchat&commit=not-a-sha")
     assert "error" in result
+
+
+def test_restored_sessions_rebuild_only_when_used(tmp_path, monkeypatch):
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    runs = str(tmp_path / "runs")
+    payload = {
+        "resume": {"path": str(SAMPLE / "resume.txt")},
+        "job": {"path": str(SAMPLE / "job_description.md")},
+        "repos": [],
+        "mode": "copilot",
+    }
+    first = ui.UiApp(runs)
+    started = first.start_session(payload)
+    sid = started["id"]
+    suggestion = first.suggest(sid)
+    first.asked(sid, {"question": suggestion["question"]})
+    first.record(sid, {"answer": "I built the notes tool in Python with one JSON object per line."})
+    calls = []
+    original = ui.UiApp._replay_interviewer
+
+    def spy(self, record):
+        calls.append(record.get("id"))
+        return original(self, record)
+
+    monkeypatch.setattr(ui.UiApp, "_replay_interviewer", spy)
+    second = ui.UiApp(runs)
+    assert calls == []
+    second.sessions_list()
+    second.session_detail(sid)
+    assert calls == []
+    second.suggest(sid)
+    assert calls == [sid]
+    second.suggest(sid)
+    assert calls == [sid]
+
+
+def test_cancelprefetch_and_cache_routes(server, monkeypatch):
+    base, _app = server
+    monkeypatch.delenv("INTERVIEW_MODEL_CMD", raising=False)
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    status, started = _json(
+        base,
+        "/api/session/start",
+        {
+            "resume": {"path": str(SAMPLE / "resume.txt")},
+            "job": {"path": str(SAMPLE / "job_description.md")},
+            "repos": [],
+            "mode": "copilot",
+        },
+    )
+    assert status == 200, started
+    sid = started["id"]
+    status, body = _json(base, "/api/session/%s/cancelprefetch" % sid, {})
+    assert status == 200 and body["cancelled"] is False
+    status, stats = _json(base, "/api/cache")
+    assert status == 200
+    assert {"entries", "max_entries", "hits", "misses", "writes", "evictions", "invalid"} <= set(stats)
+
+
+def test_a_new_prefetch_cancels_the_previous_one(tmp_path, monkeypatch, corpus):
+    import sys
+    import time
+
+    counter = tmp_path / "calls.txt"
+    log = tmp_path / "calls.jsonl"
+    fake = ROOT / "tests" / "fakes" / "model.py"
+    monkeypatch.setenv("INTERVIEW_MODEL_CMD", '"%s" "%s"' % (sys.executable, fake))
+    monkeypatch.setenv("INTERVIEW_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("FAKE_COUNTER", str(counter))
+    monkeypatch.setenv("FAKE_LOG_FILE", str(log))
+    monkeypatch.setenv("FAKE_MODE", "words")
+    app = ui.UiApp(str(tmp_path / "runs"))
+    repos = [
+        {"name": name, "path": str(corpus.repo_path("candidate_01", name))}
+        for name in corpus.repo_names("candidate_01")
+    ]
+    payload = {
+        "resume": {"path": str(corpus.resume("candidate_01"))},
+        "job": {"path": str(corpus.job("candidate_01"))},
+        "repos": repos,
+        "mode": "copilot",
+    }
+    started = app.start_session(payload)
+    sid = started["id"]
+    suggestion = app.suggest(sid)
+    app.asked(sid, {"question": suggestion["question"]})
+
+    def count():
+        return len(counter.read_text(encoding="utf-8").splitlines()) if counter.exists() else 0
+
+    before = count()
+    monkeypatch.setenv("FAKE_MODE", "slow")
+    result = {}
+    worker = threading.Thread(
+        target=lambda: result.setdefault("first", app.prefetch(sid, {"answer": "I do not know anything about it."}))
+    )
+    worker.start()
+    deadline = time.monotonic() + 5
+    while count() == before and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert count() > before
+    assert app.cancel_prefetch(sid) == {"cancelled": True}
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert result["first"] == {"prefetched": False, "reason": "cancelled"}

@@ -202,9 +202,17 @@ assumes. If a result seems stronger than this list allows, trust this list.
 - The UI may run the same validated reader calls in advance while the
   candidate types (`/api/session/{id}/prefetch`). A prefetch adds no turn and
   changes no interview state; it only fills the content cache. If the typed
-  text changes before submit, that model work is unused and the real call
-  runs again. A call for the same content waits for an in-flight prefetch and
-  then reads the cache, so the request is not sent twice.
+  text changes before submit, the UI cancels the running prefetch on the
+  server (`/api/session/{id}/cancelprefetch`), the model subprocess stops and
+  no partial result is cached; the real call for the new text runs fresh. A
+  call for the same content waits for an in-flight prefetch and then reads
+  the cache, so the request is not sent twice.
+- Reply files in `INTERVIEW_CACHE_DIR` are capped by
+  `INTERVIEW_CACHE_MAX_ENTRIES` (default 5000, `0` = no limit). When the limit
+  is exceeded, the oldest files are removed first; the reply just written is
+  never evicted. Hit, miss, write, eviction, invalid, cancelled and error
+  counters are process-local and are shown on the Help page and at
+  `/api/cache`; they are never written into a report.
 - Validation limits the model to restating or structuring the given text. It
   still can produce a weak structure on unusual input; the reader heuristics
   report model use per run so a reviewer can see it.
@@ -220,10 +228,13 @@ assumes. If a result seems stronger than this list allows, trust this list.
   `127.0.0.1` only and has no login. It is a single-user local tool. Refuses
   non-loopback `Host` and `Origin`, non-JSON POST bodies and oversized bodies.
 - An open session is saved after every step to `ui-runs/sessions/<id>.json`.
-  After a server restart the UI rebuilds the `Interviewer` by replaying the
-  recorded calls. If an input file or repository path was moved or deleted, the
-  replay fails and that session is skipped with a message on stderr. Finished
-  runs are saved under `ui-runs/` (ignored by git).
+  After a server restart the UI lists and opens that session from the saved
+  record without calling the model. It rebuilds the `Interviewer` by replaying
+  the recorded calls on first use (suggest, asked, record, notes, report or
+  prefetch). If an input file or repository path was moved or deleted, the
+  replay fails on that first use, the session is removed, and the request
+  returns a clear error; the server stays up. Finished runs are saved under
+  `ui-runs/` (ignored by git).
 - A saved run copies each local repository checkout under `data/repos/<name>`
   when the copy is 60 MB or smaller and has no `node_modules`, virtualenv,
   cache or build output. Larger repositories are not copied: their run keeps

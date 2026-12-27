@@ -54,7 +54,7 @@ builds once.
 | method | what this system does |
 | --- | --- |
 | `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts and transformed text matrices; a multi-resume PDF asks for a page range instead of guessing, and `--pages` selects one segment), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions. A repository is matched by name, URL, contact link or a monorepo `scope`; ties stay ambiguous. Projects and experience entries with no matching supplied repository are listed under `resume_projects` with `unverifiable` claims and resume-only probes, never as verified projects. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
-| `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe. With a model configured, both follow-ups are written from the missing concept and the code identifiers; the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the second asks for the concrete file, function or commit. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache. Repository-metric probes carry their metric value in `metrics`. |
+| `suggest` | Returns one code-anchored question with a one-line reason, adapts to the last answer, and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe. With a model configured, both follow-ups are written from the missing concept and the code identifiers, ranked by salience (project name first); the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the second asks for the concrete file, function or commit. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache; a changed draft cancels the running prefetch. Repository-metric probes carry their metric value in `metrics`. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. With a model configured, its area, level and rubric terms are read from the question's own content words. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
 | `notes` | Live `verified` / `contradicted` / `unclear` notes, each citing code or a conversation turn. |
@@ -184,7 +184,7 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 439 collected tests (unit, UI server and harness integration) |
+| test suite | 447 collected tests (unit, UI server and harness integration) |
 | hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | research methods | 498 / 498 claim certificates and 120 / 120 whole-report chains verify, 840 / 840 report tamperings rejected, 6 / 6 mutants killed by their own tests, conformal level coverage at or above each target over 10 splits and collapsed under the drift stress test (see `docs/METHODS.md`) |
@@ -393,7 +393,7 @@ Compare uses the same deterministic key as the `rank` method.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 439 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 447 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py
@@ -439,6 +439,7 @@ threshold and source. No model is configured by default.
 | `INTERVIEW_MODEL_TIMEOUT` | seconds for the extractor, default 60 |
 | `INTERVIEW_TURN_MODEL_TIMEOUT` | seconds per reader call, default 10, capped at 15 to stay inside the 20 s method limit |
 | `INTERVIEW_CACHE_DIR` | cache location, default `.cache/llm` |
+| `INTERVIEW_CACHE_MAX_ENTRIES` | maximum cached reply files, default 5000; `0` means no limit. Oldest files are removed first |
 | `INTERVIEW_COUNTERFACTUAL` | `1` enables mutation-grounded counterfactual probes; runs an allowlisted test command on candidate code in a bounded temporary copy |
 | `INTERVIEW_ACTIVE` | `1` replaces the fixed question order with expected-information-gain selection |
 | `INTERVIEW_GROUNDED_READER` | `1` uses `judge_answer_options` instead of `judge_answer` for answer reading |
@@ -576,7 +577,7 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (seven tasks)
 calibration/          manifest, results, real-reader confidences and generated reports for the labelled set and methods
-tests/                439 unit, UI and harness-integration tests, including reader, hold-out, persona, methods, depth and real-reader tests
+tests/                447 unit, UI and harness-integration tests, including reader, hold-out, persona, methods, depth and real-reader tests
 scripts/             run drivers, calibration builder and runner, methods evaluation, real-reader collection and report, Colab collector, hold-out check
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/METHODS.md       eight research additions, algorithms, measurements and their limits

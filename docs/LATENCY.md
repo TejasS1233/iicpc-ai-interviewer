@@ -64,8 +64,10 @@ was **0.094 s**, about 0.47 % of the 20 s limit.
   GPU is not measured in this repository; the Colab path is provided without a
   committed GPU result. In the UI, the same reader calls start after the
   candidate pauses typing (900 ms debounce). A matching submit reads the
-  cache, so the model wait moves into typing time; a changed answer runs a
-  new call. On 2026-12-27, a headless Chrome run against the local UI with
+  cache, so the model wait moves into typing time; a changed answer cancels
+  the running prefetch and runs a new call. Restored open sessions replay
+  their recorded calls on first use, so a server restart spends no model
+  calls up front. On 2026-12-27, a headless Chrome run against the local UI with
   the same model on CPU (8 threads, context 2048) measured one weak answer
   after the prefetch finished: the prefetch request took **4.80 s** with 2
   fresh validated calls (`judge_answer` and `follow_up`), then the matching

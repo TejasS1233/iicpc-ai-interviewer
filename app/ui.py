@@ -37,8 +37,8 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import copilot, viewer
+from app.engine import llm, security
 from app.engine import resume as resume_mod
-from app.engine import security
 from app.ingest import items as items_mod
 from app.ingest import roles
 from app.ingest.resume import ReviewError
@@ -293,6 +293,7 @@ class UiApp:
                     else "No model is configured. Everything runs on the deterministic code path."
                 ),
             },
+            "cache": llm.cache_stats(),
             "sample": sample,
             "constants": {
                 "rubric_pass": 0.50,
@@ -467,6 +468,7 @@ class UiApp:
             "resume_text": interviewer.resume.text if interviewer.resume is not None else "",
             "job_text": resume_mod.read_text(amp["job_path"]),
             "lock": threading.Lock(),
+            "prefetch_cancel": None,
         }
         with self.lock:
             self.sessions[sid] = session
@@ -599,9 +601,45 @@ class UiApp:
         items.sort(key=lambda item: item["created"], reverse=True)
         return {"sessions": items}
 
+    def _cancel_prefetch(self, session: dict) -> bool:
+        """Stop any running or queued prefetch for this session."""
+        event = session.get("prefetch_cancel")
+        session["prefetch_cancel"] = None
+        if event is None:
+            return False
+        event.set()
+        return True
+
+    def _ensure_interviewer(self, session: dict):
+        """Rebuild a restored session's Interviewer on first use, not at startup.
+
+        Caller holds session["lock"]. A failed replay removes the session and
+        raises a clear error (the server stays up).
+        """
+        interviewer = session.get("interviewer")
+        if interviewer is not None:
+            return interviewer
+        record = session.get("_record")
+        if not isinstance(record, dict):
+            raise UiError("that interview session has no interviewer; start a new interview", 500)
+        try:
+            interviewer = self._replay_interviewer(record)
+        except Exception as error:  # noqa: BLE001 - keep the server up; drop a broken session
+            with self.lock:
+                self.sessions.pop(session["id"], None)
+            raise UiError(
+                "session %s could not be restored: %s: %s"
+                % (session["id"], type(error).__name__, error),
+                500,
+            )
+        session["interviewer"] = interviewer
+        session["_record"] = None
+        return interviewer
+
     def suggest(self, sid: str) -> dict:
         session = self._session(sid)
         with session["lock"]:
+            self._cancel_prefetch(session)
             if session["status"] == "finished":
                 raise UiError("this interview is finished; start a new one or open its report")
             if len(session["turns"]) >= copilot.MAX_QUESTIONS:
@@ -610,8 +648,9 @@ class UiApp:
                     "reason": "The interview reached its %d-question limit. Finish to see the report."
                     % copilot.MAX_QUESTIONS,
                 }
+            interviewer = self._ensure_interviewer(session)
             started = time.time()
-            suggestion = session["interviewer"].suggest()
+            suggestion = interviewer.suggest()
             elapsed = round(time.time() - started, 3)
             session["suggestion"] = suggestion
             session["calls"].append({"method": "suggest", "result": suggestion, "seconds": elapsed})
@@ -619,7 +658,11 @@ class UiApp:
             return suggestion
 
     def prefetch(self, sid: str, payload: dict) -> dict:
-        """Warm the reader cache for a draft answer; change no session state."""
+        """Warm the reader cache for a draft answer; change no session state.
+
+        A newer prefetch or any real action cancels the previous one, and the
+        running model subprocess is stopped instead of finishing unused work.
+        """
         session = self._session(sid)
         answer = str(payload.get("answer") or "")
         with session["lock"]:
@@ -627,8 +670,22 @@ class UiApp:
                 return {"prefetched": False, "reason": "this interview is finished"}
             if not session.get("current_question"):
                 return {"prefetched": False, "reason": "no question is awaiting an answer"}
-            interviewer = session["interviewer"]
-        return interviewer.prefetch(answer)
+            self._cancel_prefetch(session)
+            event = threading.Event()
+            session["prefetch_cancel"] = event
+            interviewer = self._ensure_interviewer(session)
+        try:
+            return interviewer.prefetch(answer, cancel=event)
+        finally:
+            with session["lock"]:
+                if session.get("prefetch_cancel") is event:
+                    session["prefetch_cancel"] = None
+
+    def cancel_prefetch(self, sid: str) -> dict:
+        session = self._session(sid)
+        with session["lock"]:
+            stopped = self._cancel_prefetch(session)
+        return {"cancelled": stopped}
 
     def asked(self, sid: str, payload: dict) -> dict:
         session = self._session(sid)
@@ -639,10 +696,12 @@ class UiApp:
         if not question:
             raise UiError("ask for a suggested question first, or type a question")
         with session["lock"]:
+            self._cancel_prefetch(session)
             if session["status"] == "finished":
                 raise UiError("this interview is finished")
+            interviewer = self._ensure_interviewer(session)
             started = time.time()
-            session["interviewer"].asked(question)
+            interviewer.asked(question)
             elapsed = round(time.time() - started, 3)
             session["current_question"] = question
             session["calls"].append({"method": "asked", "params": {"question": question}, "seconds": elapsed})
@@ -656,17 +715,19 @@ class UiApp:
             answer = ""
         answer = str(answer)
         with session["lock"]:
+            self._cancel_prefetch(session)
             if session["status"] == "finished":
                 raise UiError("this interview is finished")
             question = session["current_question"] or str((session.get("suggestion") or {}).get("question") or "")
             if not question:
                 raise UiError("ask a question before recording an answer")
-            probe = session["interviewer"].pending or session["interviewer"].last_suggested
+            interviewer = self._ensure_interviewer(session)
+            probe = interviewer.pending or interviewer.last_suggested
             area = getattr(probe, "area", "") if probe is not None else ""
             level = getattr(probe, "level", None) if probe is not None else None
             project = getattr(probe, "project", "") if probe is not None else ""
             started = time.time()
-            result = session["interviewer"].record(answer)
+            result = interviewer.record(answer)
             elapsed = round(time.time() - started, 3)
             turn = {
                 "number": len(session["turns"]) + 1,
@@ -702,15 +763,17 @@ class UiApp:
     def preview_notes(self, sid: str) -> dict:
         session = self._session(sid)
         with session["lock"]:
-            return session["interviewer"].notes()
+            return self._ensure_interviewer(session).notes()
 
     def finish(self, sid: str) -> dict:
         session = self._session(sid)
         with session["lock"]:
+            self._cancel_prefetch(session)
             if session["status"] != "finished":
+                interviewer = self._ensure_interviewer(session)
                 started = time.time()
-                notes = session["interviewer"].notes()
-                report = session["interviewer"].report()
+                notes = interviewer.notes()
+                report = interviewer.report()
                 elapsed = round(time.time() - started, 3)
                 session["notes"] = notes
                 session["report"] = report
@@ -771,6 +834,8 @@ class UiApp:
 
     def discard(self, sid: str) -> dict:
         session = self._session(sid)
+        with session["lock"]:
+            self._cancel_prefetch(session)
         with self.lock:
             self.sessions.pop(sid, None)
         try:
@@ -803,16 +868,12 @@ class UiApp:
         session["build_results"] = session.get("build_results") or []
         session["lock"] = threading.Lock()
         session["interviewer"] = None
+        session["prefetch_cancel"] = None
         if status == "finished":
             return session
-        try:
-            session["interviewer"] = self._replay_interviewer(record)
-        except Exception as error:  # noqa: BLE001 - keep the server up; skip a broken session
-            print(
-                "session %s was not restored: %s: %s" % (record.get("id"), type(error).__name__, error),
-                file=sys.stderr,
-            )
-            return None
+        # Lazy restore: keep the saved record and replay the calls only when
+        # this session is used again. Server startup spends no model calls.
+        session["_record"] = record
         return session
 
     def _replay_interviewer(self, record: dict):
@@ -1523,6 +1584,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sessions":
                 self._json(app.sessions_list())
                 return
+            if path == "/api/cache":
+                self._json(llm.cache_stats())
+                return
             if path == "/api/runs":
                 self._json(app.list_runs())
                 return
@@ -1602,6 +1666,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if action == "prefetch":
                     self._json(app.prefetch(sid, body))
+                    return
+                if action == "cancelprefetch":
+                    self._json(app.cancel_prefetch(sid))
                     return
                 if action == "notes":
                     self._json(app.preview_notes(sid))

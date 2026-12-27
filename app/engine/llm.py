@@ -44,6 +44,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -76,6 +77,110 @@ def _inflight_lock(key: str) -> threading.Lock:
     with _INFLIGHT_GUARD:
         return _INFLIGHT.setdefault(key, threading.Lock())
 
+
+# Cache counters and a size limit. The counters are process-local and are
+# never written into a report: a replay must not depend on cache state.
+CACHE_STATS = {
+    "hits": 0,
+    "misses": 0,
+    "writes": 0,
+    "evictions": 0,
+    "invalid": 0,
+    "cancelled": 0,
+    "errors": 0,
+}
+_STATS_LOCK = threading.Lock()
+DEFAULT_CACHE_MAX_ENTRIES = 5000
+
+
+def _bump(field: str, amount: int = 1) -> None:
+    with _STATS_LOCK:
+        CACHE_STATS[field] = CACHE_STATS.get(field, 0) + amount
+
+
+def cache_max_entries(config: Config | None = None) -> int:
+    """Maximum cached reply files kept on disk. ``0`` means no limit."""
+    raw = os.environ.get("INTERVIEW_CACHE_MAX_ENTRIES", "").strip()
+    if not raw:
+        return DEFAULT_CACHE_MAX_ENTRIES
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_CACHE_MAX_ENTRIES
+
+
+def _cache_entries(config: Config) -> list[str]:
+    """Every cached reply file under <cache_dir>/<xx>/<key>.json."""
+    found: list[str] = []
+    if not os.path.isdir(config.cache_dir):
+        return found
+    try:
+        buckets = os.listdir(config.cache_dir)
+    except OSError:
+        return found
+    for bucket in buckets:
+        if len(bucket) != 2:
+            continue
+        folder = os.path.join(config.cache_dir, bucket)
+        if not os.path.isdir(folder):
+            continue
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if name.endswith(".json"):
+                found.append(os.path.join(folder, name))
+    return found
+
+
+def _trim_cache(config: Config, keep: str | None = None) -> int:
+    """Remove the oldest cached replies when the limit is exceeded.
+
+    ``keep`` is the reply just written. It is never a candidate for
+    eviction, even when two files share a modification timestamp.
+    """
+    limit = cache_max_entries(config)
+    if limit <= 0:
+        return 0
+    entries = _cache_entries(config)
+    excess = len(entries) - limit
+    if excess <= 0:
+        return 0
+    kept = os.path.normcase(os.path.abspath(keep)) if keep else ""
+    stamped = []
+    for path in entries:
+        if kept and os.path.normcase(os.path.abspath(path)) == kept:
+            continue
+        try:
+            stamped.append((os.path.getmtime(path), path))
+        except OSError:
+            continue
+    stamped.sort()
+    removed = 0
+    for _stamp, path in stamped[:excess]:
+        try:
+            os.remove(path)
+            removed += 1
+        except OSError:
+            continue
+    if removed:
+        _bump("evictions", removed)
+    return removed
+
+
+def cache_stats(config: Config | None = None) -> dict:
+    """Cache use so far in this process, plus the current entry count and limit."""
+    config = config or task_config()
+    entries = len(_cache_entries(config))
+    with _STATS_LOCK:
+        counters = dict(CACHE_STATS)
+    counters["entries"] = entries
+    counters["max_entries"] = cache_max_entries(config)
+    counters["cache_dir"] = config.cache_dir
+    counters["model_configured"] = config.enabled
+    return counters
+
 # The report may not say whether this run filled the cache or read it: that
 # would make two replays of the same interview differ by construction.
 MODEL_SOURCE = "model (restatements validated against the job description)"
@@ -95,6 +200,10 @@ PROMPT = (
 
 class ModelError(Exception):
     """The model could not be used; the caller must fall back."""
+
+
+class ModelCancelled(ModelError):
+    """The caller cancelled the call (for example, a stale prefetch)."""
 
 
 class ModelReplyError(ModelError):
@@ -183,9 +292,12 @@ def refine(
         # A cache entry that exists but does not validate is evidence of
         # tampering or a different contract, not a cache miss. Falling back is
         # safer than silently calling the model again.
+        _bump("invalid")
         return Refinement(base, "deterministic (the cached model reply is invalid)", "invalid-cache")
     if cached is not None:
+        _bump("hits")
         return Refinement(cached, MODEL_SOURCE, "cached")
+    _bump("misses")
 
     deadline = time.monotonic() + config.timeout
     last = ""
@@ -201,6 +313,7 @@ def refine(
             last = hint = str(error)
             continue
         except ModelError as error:
+            _bump("errors")
             return Refinement(base, "deterministic (%s)" % error, "error")
 
         requirements, reason = validate(payload, safe_base)
@@ -518,48 +631,81 @@ def _task_key(config: Config, task: str, prompt: str, body: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _cancelled(cancel) -> bool:
+    """True when the caller set its cancel flag (event, callable or None)."""
+    if cancel is None:
+        return False
+    if callable(cancel):
+        try:
+            return bool(cancel())
+        except Exception:  # noqa: BLE001 - a broken flag means cancel
+            return True
+    return bool(cancel.is_set())
+
+
 def _run_task(
     task: str,
     prompt: str,
     body: dict,
     validator,
     config: Config | None = None,
+    cancel=None,
 ) -> TaskResult:
     """Run one validated, cached reader task. Fall back on any doubt."""
     config = config or task_config()
     if not config.enabled:
         return TaskResult(None, "disabled (no model configured)")
+    if _cancelled(cancel):
+        _bump("cancelled")
+        return TaskResult(None, "deterministic (prefetch was cancelled)")
 
     key = _task_key(config, task, prompt, body)
     path = _cache_path(config, key)
     cached = _read_task_cache(path, validator)
     if cached is False:
+        _bump("invalid")
         return TaskResult(None, "deterministic (the cached model reply is invalid)")
     if cached is not None:
+        _bump("hits")
         return TaskResult(cached, "cached")
+    _bump("misses")
 
-    with _inflight_lock(key):
+    lock = _inflight_lock(key)
+    while not lock.acquire(timeout=0.1):
+        if _cancelled(cancel):
+            _bump("cancelled")
+            return TaskResult(None, "deterministic (prefetch was cancelled)")
+    try:
         # A prefetch for the same content may have filled the cache while this
         # call waited, so check again before spending a model call.
         cached = _read_task_cache(path, validator)
         if cached is False:
+            _bump("invalid")
             return TaskResult(None, "deterministic (the cached model reply is invalid)")
         if cached is not None:
+            _bump("hits")
             return TaskResult(cached, "cached")
         request = {"task": task, "prompt": prompt, **body}
         deadline = time.monotonic() + _turn_timeout(config)
         last = ""
         for attempt in range(MAX_ATTEMPTS):
+            if _cancelled(cancel):
+                _bump("cancelled")
+                return TaskResult(None, "deterministic (prefetch was cancelled)")
             if attempt and deadline - time.monotonic() < MIN_RETRY_SECONDS:
                 break
             timeout = max(1.0, deadline - time.monotonic())
             try:
-                payload = _call_json(config, request, timeout)
+                payload = _call_json(config, request, timeout, cancel=cancel)
+            except ModelCancelled:
+                _bump("cancelled")
+                return TaskResult(None, "deterministic (prefetch was cancelled)")
             except ModelReplyError as error:
                 last = str(error)
                 request = {"task": task, "prompt": prompt + RETRY_HINT % last, **body}
                 continue
             except ModelError as error:
+                _bump("errors")
                 return TaskResult(None, "deterministic (%s)" % error)
 
             checked, reason = validator(payload)
@@ -567,11 +713,17 @@ def _run_task(
                 last = "model reply rejected: %s" % reason
                 request = {"task": task, "prompt": prompt + RETRY_HINT % reason, **body}
                 continue
-            if not _write_task_cache(path, payload):
+            if _cancelled(cancel):
+                # The answer is stale; do not fill the cache from a cancelled call.
+                _bump("cancelled")
+                return TaskResult(None, "deterministic (prefetch was cancelled)")
+            if not _write_task_cache(path, payload, config):
                 return TaskResult(None, "deterministic (model reply was not cached)")
             return TaskResult(checked, "fresh")
 
         return TaskResult(None, "deterministic (%s)" % last)
+    finally:
+        lock.release()
 
 
 def _read_task_cache(path: str, validator) -> dict | None | bool:
@@ -591,7 +743,7 @@ def _read_task_cache(path: str, validator) -> dict | None | bool:
     return checked
 
 
-def _write_task_cache(path: str, payload: dict) -> bool:
+def _write_task_cache(path: str, payload: dict, config: Config | None = None) -> bool:
     temporary = path + ".tmp"
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -604,28 +756,80 @@ def _write_task_cache(path: str, payload: dict) -> bool:
         except OSError:
             pass
         return False
+    _bump("writes")
+    if config is not None:
+        _trim_cache(config, keep=path)
     return True
 
 
-def _call_json(config: Config, request: dict, timeout: float) -> dict:
-    try:
-        done = subprocess.run(
-            config.command or "",
-            input=json.dumps(request, ensure_ascii=False),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            shell=True,
-        )
-    except subprocess.TimeoutExpired:
-        raise ModelError("the model did not answer within %.0f s" % timeout)
-    except OSError as error:
-        raise ModelError("the model command could not be run: %s" % error)
-    if done.returncode != 0:
-        raise ModelError("the model command exited %d" % done.returncode)
-    output = done.stdout.strip()
+def _call_json(config: Config, request: dict, timeout: float, cancel=None) -> dict:
+    payload_in = json.dumps(request, ensure_ascii=False)
+    if cancel is None:
+        try:
+            done = subprocess.run(
+                config.command or "",
+                input=payload_in,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                shell=True,
+            )
+        except subprocess.TimeoutExpired:
+            raise ModelError("the model did not answer within %.0f s" % timeout)
+        except OSError as error:
+            raise ModelError("the model command could not be run: %s" % error)
+        return_code, output = done.returncode, done.stdout
+    else:
+        try:
+            process = subprocess.Popen(
+                config.command or "",
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                shell=True,
+                start_new_session=(os.name != "nt"),
+            )
+        except OSError as error:
+            raise ModelError("the model command could not be run: %s" % error)
+        outcome: dict = {}
+
+        def exchange() -> None:
+            try:
+                out, _err = process.communicate(input=payload_in)
+                outcome["out"] = out
+            except Exception as error:  # noqa: BLE001 - handed back to the caller
+                outcome["error"] = error
+
+        worker = threading.Thread(target=exchange, daemon=True)
+        worker.start()
+        deadline = time.monotonic() + timeout
+        try:
+            while worker.is_alive():
+                if _cancelled(cancel):
+                    _kill_process(process)
+                    worker.join(timeout=2)
+                    raise ModelCancelled("prefetch was cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    _kill_process(process)
+                    worker.join(timeout=2)
+                    raise ModelError("the model did not answer within %.0f s" % timeout)
+                worker.join(timeout=min(0.1, remaining))
+        except BaseException:
+            if process.poll() is None:
+                _kill_process(process)
+            raise
+        if "error" in outcome:
+            raise ModelError("the model command could not be run: %s" % outcome["error"])
+        return_code, output = process.returncode, outcome.get("out", "")
+    if return_code != 0:
+        raise ModelError("the model command exited %d" % return_code)
+    output = output.strip()
     if not output:
         raise ModelReplyError("the model wrote nothing to stdout")
     try:
@@ -635,6 +839,31 @@ def _call_json(config: Config, request: dict, timeout: float) -> dict:
     if not isinstance(payload, dict):
         raise ModelReplyError("the model reply is not a JSON object")
     return payload
+
+
+def _kill_process(process) -> None:
+    if os.name == "nt":
+        # On Windows the command runs in a shell; kill the whole tree so the
+        # model bridge process does not keep running after the cancel.
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                capture_output=True,
+                timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        # The child was started in its own session, so its whole process
+        # group (shell and model bridge) is stopped together.
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        process.kill()
+    except OSError:
+        pass
 
 
 def _group_label(group) -> str:
@@ -660,6 +889,7 @@ def judge_answer(
     answer: str,
     rubric: tuple,
     config: Config | None = None,
+    cancel=None,
 ) -> TaskResult:
     """Which rubric concepts does this answer state, in its own words?
 
@@ -711,7 +941,7 @@ def judge_answer(
             stated.append(concept)
         return {"stated": sorted(stated, key=labels.index)}, ""
 
-    return _run_task("judge_answer", JUDGE_PROMPT, body, validator, config)
+    return _run_task("judge_answer", JUDGE_PROMPT, body, validator, config, cancel=cancel)
 
 
 def judge_answer_options(
@@ -722,6 +952,7 @@ def judge_answer_options(
     gate=None,
     level_calibration=None,
     level_spec: dict | None = None,
+    cancel=None,
 ) -> TaskResult:
     """Candidate-constrained reading: the model may only choose option ids.
 
@@ -816,7 +1047,7 @@ def judge_answer_options(
         choices.sort(key=lambda entry: entry["id"])
         return {"choices": choices}, ""
 
-    raw = _run_task("judge_answer_options", JUDGE_OPTIONS_PROMPT, body, validator, config)
+    raw = _run_task("judge_answer_options", JUDGE_OPTIONS_PROMPT, body, validator, config, cancel=cancel)
     if not raw.used:
         return raw
     if level_calibration is not None and isinstance(level_spec, dict):
@@ -947,6 +1178,7 @@ def follow_up(
     identifiers: tuple[str, ...] | list[str],
     asked: tuple[str, ...] | list[str],
     config: Config | None = None,
+    cancel=None,
 ) -> TaskResult:
     """Write the next question from the gap in the last answer."""
     words_by_label: dict[str, tuple[str, ...]] = {}
@@ -1009,7 +1241,7 @@ def follow_up(
             return None, "the follow-up is not tied to the missing concept or the code"
         return {"question": text, "reason": reason}, ""
 
-    return _run_task("follow_up", FOLLOWUP_PROMPT, body, validator, config)
+    return _run_task("follow_up", FOLLOWUP_PROMPT, body, validator, config, cancel=cancel)
 
 
 def classify_question(
@@ -1302,4 +1534,6 @@ def _write_cache(config: Config, key: str, payload: dict) -> bool:
         except OSError:
             pass
         return False
+    _bump("writes")
+    _trim_cache(config, keep=path)
     return True

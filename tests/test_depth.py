@@ -4,10 +4,12 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
-from app.copilot import Interviewer
-from app.engine import metrics, probes, resume, verify
+from app.copilot import Interviewer, _ranked_identifiers
+from app.engine import llm, metrics, probes, resume, verify
 from app.engine.probes import Probe
 from app.engine.resume import Claim
 from app.engine.scoring import score_answer
@@ -216,6 +218,116 @@ def test_follow_up_keeps_the_project_name_as_an_anchor(corpus, monkeypatch, tmp_
     assert project.lower() in follow_requests[-1]["anchors"]
     assert project.lower() in follow["question"].lower()
     assert follow["reason"].startswith("Follow-up: ")
+
+
+def test_follow_up_anchors_rank_by_salience():
+    class Repo:
+        def distinctive_identifiers(self):
+            return {"alpha", "zeta_consensus", "beta", "middle"}
+
+    rubric = (("consensus", "consensus", "quorum"),)
+    ordered = _ranked_identifiers(
+        Repo(),
+        "Ledger",
+        "How does consensus work?",
+        "It works.",
+        ("consensus",),
+        rubric,
+    )
+    assert ordered[0] == "Ledger"
+    assert ordered[1] == "zeta_consensus"
+    assert ordered[2:] == ["beta", "alpha", "middle"]
+
+
+def test_follow_up_anchors_do_not_depend_on_set_order_or_case():
+    class Repo:
+        def __init__(self, names):
+            self.names = names
+
+        def distinctive_identifiers(self):
+            return self.names
+
+    first = _ranked_identifiers(
+        Repo(["json", "JSON", "reads", "Reads"]),
+        "Ledger",
+        "How does it work?",
+        "It works.",
+        ("consensus",),
+        (("consensus",),),
+    )
+    second = _ranked_identifiers(
+        Repo(["Reads", "reads", "JSON", "json"]),
+        "Ledger",
+        "How does it work?",
+        "It works.",
+        ("consensus",),
+        (("consensus",),),
+    )
+    assert first == second == ["Ledger", "JSON", "Reads"]
+
+
+def test_prefetch_cancelled_before_start_uses_no_model_call(corpus, monkeypatch, tmp_path):
+    counter, _log = _use_model(monkeypatch, tmp_path)
+    interviewer = _start(corpus, "candidate_01")
+    suggestion = interviewer.suggest()
+    interviewer.asked(suggestion["question"])
+    before = _call_count(counter)
+    cancel = threading.Event()
+    cancel.set()
+    result = interviewer.prefetch("I do not know anything about it.", cancel=cancel)
+    assert result == {"prefetched": False, "reason": "cancelled"}
+    assert _call_count(counter) == before
+    assert interviewer.turns == []
+
+
+def test_a_cancelled_prefetch_stops_the_running_model_call(corpus, monkeypatch, tmp_path):
+    counter, _log = _use_model(monkeypatch, tmp_path)
+    interviewer = _start(corpus, "candidate_01")
+    suggestion = interviewer.suggest()
+    interviewer.asked(suggestion["question"])
+    monkeypatch.setenv("FAKE_MODE", "slow")
+    before = _call_count(counter)
+    cache_before = set((tmp_path / "cache").rglob("*.json"))
+    cancel = threading.Event()
+    outcome = {}
+
+    def run():
+        outcome["result"] = interviewer.prefetch("I do not know anything about it.", cancel=cancel)
+
+    worker = threading.Thread(target=run)
+    started = time.monotonic()
+    worker.start()
+    deadline = started + 5
+    while _call_count(counter) == before and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert _call_count(counter) > before
+    cancel.set()
+    worker.join(timeout=5)
+    elapsed = time.monotonic() - started
+    assert not worker.is_alive()
+    assert outcome["result"] == {"prefetched": False, "reason": "cancelled"}
+    assert elapsed < 2.5
+    assert set((tmp_path / "cache").rglob("*.json")) == cache_before
+
+
+def test_the_reply_cache_keeps_a_size_limit_and_counts(tmp_path, monkeypatch):
+    counter, _log = _use_model(monkeypatch, tmp_path)
+    monkeypatch.setenv("INTERVIEW_CACHE_MAX_ENTRIES", "2")
+    rubric = (("snapshot", "backup", "save"), ("cache", "memory"), ("because", "why"))
+    answers = ["I built a snapshot.", "I built a cache.", "I built it because speed."]
+    for answer in answers:
+        assert llm.judge_answer("How?", answer, rubric).used
+        time.sleep(0.03)
+    stats = llm.cache_stats()
+    assert stats["entries"] <= 2
+    assert stats["max_entries"] == 2
+    assert stats["writes"] >= 3
+    assert stats["evictions"] >= 1
+    fresh_before = _call_count(counter)
+    again = llm.judge_answer("How?", answers[-1], rubric)
+    assert again.status == "cached"
+    assert _call_count(counter) == fresh_before
+    assert llm.cache_stats()["hits"] >= 1
 
 
 def test_prefetch_warms_judge_and_follow_up_without_changing_state(corpus, monkeypatch, tmp_path):

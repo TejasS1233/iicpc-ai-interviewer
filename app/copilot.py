@@ -55,6 +55,18 @@ def _flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _cancelled(cancel) -> bool:
+    """True when a prefetch cancel flag was set (event, callable or None)."""
+    if cancel is None:
+        return False
+    if callable(cancel):
+        try:
+            return bool(cancel())
+        except Exception:  # noqa: BLE001 - a broken flag means cancel
+            return True
+    return bool(cancel.is_set())
+
+
 class Interviewer:
     """Builds the brief, runs the interview, then reports and ranks."""
 
@@ -673,21 +685,23 @@ class Interviewer:
             return found
         return self.dynamic_probes.get((project, root_key))
 
-    def _follow_up_result(self, root, turn, asked):
+    def _follow_up_result(self, root, turn, asked, cancel=None):
         """The validated follow-up reader call shared by `suggest` and `prefetch`."""
         repo = self.facts_by_project.get(root.project)
         depth = 1 if turn.probe_key.endswith("_follow") else 0
         identifiers = []
         if repo is not None:
-            # Keep the project name as an anchor even when the alphabetical
-            # identifier list is long. A follow-up that names the project is
-            # tied to the code and must not be rejected.
-            project_name = root.project or ""
-            names = sorted(repo.distinctive_identifiers())
-            identifiers = ([project_name] if project_name else []) + [
-                name for name in names if name.lower() != project_name.lower()
-            ]
-            identifiers = identifiers[:20]
+            # Keep the project name first, then rank code identifiers by how
+            # close they are to the missing concept, the question and the answer.
+            # The capped prompt list must not drop the most useful anchors.
+            identifiers = _ranked_identifiers(
+                repo,
+                root.project or "",
+                root.question if depth == 0 else turn.question,
+                turn.answer,
+                turn.missing,
+                root.rubric,
+            )
         return llm.follow_up(
             question=root.question if depth == 0 else turn.question,
             answer=turn.answer,
@@ -695,6 +709,7 @@ class Interviewer:
             rubric=root.rubric,
             identifiers=identifiers,
             asked=asked,
+            cancel=cancel,
         )
 
     def _adaptive_probe(self) -> probe_mod.Probe | None:
@@ -754,25 +769,29 @@ class Interviewer:
         self.dynamic_probes[(root.project, key)] = follow_probe
         return follow_probe
 
-    def prefetch(self, answer) -> dict:
+    def prefetch(self, answer, cancel=None) -> dict:
         """Warm the reader cache for a likely answer without changing state.
 
         The UI calls this while the candidate types. It runs the same validated
         reader calls as `record` and (if the answer would stay below the probe
         level) `suggest`, but it adds no turn, no model-use count and no planner
         change. A later `record` or `suggest` with the same text reads the
-        cache. If the typed text changes before submit, the model work is
-        unused.
+        cache. If the typed text changes before submit, the caller sets
+        `cancel` and the running model call stops.
         """
         answer_text = str(answer or "")
         probe = self.pending or self.last_suggested
+        if _cancelled(cancel):
+            return {"prefetched": False, "reason": "cancelled"}
         if not answer_text.strip():
             return {"prefetched": False, "reason": "empty answer"}
         if probe is None:
             return {"prefetched": False, "reason": "no pending question"}
         turns = list(self.turns)
         repo = self.facts_by_project.get(probe.project)
-        result, _reader_status = self._judge_answer(probe, answer_text)
+        result, _reader_status = self._judge_answer(probe, answer_text, cancel=cancel)
+        if _cancelled(cancel):
+            return {"prefetched": False, "reason": "cancelled"}
         if result.status.startswith("disabled"):
             return {"prefetched": False, "reason": "no model configured"}
         stated = result.payload["stated"] if result.used else None
@@ -785,7 +804,9 @@ class Interviewer:
             depth = 1 if probe.key.endswith("_follow") else 0
             if root is not None and (root.project, root.key, depth) not in self.follow_used:
                 asked = [item.question for item in turns] + [probe.question]
-                follow = self._follow_up_result(root, turn, asked)
+                follow = self._follow_up_result(root, turn, asked, cancel=cancel)
+                if _cancelled(cancel):
+                    return {"prefetched": False, "reason": "cancelled"}
                 calls["follow_up"] = follow.used
         return {"prefetched": True, "model_calls": calls}
 
@@ -843,7 +864,7 @@ class Interviewer:
         )
 
     # ----------------------------------------------------------------- record
-    def _judge_answer(self, probe, answer_text):
+    def _judge_answer(self, probe, answer_text, cancel=None):
         """Run the answer reader for one probe and text (shared with prefetch)."""
         # The local model may read which rubric concepts the answer states in
         # its own words. Each concept needs a quote from the answer; any bad
@@ -867,9 +888,10 @@ class Interviewer:
                 gate=gate,
                 level_calibration=level_calibration,
                 level_spec=level_spec,
+                cancel=cancel,
             )
             return result, result.status
-        return llm.judge_answer(probe.question, answer_text, probe.rubric), None
+        return llm.judge_answer(probe.question, answer_text, probe.rubric, cancel=cancel), None
 
     def record(self, candidate_answer):
         number = len(self.turns) + 1
@@ -1439,6 +1461,53 @@ def _overlap(left: str, right: str) -> float:
     if not a or not b:
         return 0.0
     return len(a & b) / len(a | b)
+
+
+def _ranked_identifiers(repo, project_name, question, answer, missing, rubric, limit=20):
+    """Project name first, then code identifiers ranked by salience for the gap.
+
+    An identifier scores by terms it shares with the missing rubric concepts,
+    then with the question, then with the answer. Ties keep the shorter name
+    first, then alphabetical order, then the exact spelling, so the list does
+    not depend on set iteration order or case-folding collisions. The cap keeps
+    the most useful anchors instead of truncating an alphabetical list.
+    """
+    missing_terms: set[str] = set()
+    for group in rubric:
+        if not group or group[0] not in missing:
+            continue
+        for word in group:
+            if isinstance(word, str):
+                missing_terms |= content_terms(word)
+    question_terms = content_terms(question)
+    answer_terms = content_terms(answer)
+
+    def key(name: str):
+        lowered = name.lower()
+        terms = content_terms(name)
+        missing_hits = sum(1 for term in terms if term in missing_terms)
+        missing_parts = sum(
+            1
+            for term in missing_terms
+            if len(term) >= 4 and (term in lowered or lowered in term)
+        )
+        question_hits = sum(1 for term in terms if term in question_terms)
+        answer_hits = sum(1 for term in terms if term in answer_terms)
+        return (-(missing_hits + missing_parts), -question_hits, -answer_hits, len(name), lowered, name)
+
+    ordered: list[str] = []
+    seen: set[str] = set()
+    if project_name:
+        ordered.append(project_name)
+        seen.add(project_name.lower())
+    for name in sorted(repo.distinctive_identifiers(), key=key):
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        ordered.append(name)
+        if len(ordered) >= limit:
+            break
+    return ordered
 
 
 def _one_line(text: str) -> str:

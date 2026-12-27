@@ -677,12 +677,23 @@ class Interviewer:
         """The validated follow-up reader call shared by `suggest` and `prefetch`."""
         repo = self.facts_by_project.get(root.project)
         depth = 1 if turn.probe_key.endswith("_follow") else 0
+        identifiers = []
+        if repo is not None:
+            # Keep the project name as an anchor even when the alphabetical
+            # identifier list is long. A follow-up that names the project is
+            # tied to the code and must not be rejected.
+            project_name = root.project or ""
+            names = sorted(repo.distinctive_identifiers())
+            identifiers = ([project_name] if project_name else []) + [
+                name for name in names if name.lower() != project_name.lower()
+            ]
+            identifiers = identifiers[:20]
         return llm.follow_up(
             question=root.question if depth == 0 else turn.question,
             answer=turn.answer,
             missing=turn.missing,
             rubric=root.rubric,
-            identifiers=sorted(repo.distinctive_identifiers())[:20] if repo is not None else [],
+            identifiers=identifiers,
             asked=asked,
         )
 

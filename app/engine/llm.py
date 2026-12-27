@@ -954,18 +954,34 @@ def follow_up(
         words = tuple(item for item in group if isinstance(item, str))
         if words and words[0] not in words_by_label:
             words_by_label[words[0]] = words
-    anchors = {name.lower() for name in identifiers if name}
+    anchors: list[str] = []
+    seen: set[str] = set()
+
+    def _add_anchor(value: str) -> None:
+        lowered = value.lower()
+        if lowered and lowered not in seen:
+            seen.add(lowered)
+            anchors.append(lowered)
+
+    # Keep the given order: the project name is first, then code identifiers,
+    # then words from the missing rubric concepts. The capped prompt list must
+    # not drop the project name when many missing words exist.
+    for name in identifiers:
+        if isinstance(name, str) and name:
+            _add_anchor(name)
     for label in missing:
-        anchors.update(word.lower() for word in words_by_label.get(label, (label,)) if len(word) >= 3)
+        for word in words_by_label.get(label, (label,)):
+            if len(word) >= 3:
+                _add_anchor(word)
     if not anchors:
         return TaskResult(None, "deterministic (no anchor for a follow-up)")
     body = {
         "question": normalize_ws(_redact(normalize_ws(question))),
         "answer": normalize_ws(_redact(normalize_ws(answer))),
         "missing": list(missing),
-        "identifiers": sorted(identifiers)[:20],
+        "identifiers": list(identifiers)[:20],
         "asked": [normalize_ws(_redact(normalize_ws(text))) for text in asked][-10:],
-        "anchors": sorted(anchors)[:15],
+        "anchors": anchors[:15],
     }
 
     def validator(payload: object) -> tuple[dict | None, str]:

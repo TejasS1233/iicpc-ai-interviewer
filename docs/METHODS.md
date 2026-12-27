@@ -613,8 +613,10 @@ for a negation marker before the hit (up to eight words) or after it (up to
 three words), with common idioms such as "no doubt" excluded. A weak answer
 gets up to two follow-ups on the same probe. Both may be written by the local
 model from the missing concept and the code identifiers; the second sees the
-first follow-up question and asks again for what is still missing. The static
-follow-up on the probe is the fallback. In the UI, a prefetch call runs the
+first follow-up question and asks again for what is still missing. The project
+name stays an anchor even when the repository has many identifiers, so a
+follow-up that names the project is accepted. The static follow-up on the
+probe is the fallback. In the UI, a prefetch call runs the
 same validated reader calls while the candidate types, so a matching submit
 reads the cache; a changed answer misses the cache and costs a new call. The
 prefetch changes no turn, model-use count or planner state. If a repository

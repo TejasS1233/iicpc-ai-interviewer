@@ -65,7 +65,15 @@ was **0.094 s**, about 0.47 % of the 20 s limit.
   committed GPU result. In the UI, the same reader calls start after the
   candidate pauses typing (900 ms debounce). A matching submit reads the
   cache, so the model wait moves into typing time; a changed answer runs a
-  new call. Prefetch latency itself is not measured separately.
+  new call. On 2026-12-27, a headless Chrome run against the local UI with
+  the same model on CPU (8 threads, context 2048) measured one weak answer
+  after the prefetch finished: the prefetch request took **4.80 s** with 2
+  fresh validated calls (`judge_answer` and `follow_up`), then the matching
+  `record` took **49 ms** with 0 new model calls, and the next `suggest` took
+  **59 ms** with 0 new model calls. The same answer submitted immediately
+  after typing, before the 900 ms debounce, took **1.56 s** for `record` and
+  **3.34 s** for the next `suggest`, each with 1 fresh model call. This is one
+  answer on one machine, not a benchmark.
 
 ## Reproduce
 

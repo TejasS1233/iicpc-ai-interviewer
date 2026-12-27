@@ -200,6 +200,24 @@ def test_the_model_writes_the_second_follow_up(corpus, monkeypatch, tmp_path):
     assert [turn.probe_key for turn in interviewer.turns] == ["what", "what_follow", "what_follow2"]
 
 
+def test_follow_up_keeps_the_project_name_as_an_anchor(corpus, monkeypatch, tmp_path):
+    _counter, log = _use_model(monkeypatch, tmp_path)
+    interviewer = _start(corpus, "candidate_01")
+    suggestion = interviewer.suggest()
+    interviewer.asked(suggestion["question"])
+    interviewer.record("I do not know anything about it.")
+    follow = interviewer.suggest()
+    project = interviewer.turns[0].project
+    assert project
+    requests = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    follow_requests = [item for item in requests if item.get("task") == "follow_up"]
+    assert follow_requests
+    assert follow_requests[-1]["identifiers"][0] == project
+    assert project.lower() in follow_requests[-1]["anchors"]
+    assert project.lower() in follow["question"].lower()
+    assert follow["reason"].startswith("Follow-up: ")
+
+
 def test_prefetch_warms_judge_and_follow_up_without_changing_state(corpus, monkeypatch, tmp_path):
     counter, _log = _use_model(monkeypatch, tmp_path)
     interviewer = _start(corpus, "candidate_01")

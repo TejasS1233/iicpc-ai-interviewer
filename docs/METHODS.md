@@ -611,11 +611,15 @@ Scoring keeps the same thresholds. A rubric word inside a negated clause no
 longer counts: `_term_is_negated` splits the answer into clauses and checks
 for a negation marker before the hit (up to eight words) or after it (up to
 three words), with common idioms such as "no doubt" excluded. A weak answer
-gets up to two follow-ups on the same probe: the first may be written by the
-local model from the missing concept, and the second asks for one concrete
-file, function or commit without another model call. If a repository link does
-not match a supplied repository, the ingestion warnings include a hint to
-clone it locally and use the Local path field.
+gets up to two follow-ups on the same probe. Both may be written by the local
+model from the missing concept and the code identifiers; the second sees the
+first follow-up question and asks again for what is still missing. The static
+follow-up on the probe is the fallback. In the UI, a prefetch call runs the
+same validated reader calls while the candidate types, so a matching submit
+reads the cache; a changed answer misses the cache and costs a new call. The
+prefetch changes no turn, model-use count or planner state. If a repository
+link does not match a supplied repository, the ingestion warnings include a
+hint to clone it locally and use the Local path field.
 
 ## Reproducing the measurements
 

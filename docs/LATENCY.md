@@ -62,7 +62,10 @@ was **0.094 s**, about 0.47 % of the 20 s limit.
   with 0 failed replies; see `docs/METHODS.md` and
   `calibration/REAL_LEVELS.md`. Real-model latency on a
   GPU is not measured in this repository; the Colab path is provided without a
-  committed GPU result.
+  committed GPU result. In the UI, the same reader calls start after the
+  candidate pauses typing (900 ms debounce). A matching submit reads the
+  cache, so the model wait moves into typing time; a changed answer runs a
+  new call. Prefetch latency itself is not measured separately.
 
 ## Reproduce
 

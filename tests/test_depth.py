@@ -1,7 +1,9 @@
 """Deeper questions: repository metrics, negation-aware scoring and follow-ups."""
 from __future__ import annotations
 
+import json
 import subprocess
+import sys
 from pathlib import Path
 
 from app.copilot import Interviewer
@@ -12,6 +14,34 @@ from app.engine.scoring import score_answer
 from app.engine.verify import UNVERIFIABLE
 
 ROOT = Path(__file__).resolve().parents[1]
+FAKE = ROOT / "tests" / "fakes" / "model.py"
+
+
+def _use_model(monkeypatch, tmp_path):
+    counter = tmp_path / "calls.txt"
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("INTERVIEW_MODEL_CMD", '"%s" "%s"' % (sys.executable, FAKE))
+    monkeypatch.setenv("INTERVIEW_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("FAKE_COUNTER", str(counter))
+    monkeypatch.setenv("FAKE_LOG_FILE", str(log))
+    monkeypatch.setenv("FAKE_MODE", "words")
+    return counter, log
+
+
+def _call_count(counter: Path) -> int:
+    return len(counter.read_text(encoding="utf-8").splitlines()) if counter.exists() else 0
+
+
+def _start(corpus, candidate: str) -> Interviewer:
+    resume_path = corpus.resume(candidate)
+    jd_path = corpus.job(candidate)
+    repos = [
+        {"name": name, "url": "", "path": str(corpus.repo_path(candidate, name))}
+        for name in corpus.repo_names(candidate)
+    ]
+    interviewer = Interviewer()
+    interviewer.start({"text_path": str(resume_path)}, repos, {"path": str(jd_path)}, [], "copilot")
+    return interviewer
 
 
 def _project(candidate: str, tail: str):
@@ -146,6 +176,53 @@ def test_follow_ups_chain_two_turns_on_weak_answers(corpus, facts_for):
     assert keys[1] == "what_follow"
     assert keys[2] == "what_follow2"
     assert manifest["id"] == candidate
+
+
+def test_the_model_writes_the_second_follow_up(corpus, monkeypatch, tmp_path):
+    _counter, log = _use_model(monkeypatch, tmp_path)
+    interviewer = _start(corpus, "candidate_01")
+    weak = "I do not know anything about it."
+    questions = []
+    for _ in range(3):
+        suggestion = interviewer.suggest()
+        assert suggestion.get("question")
+        questions.append(suggestion["question"])
+        interviewer.asked(suggestion["question"])
+        interviewer.record(weak)
+    requests = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    follow = [item for item in requests if item.get("task") == "follow_up"]
+    assert len(follow) == 2
+    assert follow[0]["question"] == questions[0]
+    assert follow[1]["question"] == questions[1]
+    assert follow[1]["asked"] == [questions[0], questions[1]]
+    assert questions[2] != questions[1]
+    assert "Which file or function" in questions[2]
+    assert [turn.probe_key for turn in interviewer.turns] == ["what", "what_follow", "what_follow2"]
+
+
+def test_prefetch_warms_judge_and_follow_up_without_changing_state(corpus, monkeypatch, tmp_path):
+    counter, _log = _use_model(monkeypatch, tmp_path)
+    interviewer = _start(corpus, "candidate_01")
+    suggestion = interviewer.suggest()
+    interviewer.asked(suggestion["question"])
+    weak = "I do not know anything about it."
+    before = _call_count(counter)
+    result = interviewer.prefetch(weak)
+    assert result == {"prefetched": True, "model_calls": {"judge": True, "follow_up": True}}
+    after_prefetch = _call_count(counter)
+    assert after_prefetch - before == 2
+    assert interviewer.turns == []
+    assert interviewer.model_usage == {}
+    assert interviewer.pending is not None
+
+    turn = interviewer.record(weak)
+    follow = interviewer.suggest()
+    assert turn["assessment"]
+    assert follow["question"] and follow["question"] != suggestion["question"]
+    assert _call_count(counter) == after_prefetch
+    assert len(interviewer.turns) == 1
+    assert interviewer.turns[0].probe_key == "what"
+    assert interviewer.turns[0].judged == "model"
 
 
 def test_start_adds_metrics_and_plan_notes_unverified_claims(facts_for, tmp_path):

@@ -196,6 +196,15 @@ assumes. If a result seems stronger than this list allows, trust this list.
   the deterministic path.
 - Time budget: 10 s per turn and 60 s for `start`, with one retry only for a
   rejected or unusable reply. Timeouts and command failures do not retry.
+- Both follow-ups on a weak answer may be written by the model. The second
+  sees the first follow-up question and falls back to the static follow-up if
+  its reply is rejected or the model fails.
+- The UI may run the same validated reader calls in advance while the
+  candidate types (`/api/session/{id}/prefetch`). A prefetch adds no turn and
+  changes no interview state; it only fills the content cache. If the typed
+  text changes before submit, that model work is unused and the real call
+  runs again. A call for the same content waits for an in-flight prefetch and
+  then reads the cache, so the request is not sent twice.
 - Validation limits the model to restating or structuring the given text. It
   still can produce a weak structure on unusual input; the reader heuristics
   report model use per run so a reviewer can see it.

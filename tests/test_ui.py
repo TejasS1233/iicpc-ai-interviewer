@@ -314,6 +314,35 @@ def test_a_full_interview_flow_saves_a_runnable_report(server):
     assert status == 404
 
 
+def test_prefetch_returns_without_changing_the_session(server, monkeypatch):
+    base, _app = server
+    monkeypatch.delenv("INTERVIEW_MODEL_CMD", raising=False)
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    status, started = _json(
+        base,
+        "/api/session/start",
+        {
+            "resume": {"path": str(SAMPLE / "resume.txt")},
+            "job": {"path": str(SAMPLE / "job_description.md")},
+            "repos": [],
+            "mode": "copilot",
+        },
+    )
+    assert status == 200, started
+    sid = started["id"]
+    status, suggestion = _json(base, "/api/session/%s/suggest" % sid, {})
+    assert status == 200 and suggestion["question"]
+    status, asked = _json(base, "/api/session/%s/asked" % sid, {"question": suggestion["question"]})
+    assert status == 200 and asked["question"] == suggestion["question"]
+    status, body = _json(base, "/api/session/%s/prefetch" % sid, {"answer": "I built the notes tool."})
+    assert status == 200 and body["prefetched"] is False
+    status, detail = _json(base, "/api/session/%s" % sid)
+    assert status == 200
+    assert detail["turns"] == []
+    assert detail["question"] == suggestion["question"]
+
+
 def test_sessions_survive_reload_and_validation_errors_are_clean(server):
     base, _app = server
     if not (SAMPLE / "resume.txt").exists():

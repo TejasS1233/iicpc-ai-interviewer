@@ -45,6 +45,7 @@ import math
 import os
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 
@@ -63,6 +64,17 @@ RETRY_HINT = (
     "\n\nYour previous reply was rejected: %s. "
     "Reply again with one JSON object and nothing else."
 )
+
+# One lock per content key, so an in-flight prefetch and the real call for the
+# same text do not send the same request twice. The waiter reads the cache
+# after the first caller finishes.
+_INFLIGHT: dict[str, threading.Lock] = {}
+_INFLIGHT_GUARD = threading.Lock()
+
+
+def _inflight_lock(key: str) -> threading.Lock:
+    with _INFLIGHT_GUARD:
+        return _INFLIGHT.setdefault(key, threading.Lock())
 
 # The report may not say whether this run filled the cache or read it: that
 # would make two replays of the same interview differ by construction.
@@ -526,32 +538,40 @@ def _run_task(
     if cached is not None:
         return TaskResult(cached, "cached")
 
-    request = {"task": task, "prompt": prompt, **body}
-    deadline = time.monotonic() + _turn_timeout(config)
-    last = ""
-    for attempt in range(MAX_ATTEMPTS):
-        if attempt and deadline - time.monotonic() < MIN_RETRY_SECONDS:
-            break
-        timeout = max(1.0, deadline - time.monotonic())
-        try:
-            payload = _call_json(config, request, timeout)
-        except ModelReplyError as error:
-            last = str(error)
-            request = {"task": task, "prompt": prompt + RETRY_HINT % last, **body}
-            continue
-        except ModelError as error:
-            return TaskResult(None, "deterministic (%s)" % error)
+    with _inflight_lock(key):
+        # A prefetch for the same content may have filled the cache while this
+        # call waited, so check again before spending a model call.
+        cached = _read_task_cache(path, validator)
+        if cached is False:
+            return TaskResult(None, "deterministic (the cached model reply is invalid)")
+        if cached is not None:
+            return TaskResult(cached, "cached")
+        request = {"task": task, "prompt": prompt, **body}
+        deadline = time.monotonic() + _turn_timeout(config)
+        last = ""
+        for attempt in range(MAX_ATTEMPTS):
+            if attempt and deadline - time.monotonic() < MIN_RETRY_SECONDS:
+                break
+            timeout = max(1.0, deadline - time.monotonic())
+            try:
+                payload = _call_json(config, request, timeout)
+            except ModelReplyError as error:
+                last = str(error)
+                request = {"task": task, "prompt": prompt + RETRY_HINT % last, **body}
+                continue
+            except ModelError as error:
+                return TaskResult(None, "deterministic (%s)" % error)
 
-        checked, reason = validator(payload)
-        if checked is None:
-            last = "model reply rejected: %s" % reason
-            request = {"task": task, "prompt": prompt + RETRY_HINT % reason, **body}
-            continue
-        if not _write_task_cache(path, payload):
-            return TaskResult(None, "deterministic (model reply was not cached)")
-        return TaskResult(checked, "fresh")
+            checked, reason = validator(payload)
+            if checked is None:
+                last = "model reply rejected: %s" % reason
+                request = {"task": task, "prompt": prompt + RETRY_HINT % reason, **body}
+                continue
+            if not _write_task_cache(path, payload):
+                return TaskResult(None, "deterministic (model reply was not cached)")
+            return TaskResult(checked, "fresh")
 
-    return TaskResult(None, "deterministic (%s)" % last)
+        return TaskResult(None, "deterministic (%s)" % last)
 
 
 def _read_task_cache(path: str, validator) -> dict | None | bool:

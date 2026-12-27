@@ -618,6 +618,18 @@ class UiApp:
             self._persist_session(session)
             return suggestion
 
+    def prefetch(self, sid: str, payload: dict) -> dict:
+        """Warm the reader cache for a draft answer; change no session state."""
+        session = self._session(sid)
+        answer = str(payload.get("answer") or "")
+        with session["lock"]:
+            if session["status"] == "finished":
+                return {"prefetched": False, "reason": "this interview is finished"}
+            if not session.get("current_question"):
+                return {"prefetched": False, "reason": "no question is awaiting an answer"}
+            interviewer = session["interviewer"]
+        return interviewer.prefetch(answer)
+
     def asked(self, sid: str, payload: dict) -> dict:
         session = self._session(sid)
         question = str(payload.get("question") or "").strip()
@@ -1587,6 +1599,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if action == "record":
                     self._json(app.record(sid, body))
+                    return
+                if action == "prefetch":
+                    self._json(app.prefetch(sid, body))
                     return
                 if action == "notes":
                     self._json(app.preview_notes(sid))

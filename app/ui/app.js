@@ -1158,6 +1158,28 @@
   }
 
   // -------------------------------------------------------------- interview
+  let answerPrefetchTimer = null;
+  function clearAnswerPrefetch() {
+    if (answerPrefetchTimer) { clearTimeout(answerPrefetchTimer); answerPrefetchTimer = null; }
+  }
+  function scheduleAnswerPrefetch() {
+    clearAnswerPrefetch();
+    const session = state.session;
+    if (!session || state.busy || !session.question) return;
+    const model = state.meta && state.meta.model;
+    if (!model || !model.configured) return;
+    const text = (state.draft.answer || '').trim();
+    if (!text) return;
+    const sid = session.id;
+    // Start the reader while the candidate types, so a matching submit reads
+    // the validated cache. A changed answer simply misses the cache.
+    answerPrefetchTimer = setTimeout(() => {
+      answerPrefetchTimer = null;
+      if (!state.session || state.session.id !== sid || state.busy) return;
+      if ((state.draft.answer || '').trim() !== text) return;
+      api(`/api/session/${encodeURIComponent(sid)}/prefetch`, { body: { answer: text } }).catch(() => {});
+    }, 900);
+  }
   function stopTimer() {
     if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
   }
@@ -1179,6 +1201,7 @@
   }
   async function pageInterview(sid, seq) {
     stopTimer();
+    clearAnswerPrefetch();
     let session;
     try {
       session = await api('/api/session/' + encodeURIComponent(sid));
@@ -1357,6 +1380,7 @@
     if (!session || state.busy) return;
     const question = (state.draft.question || (session.suggestion && session.suggestion.question) || '').trim();
     if (!question) { toast('Type a question before asking.', 'warn'); return; }
+    clearAnswerPrefetch();
     state.busy = 'asked';
     renderInterview();
     try {
@@ -1378,6 +1402,7 @@
     const session = state.session;
     if (!session || state.busy) return;
     const answer = state.draft.answer || '';
+    clearAnswerPrefetch();
     state.busy = 'record';
     renderInterview();
     try {
@@ -1432,7 +1457,7 @@
     on('#iv-finish-rail', 'click', interviewFinish);
     on('#iv-finish-inline', 'click', interviewFinish);
     on('#question-input', 'input', (event) => { state.draft.question = event.target.value; });
-    on('#answer-input', 'input', (event) => { state.draft.answer = event.target.value; });
+    on('#answer-input', 'input', (event) => { state.draft.answer = event.target.value; scheduleAnswerPrefetch(); });
     const questionBox = $('#question-input');
     if (questionBox) questionBox.addEventListener('keydown', (event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); interviewAsk(); } });
     const answerBox = $('#answer-input');

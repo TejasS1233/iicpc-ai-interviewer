@@ -158,6 +158,9 @@ if task == "follow_up":
         print(json.dumps({"question": asked[-1], "reason": "Ask again."}))
         sys.exit(0)
     question = "In %s, what actually handles %s, and what breaks without it?" % (anchor, gap)
+    asked = [str(item).lower() for item in (request.get("asked") or [])]
+    if question.lower() in asked:
+        question = "Which file or function in %s shows how you handled %s, and how do you know?" % (anchor, gap)
     print(json.dumps({"question": question, "reason": "The answer did not state %s." % gap}))
     sys.exit(0)
 

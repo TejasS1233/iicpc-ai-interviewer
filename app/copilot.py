@@ -673,6 +673,19 @@ class Interviewer:
             return found
         return self.dynamic_probes.get((project, root_key))
 
+    def _follow_up_result(self, root, turn, asked):
+        """The validated follow-up reader call shared by `suggest` and `prefetch`."""
+        repo = self.facts_by_project.get(root.project)
+        depth = 1 if turn.probe_key.endswith("_follow") else 0
+        return llm.follow_up(
+            question=root.question if depth == 0 else turn.question,
+            answer=turn.answer,
+            missing=turn.missing,
+            rubric=root.rubric,
+            identifiers=sorted(repo.distinctive_identifiers())[:20] if repo is not None else [],
+            asked=asked,
+        )
+
     def _adaptive_probe(self) -> probe_mod.Probe | None:
         """After a weak answer, ask its follow-up, up to two turns deep."""
         if not self.turns:
@@ -690,32 +703,22 @@ class Interviewer:
         if ident in self.follow_used:
             return None
         self.follow_used.add(ident)
-        # The local model may write a follow-up from the gap in this answer.
-        # Its reply is validated, cached and discarded on any doubt; the
-        # static follow-up on the probe is the fallback. A second follow-up
-        # asks for the concrete file, function or commit behind the claim.
-        if depth:
-            # The second follow-up is static: it asks for the concrete file,
-            # function or commit behind the claim and adds no model call.
+        # The local model may write both follow-ups from the gap in the answer.
+        # Each reply is validated, cached and discarded on any doubt; the
+        # static follow-up on the probe is the fallback. The second follow-up
+        # sees the first follow-up question and asks again for what is missing.
+        result = self._follow_up_result(root, last, [turn.question for turn in self.turns])
+        self._note_model("follow_up", result.status)
+        if result.used:
+            question = result.payload["question"]
+            prefix = "Second follow-up" if depth else "Follow-up"
+            reason = "%s: %s" % (prefix, result.payload["reason"])
+        elif depth:
             question = last.follow_up
             reason = "Second follow-up: the previous answer still did not reach the level this question asks for."
         else:
-            repo = self.facts_by_project.get(root.project)
-            result = llm.follow_up(
-                question=root.question,
-                answer=last.answer,
-                missing=last.missing,
-                rubric=root.rubric,
-                identifiers=sorted(repo.distinctive_identifiers())[:20] if repo is not None else [],
-                asked=[turn.question for turn in self.turns],
-            )
-            self._note_model("follow_up", result.status)
-            if result.used:
-                question = result.payload["question"]
-                reason = "Follow-up: %s" % result.payload["reason"]
-            else:
-                question = last.follow_up
-                reason = "Follow-up: the previous answer did not reach the level this question asks for."
+            question = last.follow_up
+            reason = "Follow-up: the previous answer did not reach the level this question asks for."
         key = root.key + ("_follow" if depth == 0 else "_follow2")
         next_static = None
         if depth == 0:
@@ -739,6 +742,41 @@ class Interviewer:
         )
         self.dynamic_probes[(root.project, key)] = follow_probe
         return follow_probe
+
+    def prefetch(self, answer) -> dict:
+        """Warm the reader cache for a likely answer without changing state.
+
+        The UI calls this while the candidate types. It runs the same validated
+        reader calls as `record` and (if the answer would stay below the probe
+        level) `suggest`, but it adds no turn, no model-use count and no planner
+        change. A later `record` or `suggest` with the same text reads the
+        cache. If the typed text changes before submit, the model work is
+        unused.
+        """
+        answer_text = str(answer or "")
+        probe = self.pending or self.last_suggested
+        if not answer_text.strip():
+            return {"prefetched": False, "reason": "empty answer"}
+        if probe is None:
+            return {"prefetched": False, "reason": "no pending question"}
+        turns = list(self.turns)
+        repo = self.facts_by_project.get(probe.project)
+        result, _reader_status = self._judge_answer(probe, answer_text)
+        if result.status.startswith("disabled"):
+            return {"prefetched": False, "reason": "no model configured"}
+        stated = result.payload["stated"] if result.used else None
+        turn = scoring.assess(
+            probe, answer_text, repo, probe.question, len(turns) + 1, stated=stated
+        )
+        calls = {"judge": result.used, "follow_up": False}
+        if not probe.key.endswith("_follow2") and turn.level is None and turn.follow_up:
+            root = self._root_probe(probe.project, probe.key)
+            depth = 1 if probe.key.endswith("_follow") else 0
+            if root is not None and (root.project, root.key, depth) not in self.follow_used:
+                asked = [item.question for item in turns] + [probe.question]
+                follow = self._follow_up_result(root, turn, asked)
+                calls["follow_up"] = follow.used
+        return {"prefetched": True, "model_calls": calls}
 
     # ------------------------------------------------------------------ asked
     def asked(self, question):
@@ -794,28 +832,13 @@ class Interviewer:
         )
 
     # ----------------------------------------------------------------- record
-    def record(self, candidate_answer):
-        number = len(self.turns) + 1
-        probe = self.pending or self.last_suggested
-        if probe is None:
-            probe = probe_mod.Probe(
-                key="unknown",
-                area="understanding",
-                level=2,
-                project=self.contexts[0].project.name if self.contexts else "",
-                question="",
-                reason="",
-                evidence=(),
-                rubric=(),
-            )
-        repo = self.facts_by_project.get(probe.project)
-        answer_text = candidate_answer or ""
+    def _judge_answer(self, probe, answer_text):
+        """Run the answer reader for one probe and text (shared with prefetch)."""
         # The local model may read which rubric concepts the answer states in
         # its own words. Each concept needs a quote from the answer; any bad
         # reply is discarded and the keyword matcher below is used instead.
         # With the grounded reader enabled, the model may only select option
         # ids, and a fitted conformal gate can abstain back to the keyword path.
-        reader_status = None
         if _flag("INTERVIEW_GROUNDED_READER"):
             gate = conformal.load_gate()
             level_calibration = conformal.load_level_calibration()
@@ -834,10 +857,28 @@ class Interviewer:
                 level_calibration=level_calibration,
                 level_spec=level_spec,
             )
-            self.grounded_statuses.append(result.status)
-            reader_status = result.status
-        else:
-            result = llm.judge_answer(probe.question, answer_text, probe.rubric)
+            return result, result.status
+        return llm.judge_answer(probe.question, answer_text, probe.rubric), None
+
+    def record(self, candidate_answer):
+        number = len(self.turns) + 1
+        probe = self.pending or self.last_suggested
+        if probe is None:
+            probe = probe_mod.Probe(
+                key="unknown",
+                area="understanding",
+                level=2,
+                project=self.contexts[0].project.name if self.contexts else "",
+                question="",
+                reason="",
+                evidence=(),
+                rubric=(),
+            )
+        repo = self.facts_by_project.get(probe.project)
+        answer_text = candidate_answer or ""
+        result, reader_status = self._judge_answer(probe, answer_text)
+        if reader_status is not None:
+            self.grounded_statuses.append(reader_status)
         self._note_model("judge_answer", result.status)
         stated = result.payload["stated"] if result.used else None
         turn = scoring.assess(probe, answer_text, repo, probe.question, number, stated=stated)

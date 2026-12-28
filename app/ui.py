@@ -2,7 +2,8 @@
 
     .venv\\Scripts\\python.exe -m app.cli ui --port 8770
 
-The server binds 127.0.0.1 only, serves one offline page from `app/ui/` and
+The server binds 127.0.0.1 only, serves the offline React build from
+`frontend/dist/` (with the old `app/ui/` page as a fallback) and
 forwards every action to the same `copilot.Interviewer` engine the harness and
 the CLI use. It adds no scoring logic: the brief, the questions, the assessment,
 the notes and the report all come from the engine.
@@ -46,6 +47,7 @@ from app.ingest.split import NeedsPageRange
 
 ROOT = viewer.ROOT
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+FRONTEND_DIR = os.path.join(ROOT, "frontend", "dist")
 STARTER_RUNS = os.path.join(ROOT, "starter-kit", "runs")
 MAX_BODY_BYTES = 40 * 1024 * 1024
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -63,6 +65,14 @@ STATIC_FILES = {
     "app.js": "text/javascript; charset=utf-8",
     "styles.css": "text/css; charset=utf-8",
     "favicon.svg": "image/svg+xml",
+}
+FRONTEND_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".json": "application/json; charset=utf-8",
 }
 RUN_FILES = {
     "brief.json",
@@ -125,6 +135,33 @@ def _read_text(path: str, limit: int = 60000) -> str:
             return handle.read(limit)
     except OSError:
         return ""
+
+
+def _read_git_blob(root: str, rel_path: str, ref: str = "", limit: int = 60000) -> str | None:
+    """Read a file from a bare git repository at the recorded commit (or HEAD)."""
+    if not os.path.isfile(os.path.join(root, "HEAD")) or not os.path.isdir(os.path.join(root, "objects")):
+        return None
+    posix = rel_path.replace("\\", "/").lstrip("/")
+    if not posix or "\x00" in posix or posix.startswith("-"):
+        return None
+    parts = posix.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    safe_ref = ref.strip() if isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{7,40}", ref.strip()) else "HEAD"
+    try:
+        done = subprocess.run(
+            ["git", "-c", "safe.directory=*", "-C", root, "show", "%s:%s" % (safe_ref, posix)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout[:limit]
 
 
 def _slugify(text: str) -> str:
@@ -1307,9 +1344,17 @@ class UiApp:
             target = _inside(root, path)
             if target is None:
                 return {"error": "That path is outside the repository."}
-            if not os.path.isfile(target):
-                return {"error": "No such file in the checked-out repository: %s/%s" % (repo, path)}
-            lines = _read_text(target, MAX_FILE_BYTES).splitlines()
+            if os.path.isfile(target):
+                raw_text = _read_text(target, MAX_FILE_BYTES)
+            else:
+                sources = meta.get("sources") if isinstance(meta, dict) else None
+                entry = sources.get(repo) if isinstance(sources, dict) else None
+                ref = entry.get("commit", "") if isinstance(entry, dict) else ""
+                git_text = _read_git_blob(root, path, ref, MAX_FILE_BYTES)
+                if git_text is None:
+                    return {"error": "No such file in the checked-out repository: %s/%s" % (repo, path)}
+                raw_text = git_text
+            lines = raw_text.splitlines()
             start = max(1, start)
             end = min(max(start, end), len(lines))
             return {
@@ -1551,6 +1596,22 @@ class Handler(BaseHTTPRequestHandler):
         extra = {"Content-Security-Policy": CSP} if name == "index.html" else None
         self._send(body, STATIC_FILES[name], 200, extra)
 
+    def _frontend(self, rel_path: str) -> bool:
+        """Serve one file from the built React app; False when it is missing."""
+        target = _inside(FRONTEND_DIR, rel_path)
+        if target is None or not os.path.isfile(target):
+            return False
+        kind = FRONTEND_TYPES.get(os.path.splitext(target)[1].lower())
+        if kind is None:
+            return False
+        try:
+            with open(target, "rb") as handle:
+                body = handle.read()
+        except OSError:
+            return False
+        extra = {"Content-Security-Policy": CSP} if rel_path.endswith(".html") else None
+        self._send(body, kind, 200, extra)
+        return True
     # ------------------------------------------------------------------- GET
     def do_GET(self) -> None:  # noqa: N802 - name fixed by the base class
         if not self._local_ok():
@@ -1564,9 +1625,16 @@ class Handler(BaseHTTPRequestHandler):
             if app is None:
                 raise UiError("the UI app is not attached", 500)
             if path in ("/", "/index.html"):
-                self._static("index.html")
+                if not self._frontend("index.html"):
+                    self._static("index.html")
                 return
-            if path == "/favicon.ico":
+            if path.startswith("/assets/"):
+                if not self._frontend(path[len("/") :]):
+                    raise UiError("not found", 404)
+                return
+            if path in ("/favicon.ico", "/favicon.svg"):
+                if self._frontend("favicon.svg"):
+                    return
                 if os.path.isfile(os.path.join(STATIC_DIR, "favicon.svg")):
                     self._static("favicon.svg")
                 else:

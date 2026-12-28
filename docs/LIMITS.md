@@ -152,18 +152,19 @@ assumes. If a result seems stronger than this list allows, trust this list.
   unmatched experiences, then credential/item probes. A full project script is
   never shortened for them. For non-code roles every project and experience
   stays a first-class context.
-- Stored role questions: each role config stores general questions with their
-  own rubric and follow-up. Up to three enter the 10-question script after the
-  project what, how and ownership probes, an unconfirmed primary claim probe
-  and, with one project, the first resume-only project or experience probe.
-  They carry no code or commit evidence and are scored from their stored
-  rubric. A stored role question needs at least two rubric points for any credit,
-  because with no code anchor one fluent keyword is not enough. Their turns use the role title as the project label and are
-  excluded from project decision inputs and project notes, so they can raise a
-  skill level or a job-fit entry but cannot verify a claim or change a project
-  verdict. A level-3 role answer does not create a repository-verified note.
-  The questions are generic role knowledge, not questions about the
-  candidate's code.
+- Job-description questions: the role configs store no interview questions.
+  Instead, up to three questions are built from the job description's
+  requirement lines. They enter the 10-question script after the project
+  ownership probes, and the planner never asks the same requirement key twice.
+  Each cites the requirement quote, uses `Job description` as the project label,
+  and is scored from the requirement rubric. A job-description question needs at
+  least two rubric points for any credit, because with no code anchor one
+  fluent keyword is not enough. These turns are excluded from project decision
+  inputs and project notes, so they can raise a skill level or a job-fit entry
+  but cannot verify a claim or change a project verdict. A level-3
+  job-description answer does not create a repository-verified note. Education,
+  degree and other credential requirement lines do not become interview
+  questions.
 - Repository matching uses the project name, repository URL, contact links in
   the resume header (only when the name tokens overlap) and a monorepo `scope`
   leaf (exact leaf score 85, token score 65). Two supplied repositories that
@@ -236,7 +237,7 @@ assumes. If a result seems stronger than this list allows, trust this list.
 
 ### Local web UI
 
-- The UI (`app/cli.py ui`, files in `app/ui/` and `app/ui.py`) binds
+- The UI (`app/cli.py ui`, files in `frontend/` and `app/ui.py`) binds
   `127.0.0.1` only and has no login. It is a single-user local tool. Refuses
   non-loopback `Host` and `Origin`, non-JSON POST bodies and oversized bodies.
 - An open session is saved after every step to `ui-runs/sessions/<id>.json`.

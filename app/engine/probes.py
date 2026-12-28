@@ -10,11 +10,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from ..ingest.roles import RoleConfig, RoleSet
+from ..ingest.roles import RoleConfig
 from . import metrics as metrics_mod
 from .repo import CodeFile, RepoFacts
 from .resume import Requirement, ResumeProject
-from .util import content_terms, normalize_ws, tokens, unique
+from .util import content_terms, normalize_ws, stem, tokens, unique
 from .verify import UNVERIFIABLE, code_evidence, commit_evidence, declared_dependencies
 
 MECHANISM = ("step", "loop", "call", "function", "update", "check", "read", "write", "return", "store", "send", "parse")
@@ -101,11 +101,29 @@ def _block(repo: RepoFacts, path: str, start: int = 1, end: int = 3) -> dict:
     return code_evidence(repo, path, start, end)
 
 
-def _ident_frequency(file: CodeFile) -> list[tuple[int, str]]:
-    """Distinctive identifiers in a file, most frequent first, then alphabetical."""
+def _symbol_block(repo: RepoFacts, path: str, max_lines: int = 6) -> dict:
+    """Anchor evidence to a real symbol definition span instead of blind lines 1..3."""
+    item = repo.file(path)
+    if item is None or not item.lines:
+        return _block(repo, path, 1, 1)
+    primary = repo.code_index().primary_symbol(path)
+    if primary is not None and 1 <= primary.line <= len(item.lines):
+        end = primary.end_line if primary.end_line >= primary.line else primary.line
+        end = min(len(item.lines), primary.line + max_lines - 1, max(primary.line, end))
+        return _block(repo, path, primary.line, end)
+    return _block(repo, path, 1, min(3, len(item.lines)))
+
+
+def _ident_frequency(file: CodeFile, repo: RepoFacts | None = None) -> list[tuple[int, str]]:
+    """Distinctive identifiers from parsed code (comments/strings excluded when indexed)."""
     counts: dict[str, int] = {}
-    for match in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", file.text):
-        counts[match] = counts.get(match, 0) + 1
+    if repo is not None:
+        indexed = repo.code_index().file_identifiers.get(file.path)
+        if indexed:
+            counts = dict(indexed)
+    if not counts:
+        for match in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", file.text):
+            counts[match] = counts.get(match, 0) + 1
     from .repo import COMMON_IDENTIFIERS
 
     ranked = [
@@ -117,9 +135,16 @@ def _ident_frequency(file: CodeFile) -> list[tuple[int, str]]:
     return ranked
 
 
-def _identifier_groups(file: CodeFile, limit: int = 4) -> tuple[tuple[str, ...], ...]:
-    names = unique(name for _count, name in _ident_frequency(file))
-    return tuple((name,) for name in names[:limit])
+def _identifier_groups(file: CodeFile, limit: int = 4, repo: RepoFacts | None = None) -> tuple[tuple[str, ...], ...]:
+    names = unique(name for _count, name in _ident_frequency(file, repo=repo))
+    groups: list[tuple[str, ...]] = []
+    for name in names[:limit]:
+        stemmed = stem(name.lower())
+        if stemmed != name.lower() and len(stemmed) >= 4:
+            groups.append((name, stemmed))
+        else:
+            groups.append((name,))
+    return tuple(groups)
 
 
 def _frequent_terms(text: str, limit: int) -> list[str]:
@@ -153,7 +178,11 @@ def _language_group(language: str) -> tuple[str, ...]:
     return _LANGUAGE_ALIASES.get(language.lower(), (language.lower(),))
 
 
-_NON_PRODUCT_PATHS = re.compile(r"(?:^|/)(?:demo|demos|example|examples|sample|samples|bench|benchmark|fixture|fixtures)(?:/|\.|$)|(?:^|/)(?:demo|example|sample)[\w.-]*\.\w+$", re.IGNORECASE)
+_NON_PRODUCT_PATHS = re.compile(
+    r"(?:^|/)(?:demo|demos|example|examples|sample|samples|bench|benchmark|fixture|fixtures|exception|exceptions)(?:/|\.|$)"
+    r"|(?:^|/)(?:demo|example|sample|exception)[\w.-]*\.\w+$",
+    re.IGNORECASE,
+)
 
 
 def _is_product_file(path: str) -> bool:
@@ -197,44 +226,49 @@ def _topic(repo: RepoFacts) -> tuple[str, re.Pattern[str], str, tuple[str, int, 
     return best if best_score >= 3 else None
 
 
-def _literal(repo: RepoFacts) -> tuple[str, int, str] | None:
-    """A named numeric constant worth asking about, with its file and line.
+def _literal(repo: RepoFacts) -> tuple[str, int, str, str] | None:
+    """A genuine module- or class-scoped numeric constant worth asking about.
 
-    Prefers a constant that the author bothered to explain: a config-like file,
-    a nearby "why" comment, or a ratio. That is where a trade-off question has
-    a real answer in the code itself.
+    Reads structured constants from ``repo.code_index()`` instead of regexing
+    raw lines, so local throwaway expressions (such as ``a = 1 / 0`` inside
+    ``if __name__ == '__main__':``) can never become design trade-off probes.
+    Requires a real design signal (config-like path, tuning name, ratio, or
+    nearby rationale comment); otherwise returns ``None``.
     """
-    assignment = re.compile(
-        r"^\s*(?:export\s+)?(?:const|let|var|final|static)?\s*([A-Z][A-Z0-9_]{1,}|[a-z]\w*)\s*[=:]\s*(\d+(?:\.\d+)?(?:\s*/\s*\d+)?)\s*;?\s*(?://.*)?$"
-    )
     candidates = []
-    for item in repo.source_files:
-        if item.kind != "source" or not _is_product_file(item.path):
+    for const in repo.code_index().constants:
+        if not _is_product_file(const.path):
             continue
-        config_like = bool(re.search(r"config|constant|setting|tuning|params", item.path, re.IGNORECASE))
-        for number, line in enumerate(item.lines, 1):
-            match = assignment.match(line)
-            if match is None:
-                continue
-            name, value = match.group(1), normalize_ws(match.group(2))
-            if not value or len(value) > 10 or value in {"0", "0.0"}:
-                continue
-            context = " ".join(item.lines[max(0, number - 4) : number + 7]).lower()
-            explained = bool(re.search(r"\bwhy\b|\bbecause\b|\bso that\b|\btune|\btrade|\botherwise\b|\bworst case\b", context))
-            tuning = bool(re.search(r"^(?:MAX|MIN|STEP|TICK|RATE|SPEED|TIMEOUT|LIMIT|RETRY|CAP|SIZE|THRESHOLD)", name))
-            score = 0
-            score += 3 if config_like else 0
-            score += 2 if explained else 0
-            score += 3 if "/" in value else 0
-            score += 2 if tuning else 0
-            score += 1 if name.isupper() else 0
-            score += 1 if len(item.lines) < 400 else 0
-            candidates.append((-score, item.path, number, value))
+        item = repo.file(const.path)
+        if item is None or item.kind != "source":
+            continue
+        config_like = bool(re.search(r"config|constant|setting|tuning|params", const.path, re.IGNORECASE))
+        context = " ".join(item.lines[max(0, const.line - 4) : const.line + 4]).lower()
+        explained = const.has_comment or bool(
+            re.search(r"\bwhy\b|\bbecause\b|\bso that\b|\btune|\btrade|\botherwise\b|\bworst case\b", context)
+        )
+        tuning = bool(
+            re.search(
+                r"^(?:MAX|MIN|STEP|TICK|RATE|SPEED|TIMEOUT|LIMIT|RETRY|CAP|SIZE|THRESHOLD|BATCH|WINDOW|TTL|PORT|POOL|BUFFER)",
+                const.name,
+                re.IGNORECASE,
+            )
+        )
+        score = 0
+        score += 3 if config_like else 0
+        score += 2 if explained else 0
+        score += 2 if const.is_ratio else 0
+        score += 2 if tuning else 0
+        score += 1 if const.name.isupper() else 0
+        score += 1 if const.scope == "module" else 0
+        if score < 2:
+            continue
+        candidates.append((-score, const.path, const.line, const.value, const.name))
     if not candidates:
         return None
     candidates.sort()
-    _score, path, number, value = candidates[0]
-    return path, number, value
+    _score, path, number, value, name = candidates[0]
+    return path, number, value, name
 
 
 def build_probes(
@@ -292,8 +326,8 @@ def build_probes(
                 project=project.name,
                 question="Walk me through what happens inside %s, from the input it receives to the output it produces." % core.path,
                 reason="Level 2 of the skill scale: explain how the cited file works. It is the largest claim-relevant source file.",
-                evidence=(_block(repo, core.path, 1, min(3, len(core.lines))),),
-                rubric=(*_identifier_groups(core), MECHANISM),
+                evidence=(_symbol_block(repo, core.path),),
+                rubric=(*_identifier_groups(core, repo=repo), MECHANISM),
                 follow_up="Which function in that file is called first, and which one decides the result?",
                 tags=("how",),
             )
@@ -303,7 +337,9 @@ def build_probes(
     if core is not None:
         literal = _literal(repo)
         if literal is not None:
-            literal_path, number, value = literal
+            literal_path, number, value, const_name = literal
+            literal_file = repo.file(literal_path) or core
+            literal_groups = ((const_name,), *_identifier_groups(literal_file, 2, repo=repo))
             probes.append(
                 Probe(
                     key="why_literal",
@@ -314,7 +350,7 @@ def build_probes(
                     % (literal_path, number, value),
                     reason="Level 3 of the skill scale: a trade-off with a concrete alternative. The value is cited from the code.",
                     evidence=(_block(repo, literal_path, number, number),),
-                    rubric=(*_identifier_groups(core, 3), REASONING),
+                    rubric=(*literal_groups, REASONING),
                     follow_up="What would you need to measure to know that value is right?",
                     tags=("why", "literal"),
                 )
@@ -322,6 +358,7 @@ def build_probes(
         topic = _topic(repo)
         if topic is not None:
             tag, _pattern, phrase, (path, start, end) = topic
+            topic_file = repo.file(path) or core
             probes.append(
                 Probe(
                     key="why_topic_%s" % tag,
@@ -332,7 +369,7 @@ def build_probes(
                     % (project.name, phrase),
                     reason="Level 3 of the skill scale: the design decision behind a concrete part of the code.",
                     evidence=(_block(repo, path, start, end),),
-                    rubric=(*_identifier_groups(core, 3), REASONING),
+                    rubric=(*_identifier_groups(topic_file, 3, repo=repo), REASONING),
                     follow_up="What is the weakest part of that design today?",
                     tags=("why", "topic", tag),
                 )
@@ -349,8 +386,8 @@ def build_probes(
                 project=project.name,
                 question="Suppose %s. What breaks first in %s, and what would you change?" % (constraint, project.name),
                 reason="Level 4 of the skill scale: extend the project under a constraint it was not built for.",
-                evidence=(_block(repo, core.path, 1, min(3, len(core.lines))),),
-                rubric=(*_identifier_groups(core, 3), SCALING),
+                evidence=(_symbol_block(repo, core.path),),
+                rubric=(*_identifier_groups(core, 3, repo=repo), SCALING),
                 follow_up="Which change would you make first, and how would you know it helped?",
                 tags=("adapt",),
             )
@@ -449,30 +486,6 @@ def build_probes(
             probes.append(numeric)
 
     return probes
-
-
-def build_role_probes(role: RoleSet | RoleConfig) -> list[Probe]:
-    """Stored role questions that do not depend on a repository project.
-
-    Each probe is labelled with the role title, not a project name, so the
-    project verdicts and project notes never read these turns as project
-    evidence. The rubric comes straight from the role config.
-    """
-    return [
-        Probe(
-            key="general_" + item.key,
-            area=item.area,
-            level=item.level,
-            project=role.title,
-            question=item.question,
-            reason=item.reason,
-            evidence=(),
-            rubric=item.rubric,
-            follow_up=item.follow_up,
-            tags=("general", "role", role.id, item.area),
-        )
-        for item in role.general_questions
-    ]
 
 
 def _metric_probes(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> list[Probe]:
@@ -968,6 +981,53 @@ def _requirement_rubric(requirement: Requirement, role: RoleConfig | None) -> tu
     return tuple(groups[:8])
 
 
+def build_jd_probes(
+    requirements: list[Requirement],
+    role: RoleConfig | None = None,
+) -> list[Probe]:
+    """One question per job-description requirement, with no repository anchor.
+
+    These replace stored per-role questions: the job description is the
+    company's own definition of the role, so the questions follow its
+    requirement lines. Each probe uses ``jd_<index>`` so the planner can skip a
+    requirement already asked as a repository job-fit probe. They cite the
+    requirement quote as evidence, use `Job description` as the project label
+    and stay out of project verdicts and project notes.
+    """
+    probes: list[Probe] = []
+    for index, requirement in enumerate(requirements):
+        text = normalize_ws(requirement.text)
+        if not text or _NON_CODE_REQUIREMENT.match(text):
+            continue
+        phrase = _requirement_phrase(text)
+        if not phrase:
+            continue
+        rubric = _requirement_rubric(requirement, role)
+        if not rubric:
+            continue
+        probes.append(
+            Probe(
+                key="jd_%d" % index,
+                area="job_fit",
+                level=2,
+                project="Job description",
+                question=(
+                    "The job asks for %s. Describe a project or task where you did that, and what your own part was."
+                    % phrase
+                ),
+                reason=(
+                    "Job fit: this question comes directly from the job description, so it matches this "
+                    "company's definition of the role."
+                ),
+                evidence=({"type": "job_description", "quote": requirement.quote},),
+                rubric=rubric,
+                follow_up="What is one concrete detail from your own work that proves that?",
+                tags=("jd", "job_fit"),
+            )
+        )
+    return probes
+
+
 def _claim_evidence(project: ResumeProject, limit: int = 2) -> tuple[dict, ...]:
     out: list[dict] = []
     for claim in project.claims[:limit]:
@@ -1256,13 +1316,20 @@ def _claim_follow_up(key: str, project: ResumeProject) -> str:
 
 
 def _commits_by(repo: RepoFacts, name: str):
-    wanted = {token for token in tokens(name.replace(".", " ")) if len(token) > 2}
-    found = []
-    for commit in repo.commits:
-        have = {token for token in tokens(commit.author.replace(".", " ")) if len(token) > 2}
-        if wanted & have or commit.author.lower() == name.lower():
-            found.append(commit)
-    return found
+    from .identity import extract_owner_handle
+
+    identities = repo.identity_map()
+    repo_owner = extract_owner_handle(repo.origin_url)
+    return [
+        commit
+        for commit in repo.commits
+        if identities.commit_matches(
+            commit,
+            name,
+            handles=repo.candidate_handles,
+            repo_owner=repo_owner,
+        )
+    ]
 
 
 def _constraint(repo: RepoFacts, role: RoleConfig | None = None, terms: set[str] | None = None) -> str:
@@ -1306,15 +1373,30 @@ def _requirement_phrase(text: str) -> str:
     return " ".join(words).rstrip(".,;:")
 
 
+_NON_CODE_REQUIREMENT = re.compile(
+    r"^\s*(?:education|degree|academic|qualification|certification|prior\s+(?:ai/)?(?:software\s+)?internship|years?\s+of\s+experience|work\s+authorization|location|visa)\b",
+    re.IGNORECASE,
+)
+
+
+def _anchor_in_text(anchor: str, lowered_text: str) -> bool:
+    if len(anchor) <= 3:
+        return re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(anchor), lowered_text) is not None
+    return anchor in lowered_text
+
+
 def _requirement_match(repo: RepoFacts, requirement: Requirement, role: RoleConfig | None = None) -> tuple[str, int, int] | None:
     """The source file that best evidences a requirement, if any does.
 
     The anchors are the requirement's content terms minus job-description
     boilerplate, plus the role ontology's surface forms for any concept the
     requirement names. A match needs at least two anchors in the *same* source
-    file: scattered incidental words across a repository are not evidence that
-    the requirement was met.
+    file (with word-boundary checks for short anchors so "it"/"ai"/"sc" do not
+    match substrings inside unrelated words). Non-code requirements such as
+    degrees or prior internships never match source files.
     """
+    if _NON_CODE_REQUIREMENT.match(requirement.text):
+        return None
     direct = content_terms(requirement.text) - REQUIREMENT_WORDS
     expanded: set[str] = set()
     if role is not None:
@@ -1323,23 +1405,36 @@ def _requirement_match(repo: RepoFacts, requirement: Requirement, role: RoleConf
     anchors = direct | expanded
     if len(anchors) < 2:
         return None
+    lang_names = {lang.lower() for lang, _count in repo.languages()}
+    manifest_deps = {dep.lower() for dep in declared_dependencies(repo)}
     best: tuple[int, str, int] | None = None
     for item in repo.source_files:
         if item.kind != "source":
             continue
         lowered = item.text.lower()
-        present = {anchor for anchor in anchors if anchor in lowered}
+        present = {anchor for anchor in anchors if _anchor_in_text(anchor, lowered)}
+        # A file's own language counts when the requirement names it directly
+        # (e.g. a Python FastAPI service satisfies "Python" without writing the
+        # word "python" inside a .py file).
+        if item.language and item.language.lower() in direct and item.language.lower() in lang_names:
+            present.add(item.language.lower())
+        # Declared manifest dependencies count only when already referenced or
+        # co-occurring with at least one real code anchor in this file.
+        if present:
+            for dep in manifest_deps:
+                if dep in direct and dep not in present and _anchor_in_text(dep, lowered):
+                    present.add(dep)
         if len(present) < 2:
             continue
         if not _match_is_strong(present, direct, anchors):
             continue
         first_line = 0
         for number, line in enumerate(item.lines, 1):
-            if any(anchor in line.lower() for anchor in present):
+            if any(_anchor_in_text(anchor, line.lower()) for anchor in present):
                 first_line = number
                 break
         if not first_line:
-            continue
+            first_line = 1
         candidate = (len(present), item.path, first_line)
         if best is None or (-candidate[0], candidate[1], candidate[2]) < (-best[0], best[1], best[2]):
             best = candidate

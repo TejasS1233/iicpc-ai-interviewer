@@ -12,6 +12,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from ..ingest.lexicon import form_search
+from .identity import IdentityMap, extract_owner_handle, parse_co_authors, resolve_identities
 from .util import normalize_ws, tokens, unique
 
 MAX_FILE_BYTES = 512 * 1024
@@ -152,6 +153,9 @@ class Commit:
     files: tuple[str, ...] = ()
     added: int = 0
     deleted: int = 0
+    committer: str = ""
+    committer_email: str = ""
+    co_authors: tuple[tuple[str, str], ...] = ()
 
     @property
     def size(self) -> int:
@@ -178,10 +182,13 @@ class RepoFacts:
     commits: list[Commit] = field(default_factory=list)
     tags: tuple[str, ...] = ()
     files: list[CodeFile] = field(default_factory=list)
+    origin_url: str = ""
+    candidate_handles: tuple[str, ...] = ()
     _by_path: dict[str, CodeFile] = field(default_factory=dict)
     _source_terms: set[str] = field(default_factory=set)
     _identifiers: set[str] = field(default_factory=set)
     _index: object | None = None
+    _identity_map: IdentityMap | None = None
 
     # ---------------------------------------------------------------- reading
     @classmethod
@@ -193,10 +200,19 @@ class RepoFacts:
         scope: str | None = None,
         max_commits: int = MAX_COMMITS,
         max_files: int = MAX_FILES,
+        origin_url: str = "",
+        candidate_handles: tuple[str, ...] = (),
     ) -> "RepoFacts":
         branch = resolve_branch(path, branch)
         scope = _clean_scope(scope)
-        facts = cls(name=name, path=path, branch=branch, scope=scope)
+        facts = cls(
+            name=name,
+            path=path,
+            branch=branch,
+            scope=scope,
+            origin_url=origin_url or "",
+            candidate_handles=tuple(candidate_handles or ()),
+        )
         facts.head = text_of(git(path, "rev-parse", "%s^{commit}" % branch)).strip()
         facts.commits, commit_cut = _read_commits(path, branch, scope, max_commits)
         facts.tags = _read_tags(path)
@@ -351,25 +367,58 @@ class RepoFacts:
     def commit_count(self) -> int:
         return len(self.commits)
 
+    def identity_map(self) -> IdentityMap:
+        """Canonical author identities resolved across email, handles, and co-authors."""
+        if self._identity_map is None:
+            self._identity_map = resolve_identities(self.commits)
+        return self._identity_map
+
     def author_counts(self) -> list[tuple[str, int]]:
-        counts: dict[str, int] = {}
-        for commit in self.commits:
-            counts[commit.author] = counts.get(commit.author, 0) + 1
-        return sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
+        """Canonical human author commit counts (bots excluded, co-authors included)."""
+        return self.identity_map().author_counts(include_bots=False)
 
     def author_share(self, name: str) -> float:
-        """Fraction of commits whose author matches `name` on surname or full name."""
+        """Fraction of human-authored commits belonging to `name` (canonical identity)."""
         if not self.commits:
             return 0.0
-        wanted = {token for token in tokens(name.replace(".", " ")) if len(token) > 2}
-        if not wanted:
+        identities = self.identity_map()
+        total = identities.human_commit_total()
+        if total <= 0:
             return 0.0
-        mine = 0
+        repo_owner = extract_owner_handle(self.origin_url)
+        mine = sum(
+            1
+            for commit in self.commits
+            if identities.commit_matches(
+                commit,
+                name,
+                handles=self.candidate_handles,
+                repo_owner=repo_owner,
+            )
+        )
+        return mine / total
+
+    def committer_summary(self) -> dict:
+        """Committer provenance summary (never folded into author counts)."""
+        total = len(self.commits)
+        if not total:
+            return {"commits": 0, "github_web_or_merge": 0, "third_party_committer": 0}
+        github_committed = 0
+        third_party = 0
         for commit in self.commits:
-            have = {token for token in tokens(commit.author.replace(".", " ")) if len(token) > 2}
-            if wanted & have or commit.author.lower() == name.lower():
-                mine += 1
-        return mine / len(self.commits)
+            c_email = (commit.committer_email or "").strip().lower()
+            c_name = (commit.committer or "").strip().lower()
+            if not c_email and not c_name:
+                continue
+            if c_email == "noreply@github.com" or c_name == "github":
+                github_committed += 1
+            elif c_email and (commit.email or "").strip().lower() and c_email != commit.email.strip().lower():
+                third_party += 1
+        return {
+            "commits": total,
+            "github_web_or_merge": github_committed,
+            "third_party_committer": third_party,
+        }
 
     def largest_commit(self) -> Commit | None:
         ranked = sorted(self.commits, key=lambda commit: (-commit.size, commit.sha))
@@ -389,11 +438,16 @@ class RepoFacts:
         return self.commits[0] if self.commits else None
 
     def files_touched_by(self, author: str) -> set[str]:
-        wanted = {token for token in tokens(author.replace(".", " ")) if len(token) > 2}
+        identities = self.identity_map()
+        repo_owner = extract_owner_handle(self.origin_url)
         found: set[str] = set()
         for commit in self.commits:
-            have = {token for token in tokens(commit.author.replace(".", " ")) if len(token) > 2}
-            if wanted & have or commit.author.lower() == author.lower():
+            if identities.commit_matches(
+                commit,
+                author,
+                handles=self.candidate_handles,
+                repo_owner=repo_owner,
+            ):
                 found.update(commit.files)
         return found
 
@@ -477,12 +531,12 @@ def _read_commits(
             "log",
             "-n",
             str(limit + 1),
-            "--format=%H%x1f%an%x1f%ae%x1f%ad%x1f%s",
+            "--format=%x1e%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%ad%x1f%s%x1f%b",
             "--date=short",
             branch,
         )
     )
-    records = [line for line in raw.split("\n") if line.strip()]
+    records = [chunk for chunk in raw.split("\x1e") if chunk.strip()]
     truncated = len(records) > limit
     records = records[:limit]
     stats: dict[str, tuple[tuple[str, ...], int, int]] = {}
@@ -515,11 +569,13 @@ def _read_commits(
     if current:
         stats[current] = (tuple(files), added, deleted)
     commits: list[Commit] = []
-    for line in records:
-        parts = line.split("\x1f")
-        if len(parts) != 5:
+    for record in records:
+        parts = record.split("\x1f", 7)
+        if len(parts) < 7:
             continue
-        sha, author, email, date, subject = parts
+        sha, author, email, committer, committer_email, date, subject = parts[:7]
+        body = parts[7] if len(parts) >= 8 else ""
+        sha = sha.strip()
         touched, plus, minus = stats.get(sha, ((), 0, 0))
         commits.append(
             Commit(
@@ -531,6 +587,9 @@ def _read_commits(
                 files=tuple(sorted(touched)),
                 added=plus,
                 deleted=minus,
+                committer=committer,
+                committer_email=committer_email,
+                co_authors=parse_co_authors(body),
             )
         )
     commits.sort(key=lambda commit: (tuple(-part for part in _date_key(commit.date)), commit.sha))

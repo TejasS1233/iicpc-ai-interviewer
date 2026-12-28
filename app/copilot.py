@@ -83,6 +83,7 @@ class Interviewer:
         self.verdicts: dict[str, list] = {}
         self.item_verdicts: dict[str, list] = {}
         self.item_probes: list[probe_mod.Probe] = []
+        self.jd_probes: list[probe_mod.Probe] = []
         self.standalone_projects: list = []
         self.project_probes: list[probe_mod.Probe] = []
         self.standalone_experiences: list = []
@@ -228,7 +229,12 @@ class Interviewer:
             try:
                 acquired = service.acquire(source)
                 facts = RepoFacts.load(
-                    name, acquired.path, branch=acquired.branch, scope=acquired.scope
+                    name,
+                    acquired.path,
+                    branch=acquired.branch,
+                    scope=acquired.scope,
+                    origin_url=acquired.origin_url,
+                    candidate_handles=handles,
                 )
             except (RepositoryError, RuntimeError, OSError) as error:
                 message = "repository %s was skipped during ingestion: %s" % (name, error)
@@ -480,8 +486,8 @@ class Interviewer:
                 )
             )
         extras = self.project_probes + self.experience_probes + self.item_probes
-        self.role_probes = probe_mod.build_role_probes(self.role)
-        self.queue = planner.order_questions(self.contexts, extras=extras, general=self.role_probes)
+        self.jd_probes = probe_mod.build_jd_probes(self.requirements, self.role)
+        self.queue = planner.order_questions(self.contexts, extras=extras, jd=self.jd_probes)
         self.index = 0
         project_names = [context.project.name for context in self.contexts]
         self.robust = (
@@ -496,9 +502,7 @@ class Interviewer:
         )
 
         brief_projects = [self._brief_project(context) for context in self.contexts]
-        plan = planner.plan_for_brief(
-            self.contexts, extras=extras, verdicts=self.verdicts, general=self.role_probes
-        )
+        plan = planner.plan_for_brief(self.contexts, extras=extras, verdicts=self.verdicts, jd=self.jd_probes)
         total_claims = sum(len(verdicts) for verdicts in self.verdicts.values())
         contradicted = sum(
             1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == CONTRADICTED
@@ -530,7 +534,7 @@ class Interviewer:
             "Interviewing %s for %s (%s). %d project(s), %d claim(s): %d verified, %d contradicted, "
             "%d unverifiable. %d resume item(s) parsed (%d tier 1, %d tier 2); credentials and "
             "publications are never treated as contradictions. %d question(s) planned across %d area(s). "
-            "%d stored role question(s) for %s are in the pool. "
+            "%d job-description question(s) are in the pool. "
             "Every score in the report is scored from rubric coverage, not from how polished an answer "
             "sounds. %s%s"
             % (
@@ -547,8 +551,7 @@ class Interviewer:
                 tier2,
                 len(self.queue),
                 len({step["area"] for step in plan}),
-                len(self.role_probes),
-                self.role.title,
+                len(self.jd_probes),
                 _requirement_note(len(self.requirements), self.requirement_source),
                 resume_note,
             )
@@ -718,14 +721,86 @@ class Interviewer:
             cancel=cancel,
         )
 
+    def _contradicted_projects(self) -> set[str]:
+        return {
+            name
+            for name, verdicts in self.verdicts.items()
+            if any(getattr(v, "status", "") == CONTRADICTED for v in verdicts)
+        }
+
+    def _remaining_probes(self) -> list[probe_mod.Probe]:
+        if self.robust is not None:
+            return [p for p in self.queue if (p.project, p.key) not in self.robust.used]
+        if self.active is not None:
+            return [p for p in self.queue if (p.project, p.key) not in self.active.used]
+        return list(self.queue[self.index :])
+
+    def _planner_allows_follow_up(
+        self,
+        last_turn,
+        turns_taken: int | None = None,
+        extra_visited_projects: set[str] | None = None,
+        extra_visited_areas: set[str] | None = None,
+    ) -> bool:
+        project_names = [ctx.project.name for ctx in self.contexts]
+        visited_projects = {turn.project for turn in self.turns if turn.project}
+        visited_areas = {turn.area for turn in self.turns if turn.area}
+        if extra_visited_projects:
+            visited_projects |= extra_visited_projects
+        if extra_visited_areas:
+            visited_areas |= extra_visited_areas
+        return planner.should_follow_up(
+            last_turn,
+            turns_taken=len(self.turns) if turns_taken is None else turns_taken,
+            remaining_probes=self._remaining_probes(),
+            project_names=project_names,
+            visited_projects=visited_projects,
+            visited_areas=visited_areas,
+            contradicted_projects=self._contradicted_projects(),
+            max_questions=MAX_QUESTIONS,
+        )
+
+    def _narrowed_rubric(self, root: probe_mod.Probe, last_turn) -> tuple[tuple[str, ...], ...]:
+        """When a partial answer hit some rubric points, narrow follow-up grading to the gaps."""
+        if getattr(last_turn, "outcome", "") != "partial" or not last_turn.missing:
+            return root.rubric
+        missing_set = set(last_turn.missing)
+        narrowed = tuple(group for group in root.rubric if group and group[0] in missing_set)
+        if 1 <= len(narrowed) < len(root.rubric):
+            return narrowed
+        return root.rubric
+
+    def _step_down_fallback(self, root: probe_mod.Probe, last_turn, depth: int) -> str:
+        """Concrete fallback question when a model follow-up is unused or rejected."""
+        if "jd" in root.tags:
+            return last_turn.follow_up or root.follow_up or (
+                "Can you give one concrete example from your own work that shows that?"
+            )
+        if depth:
+            for item in root.evidence:
+                if item.get("type") == "code" and item.get("path"):
+                    return (
+                        "In %s, which function or block in %s shows that?"
+                        % (root.project, item["path"])
+                    )
+            return "Can you point to one file, function or commit in %s that shows that?" % root.project
+        if getattr(last_turn, "outcome", "") == "below" and root.level >= 3:
+            for item in root.evidence:
+                if item.get("type") == "code" and item.get("path"):
+                    return (
+                        "Start smaller: what does %s do before that decision matters?"
+                        % item["path"]
+                    )
+        return last_turn.follow_up or root.follow_up or (
+            "Can you point to one file, function or commit in %s that shows that?" % root.project
+        )
+
     def _adaptive_probe(self) -> probe_mod.Probe | None:
-        """After a weak answer, ask its follow-up, up to two turns deep."""
+        """Ask a structured follow-up only when the unified planner allocates a turn."""
         if not self.turns:
             return None
         last = self.turns[-1]
-        if last.probe_key.endswith("_follow2"):
-            return None
-        if last.level is not None or not last.follow_up:
+        if not self._planner_allows_follow_up(last):
             return None
         depth = 1 if last.probe_key.endswith("_follow") else 0
         root = self._root_probe(last.project, last.probe_key)
@@ -735,10 +810,6 @@ class Interviewer:
         if ident in self.follow_used:
             return None
         self.follow_used.add(ident)
-        # The local model may write both follow-ups from the gap in the answer.
-        # Each reply is validated, cached and discarded on any doubt; the
-        # static follow-up on the probe is the fallback. The second follow-up
-        # sees the first follow-up question and asks again for what is missing.
         result = self._follow_up_result(root, last, [turn.question for turn in self.turns])
         self._note_model("follow_up", result.status)
         if result.used:
@@ -746,15 +817,15 @@ class Interviewer:
             prefix = "Second follow-up" if depth else "Follow-up"
             reason = "%s: %s" % (prefix, result.payload["reason"])
         elif depth:
-            question = last.follow_up
+            question = self._step_down_fallback(root, last, depth)
             reason = "Second follow-up: the previous answer still did not reach the level this question asks for."
         else:
-            question = last.follow_up
+            question = self._step_down_fallback(root, last, depth)
             reason = "Follow-up: the previous answer did not reach the level this question asks for."
         key = root.key + ("_follow" if depth == 0 else "_follow2")
         next_static = None
         if depth == 0:
-            if "general" in root.tags:
+            if "jd" in root.tags:
                 next_static = "Can you give one concrete example from your own work that shows that?"
             else:
                 next_static = (
@@ -765,12 +836,12 @@ class Interviewer:
         follow_probe = probe_mod.Probe(
             key=key,
             area=root.area,
-            level=root.level,
+            level=root.level if getattr(last, "outcome", "") != "below" else max(1, root.level - 1),
             project=root.project,
             question=question,
             reason=reason,
             evidence=root.evidence,
-            rubric=root.rubric,
+            rubric=self._narrowed_rubric(root, last),
             follow_up=next_static,
             tags=root.tags + ("follow_up",),
             metrics=root.metrics,
@@ -808,7 +879,12 @@ class Interviewer:
             probe, answer_text, repo, probe.question, len(turns) + 1, stated=stated
         )
         calls = {"judge": result.used, "follow_up": False}
-        if not probe.key.endswith("_follow2") and turn.level is None and turn.follow_up:
+        if self._planner_allows_follow_up(
+            turn,
+            turns_taken=len(turns) + 1,
+            extra_visited_projects={probe.project} if probe.project else None,
+            extra_visited_areas={probe.area} if probe.area else None,
+        ):
             root = self._root_probe(probe.project, probe.key)
             depth = 1 if probe.key.endswith("_follow") else 0
             if root is not None and (root.project, root.key, depth) not in self.follow_used:

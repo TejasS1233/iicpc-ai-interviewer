@@ -108,6 +108,23 @@ ANSWERS = {
         "plain file is easy to test. I rejected a SQL database or warehouse because the cost and scale of a server was "
         "too much, and the file is faster to start."
     ),
+    "data_sql": (
+        "I wrote SQL queries with joins and grouping against a relational database in my data project. I used "
+        "subqueries to filter rows, and I can explain what a query returns and how the database runs it."
+    ),
+    "data_etl": (
+        "I built an ETL pipeline that runs the extract, transform and load steps. It reads each JSON line, then "
+        "cleans the rows, then loads the result. If a run fails, the pipeline can run again and behaves the same "
+        "after a failure because it skips a cut-off line."
+    ),
+    "data_database": (
+        "In my own project I have experience with a relational database: I used SQLite to design the tables and "
+        "stored notes there, and PostgreSQL in a course project. I chose the types and keys for each table."
+    ),
+    "data_schedule": (
+        "I wrote a cron job that scheduled the export as an automated workflow tool. For example, it runs every "
+        "night and retries a job that fails, so the scheduling experience is concrete."
+    ),
     "fallback": (
         "I wrote selfchat by myself in Python with 61 unittest tests, and Tlawng Raft by myself in JavaScript with 30 "
         "Node.js tests. I chose a fixed timestep and a seeded random generator for the game, and an append-only JSON "
@@ -140,12 +157,18 @@ def answer_for(question: str) -> str:
         return ANSWERS["own_raft"]
     if "the job asks for python" in lowered:
         return ANSWERS["job_python"]
-    if "etl or data pipeline" in lowered:
-        return ANSWERS["data_pipeline"]
-    if "data quality check" in lowered:
+    if "the job asks for sql" in lowered:
+        return ANSWERS["data_sql"]
+    if "etl or data pipeline" in lowered or "the job asks for etl" in lowered:
+        return ANSWERS["data_pipeline"] if "etl pipelines" not in lowered else ANSWERS["data_etl"]
+    if "data quality check" in lowered or "the job asks for data quality" in lowered:
         return ANSWERS["data_quality"]
     if "storage or processing tool" in lowered:
         return ANSWERS["data_choice"]
+    if "the job asks for experience with a relational database" in lowered:
+        return ANSWERS["data_database"]
+    if "the job asks for experience with scheduling" in lowered:
+        return ANSWERS["data_schedule"]
     return ANSWERS["fallback"]
 
 

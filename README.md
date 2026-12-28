@@ -53,11 +53,11 @@ builds once.
 
 | method | what this system does |
 | --- | --- |
-| `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts and transformed text matrices; a multi-resume PDF asks for a page range instead of guessing, and `--pages` selects one segment), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions, including up to three stored role questions for the detected role. A repository is matched by name, URL, contact link or a monorepo `scope`; ties stay ambiguous. Projects and experience entries with no matching supplied repository are listed under `resume_projects` with `unverifiable` claims and resume-only probes, never as verified projects. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
-| `suggest` | Returns one question with a one-line reason: a code-anchored project probe or a stored role question labelled with the role title. It adapts to the last answer and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe. With a model configured, both follow-ups are written from the missing concept and the code identifiers, ranked by salience (project name first); the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the second asks for the concrete file, function or commit for a project probe, or for a concrete example from the candidate's own work for a role question. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache; a changed draft cancels the running prefetch. Repository-metric probes carry their metric value in `metrics`. |
+| `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts and transformed text matrices; a multi-resume PDF asks for a page range instead of guessing, and `--pages` selects one segment), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions, including up to three questions built from the job description's requirement lines. A repository is matched by name, URL, contact link or a monorepo `scope`; ties stay ambiguous. Projects and experience entries with no matching supplied repository are listed under `resume_projects` with `unverifiable` claims and resume-only probes, never as verified projects. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
+| `suggest` | Returns one question with a one-line reason: a code-anchored project probe or a job-description question labelled `Job description`. It adapts to the last answer and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe. With a model configured, both follow-ups are written from the missing concept and the code identifiers, ranked by salience (project name first); the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the second asks for the concrete file, function or commit for a project probe, or for a concrete example from the candidate's own work for a job-description question. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache; a changed draft cancels the running prefetch. Repository-metric probes carry their metric value in `metrics`. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. With a model configured, its area, level and rubric terms are read from the question's own content words. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
-| `notes` | Live `verified` / `contradicted` / `unclear` notes, each citing code or a conversation turn. A stored role answer stays in the report's skill level and turn list but does not create a repository-verified note. |
+| `notes` | Live `verified` / `contradicted` / `unclear` notes, each citing code or a conversation turn. A job-description answer stays in the report's skill level, job-fit entry and turn list but does not create a repository-verified note. |
 | `report` | Per-project verdict, skill levels for ownership, understanding and design reasoning, one job-fit entry per requirement line, and every heuristic declared with its value, threshold and source. |
 | `rank` | Orders candidates by verified authorship and job fit, with the candidate id as the final tie-break. A longer resume or more projects cannot move anyone up. |
 
@@ -105,13 +105,14 @@ roles and repository types.
   database. Role detection also
   reads seniority from the title, gives title keywords extra weight, and can combine a
   secondary role for a mixed job description. Each declares detection keywords, required evidence,
-  concepts, rubrics, constraints, project question templates and stored general role
-  questions. The general questions are asked without a project name: up to three enter
-  the 10-question budget after both projects' ownership probes, so a full project script
-  cannot push them out. Each is graded from its own stored rubric, and a stored role
-  question needs at least two rubric points for any credit. Role turns are not
-  project evidence, so they cannot change a project verdict. Claim-only roles can reach
-  `Author` from interview evidence without a repository.
+  concepts, rubrics, constraints and project question templates. Role configs store no
+  interview questions: the questions come from the job description's requirement lines, so
+  they follow each company's own definition of a role. Up to three job-description
+  questions enter the 10-question budget; each asks the candidate to connect a requirement
+  to their own work, cites the requirement quote as evidence, and is graded from the
+  requirement's rubric with a two-hit minimum. A job-description answer is not project
+  evidence, so it cannot change a project verdict. Claim-only roles can reach `Author`
+  from interview evidence without a repository.
 - **Calibration** is construction-labelled: 40 specifications, each answered strongly,
   partly and weakly, for 120 candidates with dev and test splits. It checks claim status,
   project verdicts, extraction confidence and within-triad ranking across 13 roles, four
@@ -190,7 +191,7 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 457 collected tests (unit, UI server and harness integration) |
+| test suite | 473 collected tests (unit, UI server and harness integration) |
 | hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | research methods | 498 / 498 claim certificates and 120 / 120 whole-report chains verify, 840 / 840 report tamperings rejected, 6 / 6 mutants killed by their own tests, conformal level coverage at or above each target over 10 splits and collapsed under the drift stress test (see `docs/METHODS.md`) |
@@ -256,7 +257,7 @@ deterministic path on any doubt.
 - Python 3.11 or newer
 - `git` (repository history and authorship are evidence)
 - Windows PowerShell shown below; on macOS/Linux use `.venv/bin/python`
-- `node` is optional: only one UI test uses it to syntax-check `app/ui/app.js`
+- `node` and `npm` are optional for runtime: the built UI ships in `frontend/dist/`; rebuilding or testing the frontend needs them
 
 The runtime itself needs **only the Python standard library**, with no packages to install, no
 network access and no GPU. `pytest` and `ruff` are development-only.
@@ -299,8 +300,11 @@ The viewer reads only the files the harness wrote, so it cannot change a score.
 ```
 
 This opens **Evident**, a local web UI for the whole flow. It binds `127.0.0.1` only,
-loads three local static files, and has no build step, no CDN and no external request.
+serves the built React app in `frontend/dist/` with no CDN and no external request.
 It is the same engine as the harness and the CLI: the UI has no scoring logic of its own.
+The source is in `frontend/` (React, TypeScript, Vite and shadcn/ui); rebuild it with
+`cd frontend`, `npm ci`, `npm run build`. The old single-page files in `app/ui/` stay as
+a fallback. Frontend tests run with `npm test` in `frontend/`.
 
 - **New interview**: upload, paste or point at a resume (PDF, DOCX, text), a job
 description and any repositories. The parsed preview shows name, confidence, warnings,
@@ -399,7 +403,7 @@ Compare uses the same deterministic key as the `rank` method.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 457 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 473 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py
@@ -561,11 +565,12 @@ app/
     pdf.py            dependency-free, layout-preserving PDF text extraction
     lexicon.py        shared technologies, section aliases, claim types and matcher
     resume.py         structured resume, confidence, review payload, text/PDF/DOCX fallback
-  cli.py              real-use command line: resume, job, interview, ui, rank, serve
-  ui.py               local web UI server: sessions, saved runs, evidence API
-  ui/                 offline static front end (index.html, styles.css, app.js, icon)
     repository.py     local/remote acquisition, branch fallback, scope, fork, cache
     roles.py          strict role-config loader, detection and concept expansion
+  cli.py              real-use command line: resume, job, interview, ui, rank, serve
+  ui.py               local web UI server: sessions, saved runs, evidence API
+  ui/                 offline fallback front end (index.html, styles.css, app.js, icon)
+frontend/             React, TypeScript and Vite UI source with the built dist/ that app/ui.py serves
   roles/              19 validated JSON role definitions
   engine/
     repo.py           repository facts: files, commits, authorship, tests, manifests, tags
@@ -583,7 +588,7 @@ app/
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (seven tasks)
 calibration/          manifest, results, real-reader confidences and generated reports for the labelled set and methods
-tests/                457 unit, UI and harness-integration tests, including reader, hold-out, persona, methods, depth and real-reader tests
+tests/                473 unit, UI and harness-integration tests, including reader, hold-out, persona, methods, depth and real-reader tests
 scripts/             run drivers, calibration builder and runner, methods evaluation, real-reader collection and report, Colab collector, hold-out check
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/METHODS.md       eight research additions, algorithms, measurements and their limits

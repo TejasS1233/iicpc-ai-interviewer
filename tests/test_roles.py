@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from app.engine.probes import build_claim_probes, build_role_probes
+from app.engine.probes import build_claim_probes
 from app.engine.resume import Claim, Requirement, ResumeProject
 from app.ingest import roles
 
@@ -33,24 +33,6 @@ def test_every_role_config_loads_and_is_complete():
         assert role.probes
         assert set(role.probes) <= set(roles.AREAS)
         assert role.templates_for("ownership")
-        assert role.general_questions
-        keys = [item.key for item in role.general_questions]
-        assert len(keys) == len(set(keys))
-        for item in role.general_questions:
-            assert item.area in roles.GENERAL_AREAS
-            assert 1 <= item.level <= 4
-            assert item.question.endswith("?") or item.question.endswith(".")
-            assert "{" not in item.question and "}" not in item.question
-            assert item.reason and item.rubric
-            assert all(group for group in item.rubric)
-            if item.follow_up is not None:
-                assert item.follow_up.endswith("?") or item.follow_up.endswith(".")
-        for probe in build_role_probes(role):
-            assert probe.key.startswith("general_")
-            assert probe.project == role.title
-            assert probe.evidence == ()
-            assert "general" in probe.tags
-            assert probe.rubric
 
 
 def test_sample_job_descriptions_detect_their_role(corpus):
@@ -144,34 +126,3 @@ def test_role_payload_is_json_safe():
     json.dumps(payload)
     assert payload["id"] == "backend"
     assert payload["code_expected"] is True
-    assert payload["general_questions"]
-    assert set(payload["general_questions"][0]) == {"key", "area", "level", "question"}
-
-
-def test_a_malformed_general_question_fails_at_load_time(tmp_path):
-    source = roles.ROLES_DIR / "backend.json"
-    cases = {
-        "placeholder": lambda item: item.update(question="Explain {project} and why it matters."),
-        "area": lambda item: item.update(area="adapt"),
-        "level": lambda item: item.update(level=5),
-        "rubric": lambda item: item.update(rubric=[]),
-        "reason": lambda item: item.update(reason=""),
-        "key": lambda item: item.update(key="Bad Key"),
-    }
-    for name, change in cases.items():
-        broken = json.loads(source.read_text(encoding="utf-8"))
-        change(broken["general_questions"][0])
-        target = tmp_path / name
-        target.mkdir()
-        (target / "backend.json").write_text(json.dumps(broken), encoding="utf-8")
-        with pytest.raises(roles.RoleConfigError):
-            roles.load_roles(target)
-
-
-def test_duplicate_general_question_keys_fail_at_load_time(tmp_path):
-    source = roles.ROLES_DIR / "backend.json"
-    broken = json.loads(source.read_text(encoding="utf-8"))
-    broken["general_questions"].append(dict(broken["general_questions"][0]))
-    (tmp_path / "backend.json").write_text(json.dumps(broken), encoding="utf-8")
-    with pytest.raises(roles.RoleConfigError):
-        roles.load_roles(tmp_path)

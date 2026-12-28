@@ -152,6 +152,23 @@ def test_a_slow_judge_falls_back_within_the_turn_timeout(tmp_path, monkeypatch):
     assert "did not answer" in result.status
 
 
+@pytest.mark.parametrize("answer", ["", "   ", "WRONGGGG", "HUH", "not sure"])
+def test_a_short_answer_skips_the_model_and_cache(tmp_path, monkeypatch, answer):
+    counter = tmp_path / "calls.txt"
+    monkeypatch.setenv("FAKE_COUNTER", str(counter))
+    result = llm.judge_answer("How?", answer, RUBRIC, config(tmp_path))
+    assert not result.used
+    assert "too short" in result.status
+    assert calls(counter) == 0
+    assert not list((tmp_path / "cache").rglob("*.json"))
+
+
+def test_judge_prompt_forbids_ellipses():
+    assert "..." in llm.JUDGE_PROMPT
+    assert "continuous verbatim substring" in llm.JUDGE_PROMPT
+    assert "unrelated, nonsensical" in llm.JUDGE_PROMPT
+
+
 # --------------------------------------------------------------- follow-up
 def follow(tmp_path, missing=("cache",), mode=None, monkeypatch=None):
     if monkeypatch is not None and mode is not None:

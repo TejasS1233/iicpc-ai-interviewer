@@ -11,7 +11,7 @@
     },
     {
       "question": null,
-      "answer": "Campus Eats is a project I wrote myself. The main pieces are studentId, amount and Entry. It also has history and step. The function reads the input, calls the next step, updates the state and returns the result."
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are studentId, amount and Entry. It also has balance and step. The function reads the input, calls the next step, updates the state and returns the result."
     },
     {
       "question": null,
@@ -19,27 +19,27 @@
     },
     {
       "question": null,
-      "answer": "Splitkar is a project I wrote myself. The main pieces are amountPaise, description and payer. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
-    },
-    {
-      "question": null,
-      "answer": "In my own work as a Backend Engineer I wrote this myself. The main pieces are log, reproduce and rollback."
-    },
-    {
-      "question": null,
-      "answer": "In my own work as a Backend Engineer I wrote this myself. The main pieces are wrote, endpoint and review. I wrote this first, then fixed it after a failing test; the commit shows the change."
-    },
-    {
-      "question": null,
-      "answer": "In my own work as a Backend Engineer I wrote this myself. The main pieces are because, latency and reliability."
-    },
-    {
-      "question": null,
       "answer": "Campus Eats is a project I wrote myself. The main pieces are collection, ease and exception. It also has includ, java, later and read."
     },
     {
       "question": null,
-      "answer": "Campus Eats is a project I wrote myself. The main pieces are studentId, amount and Entry. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
+      "answer": "Splitkar is a project I wrote myself. The main pieces are amountPaise, description and payer. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "In my own work I did this myself. The main pieces are class, clear and explain. It also has object-orient, problem, programm and responsibility."
+    },
+    {
+      "question": null,
+      "answer": "In my own work I did this myself. The main pieces are api, basic and code. It also has http, know, method and rest."
+    },
+    {
+      "question": null,
+      "answer": "In my own work I did this myself. The main pieces are code, cover and say. It also has test, unit, writ and test."
+    },
+    {
+      "question": null,
+      "answer": "Campus Eats is a project I wrote myself. The main pieces are MAX_QUANTITY, order and Order. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
     }
   ]
 }

@@ -65,6 +65,20 @@ class Symbol:
     path: str
     line: int
     container: str = ""
+    end_line: int = 0
+
+
+@dataclass(frozen=True)
+class Constant:
+    """A module- or class-scoped numeric constant extracted from real syntax."""
+
+    name: str
+    value: str
+    path: str
+    line: int
+    scope: str  # "module" | "class"
+    has_comment: bool = False
+    is_ratio: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,7 +92,9 @@ class ImportRef:
 class CodeIndex:
     symbols: list[Symbol] = field(default_factory=list)
     imports: list[ImportRef] = field(default_factory=list)
+    constants: list[Constant] = field(default_factory=list)
     identifiers: dict[str, tuple[str, int]] = field(default_factory=dict)
+    file_identifiers: dict[str, dict[str, int]] = field(default_factory=dict)
     files_indexed: int = 0
     warnings: list[str] = field(default_factory=list)
 
@@ -132,11 +148,31 @@ class CodeIndex:
     def names(self) -> set[str]:
         return {symbol.name for symbol in self.symbols}
 
+    def primary_symbol(self, path: str) -> Symbol | None:
+        """Largest/most central non-test function or class defined in `path`."""
+        candidates = [
+            symbol
+            for symbol in self.symbols
+            if symbol.path == path and symbol.kind in ("function", "method", "class")
+        ]
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda s: (
+                s.name.startswith("_"),
+                -((s.end_line - s.line) if s.end_line >= s.line else 0),
+                s.line,
+                s.name,
+            )
+        )
+        return candidates[0]
+
     def summary(self) -> dict:
         return {
             "files_indexed": self.files_indexed,
             "symbols": len(self.symbols),
             "imports": len(self.imports),
+            "constants": len(self.constants),
             "identifiers": len(self.identifiers),
             "tests": self.test_count(),
         }
@@ -172,6 +208,61 @@ def _add_identifier(index: CodeIndex, name: str, path: str, line: int) -> None:
     existing = index.identifiers.get(key)
     if existing is None or (path, line) < existing:
         index.identifiers[key] = (path, line)
+    if len(name) >= 4:
+        per_file = index.file_identifiers.setdefault(path, {})
+        per_file[name] = per_file.get(name, 0) + 1
+
+
+def _has_comment_near(lines: list[str], line_no: int, prefix: str = "#") -> bool:
+    start = max(0, line_no - 3)
+    end = min(len(lines), line_no + 1)
+    for idx in range(start, end):
+        text = lines[idx]
+        if idx == line_no - 1 and prefix in text:
+            return True
+        if idx < line_no - 1 and text.lstrip().startswith(prefix):
+            return True
+    return False
+
+
+def _eval_numeric_ast(node: ast.AST) -> tuple[float | int | None, bool]:
+    """Evaluate a pure numeric literal AST node (never arbitrary expressions)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return node.value, False
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        inner, is_ratio = _eval_numeric_ast(node.operand)
+        if inner is None:
+            return None, False
+        return -inner, is_ratio
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.Mult)):
+        left, _ = _eval_numeric_ast(node.left)
+        right, _ = _eval_numeric_ast(node.right)
+        if left is None or right is None:
+            return None, False
+        if isinstance(node.op, ast.Div):
+            if right == 0:
+                return None, False
+            return left / right, True
+        return left * right, False
+    return None, False
+
+
+def _is_trivial_number(val: float | int) -> bool:
+    return val in (0, 0.0, 1, -1, 1.0, -1.0)
+
+
+def _format_constant_source(source_line: str, value_node: ast.AST) -> str:
+    segment = ast.get_source_segment(source_line, value_node) if source_line else None
+    if segment:
+        cleaned = re.sub(r"\s+", " ", segment.strip())
+        if len(cleaned) <= 16:
+            return cleaned
+    val, _ = _eval_numeric_ast(value_node)
+    if val is None:
+        return ""
+    if isinstance(val, float):
+        return ("%.4f" % val).rstrip("0").rstrip(".")
+    return str(val)
 
 
 def _cap(index: CodeIndex, path: str) -> int:
@@ -194,6 +285,45 @@ def _index_python(path: str, text: str, is_test: bool, index: CodeIndex) -> None
             for match in _IDENTIFIER.finditer(line):
                 _add_identifier(index, match.group(0), path, number)
         return
+    raw_lines = text.splitlines()
+
+    def _collect_constants(stmts: list[ast.stmt], scope: str) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, ast.ClassDef) and scope == "module":
+                _collect_constants(stmt.body, "class")
+                continue
+            target_name = None
+            value_node = None
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                target_name = stmt.targets[0].id
+                value_node = stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                target_name = stmt.target.id
+                value_node = stmt.value
+            if not target_name or value_node is None or len(target_name) <= 1 or target_name.startswith("__"):
+                continue
+            numeric, is_ratio = _eval_numeric_ast(value_node)
+            if numeric is None or _is_trivial_number(numeric):
+                continue
+            line_no = stmt.lineno
+            rendered = _format_constant_source(text, value_node)
+            if not rendered or len(rendered) > 16:
+                continue
+            index.constants.append(
+                Constant(
+                    name=target_name,
+                    value=rendered,
+                    path=path,
+                    line=line_no,
+                    scope=scope,
+                    has_comment=_has_comment_near(raw_lines, line_no, "#"),
+                    is_ratio=is_ratio,
+                )
+            )
+
+    if not is_test:
+        _collect_constants(tree.body, "module")
+
     parents: dict[int, str] = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
@@ -212,15 +342,34 @@ def _index_python(path: str, text: str, is_test: bool, index: CodeIndex) -> None
             if isinstance(node, ast.ClassDef):
                 container = node.name
             name = node.name
+            _add_identifier(index, name, path, node.lineno)
             is_nested_method = parents.get(id(node)) == "ClassDef"
             kind = "method" if is_nested_method else "function"
             if is_test and name.startswith("test"):
                 kind = "test"
             if _cap(index, path) < MAX_SYMBOLS_PER_FILE:
-                index.symbols.append(Symbol(name=name, kind=kind, path=path, line=node.lineno, container=container))
+                index.symbols.append(
+                    Symbol(
+                        name=name,
+                        kind=kind,
+                        path=path,
+                        line=node.lineno,
+                        container=container,
+                        end_line=getattr(node, "end_lineno", node.lineno) or node.lineno,
+                    )
+                )
         elif isinstance(node, ast.ClassDef):
+            _add_identifier(index, node.name, path, node.lineno)
             if _cap(index, path) < MAX_SYMBOLS_PER_FILE:
-                index.symbols.append(Symbol(name=node.name, kind="class", path=path, line=node.lineno))
+                index.symbols.append(
+                    Symbol(
+                        name=node.name,
+                        kind="class",
+                        path=path,
+                        line=node.lineno,
+                        end_line=getattr(node, "end_lineno", node.lineno) or node.lineno,
+                    )
+                )
     # Identifiers: names and attributes in code. Comments and docstrings are
     # string constants in the AST, so they are intentionally excluded.
     for node in ast.walk(tree):
@@ -349,6 +498,64 @@ def _index_js(path: str, text: str, is_test: bool, index: CodeIndex) -> None:
     for number, line_text in enumerate(stripped.splitlines(), 1):
         for match in _IDENTIFIER.finditer(line_text):
             _add_identifier(index, match.group(0), path, number)
+    if not is_test:
+        _extract_top_level_constants(text, stripped, path, index, comment_prefix="//")
+
+
+_TOP_CONST = re.compile(
+    r"^\s*(?:export\s+)?(?:(?:public|private|protected)\s+)?(?:static\s+)?(?:readonly\s+|final\s+)?const\s+([A-Za-z_][A-Za-z0-9_]{1,})\s*(?::[^=]+)?=\s*(-?\d+(?:\.\d+)?(?:\s*[*/]\s*\d+(?:\.\d+)?)?)\s*;?\s*$"
+)
+_JAVA_CONST = re.compile(
+    r"^\s*(?:public|private|protected)?\s*static\s+final\s+(?:int|long|double|float|short|byte)\s+([A-Z][A-Z0-9_]{1,})\s*=\s*(-?\d+(?:\.\d+)?(?:\s*[*/]\s*\d+(?:\.\d+)?)?)\s*;?\s*$"
+)
+
+
+def _extract_top_level_constants(
+    raw_text: str, stripped_text: str, path: str, index: CodeIndex, comment_prefix: str = "//"
+) -> None:
+    """Extract numeric constants only at module/class brace depth 0-1 (never inside functions)."""
+    raw_lines = raw_text.splitlines()
+    depth = 0
+    for number, line in enumerate(stripped_text.splitlines(), 1):
+        if depth <= 1:
+            match = _TOP_CONST.match(line) or _JAVA_CONST.match(line)
+            if match is not None:
+                name = match.group(1)
+                expr = re.sub(r"\s+", " ", match.group(2).strip())
+                is_ratio = "/" in expr
+                valid = True
+                if is_ratio:
+                    parts = expr.split("/", 1)
+                    try:
+                        left, right = float(parts[0].strip()), float(parts[1].strip())
+                        valid = right != 0 and not _is_trivial_number(left / right)
+                    except ValueError:
+                        valid = False
+                elif "*" in expr:
+                    parts = expr.split("*", 1)
+                    try:
+                        left, right = float(parts[0].strip()), float(parts[1].strip())
+                        valid = not _is_trivial_number(left * right)
+                    except ValueError:
+                        valid = False
+                else:
+                    try:
+                        valid = not _is_trivial_number(float(expr))
+                    except ValueError:
+                        valid = False
+                if valid and len(name) > 1 and len(expr) <= 16:
+                    index.constants.append(
+                        Constant(
+                            name=name,
+                            value=expr,
+                            path=path,
+                            line=number,
+                            scope="module" if depth == 0 else "class",
+                            has_comment=_has_comment_near(raw_lines, number, comment_prefix),
+                            is_ratio=is_ratio,
+                        )
+                    )
+        depth = max(0, depth + line.count("{") - line.count("}"))
 
 
 # ------------------------------------------------------ other common languages
@@ -399,6 +606,9 @@ def _index_generic(path: str, text: str, is_test: bool, index: CodeIndex) -> Non
     for number, line_text in enumerate(code.splitlines(), 1):
         for match in _IDENTIFIER.finditer(line_text):
             _add_identifier(index, match.group(0), path, number)
+    if not is_test:
+        prefix = "#" if path.lower().endswith((".rb", ".php")) else "//"
+        _extract_top_level_constants(source, code, path, index, comment_prefix=prefix)
 
 
 def _strip_c_like(text: str, path: str) -> str:

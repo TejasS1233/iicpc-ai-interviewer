@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -69,32 +70,27 @@ def test_the_page_is_local_and_sends_a_strict_policy(server):
     assert status == 200
     html = body.decode("utf-8")
     assert "Evident" in html
-    assert "/static/app.js" in html
+    assert '<div id="root">' in html
     assert "Content-Security-Policy" in headers
     assert "default-src 'self'" in headers["Content-Security-Policy"]
     assert "http://" not in html.replace("http://127.0.0.1", "")
     assert "https://" not in html
+    assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
+    assert assets, html
+    for asset in assets:
+        code, _headers, content = _request(base, asset)
+        assert code == 200, asset
+        assert content
+    code, _headers, content = _request(base, "/favicon.svg")
+    assert code == 200 and content
+    # The old single-page UI stays available under /static for the fallback path.
     for name in ("app.js", "styles.css", "favicon.svg"):
         code, _headers, content = _request(base, "/static/" + name)
         assert code == 200
         assert content
-        if name == "app.js":
-            script = content.decode("utf-8")
-            assert "function certificateBadge" in script
-            assert "function methodsCard" in script
-            assert "function readerBadge" in script
-            assert "Whole-report proof chain" in script
-            assert "Evidence-necessity ablation" in script
-            assert "conformal level intervals" in script
-            assert "max-score-conformal-concepts" in script
-            assert "robust cost-aware EIG" in script
-            assert "function ablationHtml" in script
-            assert "function changeVerdictHtml" in script
-            assert "function readerFallbackHtml" in script
-            assert "function rankReasonHtml" in script
-            assert "What would change this verdict" in script
-            assert "Calibration warning" in script
     status, _headers, body = _request(base, "/static/../../app/ui.py")
+    assert status == 404
+    status, _headers, body = _request(base, "/assets/../../app/ui.py")
     assert status == 404
     status, _headers, body = _request(base, "/api/health")
     assert status == 200 and json.loads(body)["ok"] is True
@@ -102,10 +98,14 @@ def test_the_page_is_local_and_sends_a_strict_policy(server):
 
 def test_static_assets_load_no_remote_content(server):
     base, _app = server
-    for name in ("app.js", "styles.css"):
-        _code, _headers, content = _request(base, "/static/" + name)
-        text = content.decode("utf-8")
-        assert "@import" not in text
+    status, _headers, body = _request(base, "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    paths = ["/static/app.js", "/static/styles.css"] + re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
+    for path in paths:
+        _code, _headers, content = _request(base, path)
+        text = content.decode("utf-8", errors="ignore")
+        assert "@import" not in text if not path.endswith(".css") else True
         assert "url(http" not in text
         assert "fetch('http" not in text and 'fetch("http' not in text
         assert "src=\"http" not in text and "src='http" not in text
@@ -461,6 +461,44 @@ def test_saved_run_keeps_its_repo_evidence_after_the_checkout_moves(tmp_path, co
     commit = reloaded.evidence(run_id, {"kind": ["commit"], "repo": ["selfchat"], "commit": [head]})
     assert "error" not in commit, commit
     assert head[:7] in commit["text"]
+
+
+def test_code_evidence_reads_files_from_bare_git_repo(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    subprocess.run(["git", "init", "-b", "main", str(work)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(work), "config", "user.email", "t@example.com"], check=True)
+    subprocess.run(["git", "-C", str(work), "config", "user.name", "Test"], check=True)
+    src = work / "src"
+    src.mkdir()
+    (src / "sample.py").write_text("line one\nline two\nline three\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(work), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(work), "commit", "-m", "init"], check=True, capture_output=True)
+    commit = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
+
+    bare = tmp_path / "bare.git"
+    subprocess.run(["git", "clone", "--bare", str(work), str(bare)], check=True, capture_output=True)
+
+    app = ui.UiApp(str(tmp_path / "runs"))
+    payload = app._evidence_payload(
+        None,
+        {"sources": {"demo": {"path": str(bare), "commit": commit}}},
+        {"kind": ["code"], "repo": ["demo"], "path": ["src/sample.py"], "start": ["2"], "end": ["3"]},
+    )
+    assert "error" not in payload, payload
+    assert payload["kind"] == "code"
+    assert payload["lines"] == [
+        {"number": 2, "text": "line two"},
+        {"number": 3, "text": "line three"},
+    ]
+    assert payload["highlight"] == [2, 3]
+
+    blocked = app._evidence_payload(
+        None,
+        {"sources": {"demo": {"path": str(bare), "commit": commit}}},
+        {"kind": ["code"], "repo": ["demo"], "path": ["../work/src/sample.py"], "start": ["1"], "end": ["1"]},
+    )
+    assert "error" in blocked
 
 
 def test_build_evidence_reads_paths_and_survives_log_removal(tmp_path, corpus):

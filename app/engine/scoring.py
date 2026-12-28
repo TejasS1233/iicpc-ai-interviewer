@@ -61,6 +61,7 @@ class TurnRecord:
     evidence: list[dict] = field(default_factory=list)
     missing: tuple[str, ...] = ()
     judged: str = "lexical"
+    outcome: str = ""  # "unanswered" | "below" | "partial" | "met"
 
     def to_evidence(self) -> dict | None:
         quote = _quote(self.answer)
@@ -197,9 +198,9 @@ def _score(
     min_hits = min(RUBRIC_MIN_HITS, len(groups))
     if coverage >= RUBRIC_PASS and len(hits) >= min_hits:
         level = probe.level
-    elif coverage >= RUBRIC_PARTIAL and ("general" not in probe.tags or len(hits) >= min_hits):
-        # A stored role question has no code anchor, so one fluent keyword is
-        # not enough for partial credit. Two rubric points are required.
+    elif coverage >= RUBRIC_PARTIAL and ("jd" not in probe.tags or len(hits) >= min_hits):
+        # A job-description question has no code anchor, so one fluent keyword
+        # is not enough for partial credit. Two rubric points are required.
         level = max(1, probe.level - 1)
     else:
         level = None
@@ -249,8 +250,18 @@ def assess(
             % (number, probe.level, len(hits), len(probe.rubric), ", ".join(hits[:4]), level)
         )
 
+    has_substance = words >= MIN_ANSWER_WORDS and bool(tokens(normalize_ws(answer)))
+    if not has_substance:
+        outcome = "unanswered"
+    elif level is None:
+        outcome = "below"
+    elif level < probe.level:
+        outcome = "partial"
+    else:
+        outcome = "met"
+
     follow_up = None
-    if level is None or level < probe.level:
+    if outcome in ("below", "partial"):
         follow_up = probe.follow_up
     if judged == "model":
         assessment += " Rubric concepts were read by the local model, each quoted from the answer."
@@ -278,6 +289,7 @@ def assess(
         evidence=evidence,
         missing=missing,
         judged=judged,
+        outcome=outcome,
     )
 
 
@@ -331,7 +343,7 @@ def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement], rol
                 # tests also evidences a "writes tests" requirement, even if
                 # that requirement was never asked about directly.
                 for turn in turns:
-                    if turn.level is None:
+                    if turn.level is None or turn.probe_key.startswith("jd_"):
                         continue
                     hits = covered(anchors, set(tokens(turn.answer)))
                     share = len(hits) / len(anchors)
@@ -710,9 +722,9 @@ def notes_from(verdicts_by_project: dict[str, list[ClaimVerdict]], turns: list[T
                 }
             )
         elif turn.level >= 3:
-            # A stored role question has no repository evidence, so its answer
-            # stays in the report's skill level and turn list but not as a
-            # repository-verified note. Project turns keep their note.
+            # A job-description question has no repository evidence, so its
+            # answer stays in the report's skill level, job fit and turn list
+            # but not as a repository-verified note.
             if any(item.get("type") in ("code", "commit", "build") for item in turn.evidence):
                 verified.append(
                     {

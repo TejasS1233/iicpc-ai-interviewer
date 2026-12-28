@@ -32,11 +32,7 @@ from .lexicon import form_in, form_variants
 ROLES_DIR = Path(__file__).resolve().parent.parent / "roles"
 
 AREAS = ("understanding", "ownership", "design_reasoning", "job_fit", "adapt")
-# Stored role questions are asked without a project, so they use only the
-# four areas the harness and report know. "adapt" belongs to project probes.
-GENERAL_AREAS = ("understanding", "ownership", "design_reasoning", "job_fit")
 PLACEHOLDERS = {"project", "focus"}
-PLACEHOLDER_RE = re.compile(r"\{[a-z_]+\}")
 
 
 class RoleConfigError(ValueError):
@@ -53,19 +49,6 @@ class RoleProbeTemplate:
 
 
 @dataclass(frozen=True)
-class GeneralQuestion:
-    """A stored role question that is asked without naming a project."""
-
-    key: str
-    area: str
-    level: int
-    question: str
-    reason: str
-    rubric: tuple[tuple[str, ...], ...]
-    follow_up: str | None = None
-
-
-@dataclass(frozen=True)
 class RoleConfig:
     id: str
     title: str
@@ -78,7 +61,6 @@ class RoleConfig:
     rubrics: dict[str, tuple[tuple[str, ...], ...]]
     constraints: tuple[str, ...]
     probes: dict[str, tuple[RoleProbeTemplate, ...]]
-    general_questions: tuple[GeneralQuestion, ...] = ()
 
     def concept_for(self, text: str) -> tuple[str, ...]:
         lowered = text.lower()
@@ -199,83 +181,6 @@ def _parse_config(path: Path) -> RoleConfig:
             parsed.append(RoleProbeTemplate(key=key, area=area, level=level, template=text, reason=reason))
         probes[area] = tuple(parsed)
 
-    general_raw = raw.get("general_questions")
-    _require(
-        isinstance(general_raw, list) and general_raw,
-        "%s: general_questions must be a non-empty list" % path.name,
-    )
-    general: list[GeneralQuestion] = []
-    seen_general: set[str] = set()
-    allowed_general = {"key", "area", "level", "question", "reason", "rubric", "follow_up"}
-    for entry in general_raw:
-        _require(isinstance(entry, dict), "%s: a general question is not an object" % path.name)
-        extra = sorted(set(entry) - allowed_general)
-        _require(not extra, "%s: unknown field(s) in general question: %s" % (path.name, ", ".join(extra)))
-        key = str(entry.get("key") or "").strip()
-        _require(
-            re.fullmatch(r"[a-z][a-z0-9_]*", key) is not None,
-            "%s: bad general question key %r" % (path.name, key),
-        )
-        _require(key not in seen_general, "%s: duplicate general question key %r" % (path.name, key))
-        seen_general.add(key)
-        area = str(entry.get("area") or "").strip()
-        _require(area in GENERAL_AREAS, "%s: unknown general question area %r" % (path.name, area))
-        level = entry.get("level")
-        _require(
-            isinstance(level, int) and not isinstance(level, bool) and 1 <= level <= 4,
-            "%s: bad level in general question %s" % (path.name, key),
-        )
-        text = str(entry.get("question") or "").strip()
-        reason = str(entry.get("reason") or "").strip()
-        _require(bool(text) and len(text) <= 320, "%s: general question %s is empty or too long" % (path.name, key))
-        _require("\n" not in text and "\r" not in text, "%s: general question %s is not one line" % (path.name, key))
-        _require(text[-1] in "?.", "%s: general question %s must end with '?' or '.'" % (path.name, key))
-        _require(
-            not PLACEHOLDER_RE.search(text) and "{" not in text and "}" not in text,
-            "%s: general question %s must not use placeholders" % (path.name, key),
-        )
-        _require(bool(reason) and len(reason) <= 220, "%s: general question %s needs a short reason" % (path.name, key))
-        _require("\n" not in reason and "\r" not in reason, "%s: reason of %s is not one line" % (path.name, key))
-        groups_raw = entry.get("rubric")
-        _require(
-            isinstance(groups_raw, list) and 1 <= len(groups_raw) <= 9,
-            "%s: general question %s needs a rubric of one to nine groups" % (path.name, key),
-        )
-        groups: list[tuple[str, ...]] = []
-        for group in groups_raw:
-            _require(
-                isinstance(group, list) and group,
-                "%s: a rubric group in general question %s is empty" % (path.name, key),
-            )
-            cleaned = tuple(str(term).strip().lower() for term in group if str(term).strip())
-            _require(bool(cleaned), "%s: a rubric group in general question %s is empty" % (path.name, key))
-            groups.append(cleaned)
-        follow_raw = entry.get("follow_up")
-        follow: str | None = None
-        if follow_raw is not None:
-            _require(isinstance(follow_raw, str), "%s: follow_up of %s is not text" % (path.name, key))
-            follow = follow_raw.strip()
-            _require(
-                bool(follow) and len(follow) <= 260 and "\n" not in follow and "\r" not in follow,
-                "%s: follow_up of %s is empty, too long or not one line" % (path.name, key),
-            )
-            _require(follow[-1] in "?.", "%s: follow_up of %s must end with '?' or '.'" % (path.name, key))
-            _require(
-                not PLACEHOLDER_RE.search(follow) and "{" not in follow and "}" not in follow,
-                "%s: follow_up of %s must not use placeholders" % (path.name, key),
-            )
-        general.append(
-            GeneralQuestion(
-                key=key,
-                area=area,
-                level=level,
-                question=text,
-                reason=reason,
-                rubric=tuple(groups),
-                follow_up=follow,
-            )
-        )
-
     return RoleConfig(
         id=identifier,
         title=title,
@@ -288,7 +193,6 @@ def _parse_config(path: Path) -> RoleConfig:
         rubrics=rubrics,
         constraints=constraints,
         probes=probes,
-        general_questions=tuple(general),
     )
 
 
@@ -460,19 +364,6 @@ class RoleSet:
     def constraints(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys(item for role in self.roles for item in role.constraints))
 
-    @property
-    def general_questions(self) -> tuple[GeneralQuestion, ...]:
-        merged: list[GeneralQuestion] = []
-        seen: set[tuple[str, str]] = set()
-        for role in self.roles:
-            for item in role.general_questions:
-                tag = (role.id, item.key)
-                if tag in seen:
-                    continue
-                seen.add(tag)
-                merged.append(item)
-        return tuple(merged)
-
     def concept_for(self, text: str) -> tuple[str, ...]:
         found: list[str] = []
         for name, forms in self.concepts.items():
@@ -517,10 +408,6 @@ def detect_profile(text: str, directory: str | os.PathLike | None = None) -> Rol
 
 def role_payload(role: RoleConfig | RoleSet) -> dict:
     """A compact, auditable description of the role used for one interview."""
-    questions = [
-        {"key": item.key, "area": item.area, "level": item.level, "question": item.question}
-        for item in role.general_questions
-    ]
     if isinstance(role, RoleSet):
         return {
             "id": role.id,
@@ -533,7 +420,6 @@ def role_payload(role: RoleConfig | RoleSet) -> dict:
             "seniority": role.seniority,
             "secondary": [item.id for item in role.secondary],
             "scores": [{"role": identifier, "score": score} for identifier, score in role.scores],
-            "general_questions": questions,
         }
     return {
         "id": role.id,
@@ -545,5 +431,4 @@ def role_payload(role: RoleConfig | RoleSet) -> dict:
         "concepts": sorted(role.concepts),
         "seniority": "unspecified",
         "secondary": [],
-        "general_questions": questions,
     }

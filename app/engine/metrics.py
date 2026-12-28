@@ -93,7 +93,7 @@ def _rework(repo: RepoFacts) -> dict:
 
 def _bus_factor(repo: RepoFacts) -> dict:
     authors = repo.author_counts()
-    total = repo.commit_count
+    total = sum(count for _name, count in authors)
     if not authors or not total:
         return {
             "authors": 0,
@@ -101,6 +101,7 @@ def _bus_factor(repo: RepoFacts) -> dict:
             "top_author_share": 0.0,
             "bus_factor": 0,
             "author_counts": [],
+            "committer_provenance": repo.committer_summary(),
         }
     needed = total * 0.5
     covered = 0
@@ -117,6 +118,7 @@ def _bus_factor(repo: RepoFacts) -> dict:
         "top_author_share": round(top_count / total, 2),
         "bus_factor": factor,
         "author_counts": [{"author": name, "commits": count} for name, count in authors[:5]],
+        "committer_provenance": repo.committer_summary(),
     }
 
 

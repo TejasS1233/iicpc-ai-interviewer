@@ -19,10 +19,12 @@ browser unless `--no-browser` is passed. Options:
 | `--runs-dir` | folder for saved UI runs, default `ui-runs/` (or `INTERVIEW_UI_RUNS`) |
 | `--no-browser` | do not open a browser |
 
-The page uses three local static files (`index.html`, `styles.css`, `app.js`)
-and one icon. There is no build step, no package install, no CDN, no web font
-and no external request. The runtime is still the Python standard library
-only.
+The page is the built React app from `frontend/dist/` (React, TypeScript,
+Vite and shadcn/ui). Its fonts, icons, scripts and styles are bundled locally,
+so it makes no CDN or external request. The legacy single-page files in
+`app/ui/` stay as a fallback when the build is missing. The Python runtime is
+still the standard library only. To rebuild the UI, run `npm ci` and
+`npm run build` in `frontend/`; `npm test` runs the frontend tests.
 
 ## Pages
 
@@ -30,8 +32,8 @@ only.
 | --- | --- |
 | Overview | Saved run count, verified and contradicted claim totals, verdict mix, recent runs and quick actions |
 | New interview | Four steps: resume, job description, repositories, review and start. Resume and job description accept upload, a server file path or pasted text. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. |
-| Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Stored role questions follow the same flow: their label is the role title, they carry no code evidence chips, and their rubric comes from the role config. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. |
-| Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile (including its stored general questions), and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
+| Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Job-description questions follow the same flow: their label is `Job description`, they carry a job-description quote as evidence, and their rubric comes from the requirement line. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. |
+| Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
 | Runs | All saved runs: UI runs from `ui-runs/` plus harness sample runs from `starter-kit/runs/`. Search and filter by verdict or origin. |
 | Compare | Select runs and rank them with the same deterministic key as `rank`: verified authorship first, then job fit. A model takes no part. |
 | Help & settings | Workspace paths, model-reader status, cache entries with size limit and hit/miss counters, fixed thresholds and links to the docs. |
@@ -203,8 +205,9 @@ and its file.
 
 - The server binds `127.0.0.1`. It refuses requests whose `Host` or `Origin` is
   not a loopback name, and sends `Connection: close`.
-- Static files are served from a fixed allowlist; the index page sends a
-  strict Content-Security-Policy with `default-src 'self'`.
+- Static files are served from `frontend/dist/` through a root jail and a
+  content-type allowlist (the legacy `/static/` allowlist stays for fallback);
+  the index page sends a strict Content-Security-Policy with `default-src 'self'`.
 - POST bodies must be JSON, capped at 40 MB; uploads are capped at 25 MB and
   stored under names stripped to a safe character set and a short extension.
 - Run ids come from a strict pattern and are resolved only inside the UI runs
@@ -233,9 +236,8 @@ remote hosting in this version.
 
 ## Tests
 
-`tests/test_ui.py` covers the static page and headers, the script syntax
-(`node --check` when node is installed), the certificate badge and methods card
-scripts, Origin and content-type refusals, meta, resume/job parsing from text
+`tests/test_ui.py` covers the built UI page and headers, the built asset files
+and the legacy static files, Origin and content-type refusals, meta, resume/job parsing from text
 and upload, the multi-resume page-range response, the full start to report flow
 and saved files (including the methods snapshot and certificate counts),
 bundle download, rank detail, session reload and clean errors, lazy session
@@ -269,6 +271,6 @@ used as design references:
 | multi-step progress rail | `stepper` | `@knowns-ui` |
 | app sidebar | `sidebar` | `@knowns-ui` |
 
-All of these are React registry items. This UI is offline and
-standard-library-first, so none were installed: the design ideas were rebuilt
-with plain HTML, CSS and JavaScript in `app/ui/`.
+These React registry ideas now inform the React frontend in `frontend/`, which
+uses shadcn/ui components and the Radix base (see `frontend/PRESET.md`). All
+runtime assets stay local, so the UI remains offline.

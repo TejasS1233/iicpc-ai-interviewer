@@ -66,7 +66,7 @@ def natural(probe, interviewer):
     if context is not None:
         intro = "%s is a project I wrote myself." % context.project.name
     else:
-        intro = "In my own work as a %s I wrote this myself." % probe.project
+        intro = "In my own work I did this myself."
     body = ""
     if lead:
         body = " The main pieces are %s." % _join(lead)

@@ -190,7 +190,13 @@ def _section_lines(lines: list[str]) -> tuple[list[tuple[str, str, bool]], bool]
                 # "Nice to have: experience with Terraform" carries its first
                 # item on the same line.
                 rest = heading_text[category_match.end() :].strip(" :")
-                if rest and CATEGORY_TAIL.match(rest) is None:
+                rest_no_paren = normalize_ws(re.sub(r"\([^)]*\)", " ", rest))
+                if (
+                    rest
+                    and CATEGORY_TAIL.match(rest) is None
+                    and CATEGORY_TAIL.match(rest_no_paren) is None
+                    and REQUIREMENT_HEADING.match(rest_no_paren) is None
+                ):
                     picked.append((rest, category, True))
                 continue
         heading_like = len(stripped) <= 90 and (

@@ -258,5 +258,82 @@
         "weight": 3
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "research_method",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through a study or experiment you designed. What question did it answer, and how did you measure it?",
+      "reason": "Role question: tests how the candidate describes a method and its measure.",
+      "rubric": [
+        [
+          "question",
+          "hypothesis",
+          "goal"
+        ],
+        [
+          "method",
+          "dataset",
+          "measure"
+        ],
+        [
+          "result",
+          "baseline",
+          "error"
+        ]
+      ],
+      "follow_up": "What result would have made you change the method?"
+    },
+    {
+      "key": "research_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about a piece of research you did yourself. Which part did you design, and which part did you build or analyse?",
+      "reason": "Role question: separates the candidate's research work from the rest.",
+      "rubric": [
+        [
+          "designed",
+          "wrote",
+          "built"
+        ],
+        [
+          "experiment",
+          "analysis",
+          "code"
+        ],
+        [
+          "result",
+          "fixed",
+          "test"
+        ]
+      ],
+      "follow_up": "Which part was hardest to reproduce?"
+    },
+    {
+      "key": "research_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made between sample size and time or compute in a study. Why did you choose it?",
+      "reason": "Role question: asks for a study design trade-off.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "sample",
+          "data",
+          "size"
+        ],
+        [
+          "time",
+          "compute",
+          "cost"
+        ]
+      ],
+      "follow_up": "What would you do with more compute?"
+    }
+  ]
 }

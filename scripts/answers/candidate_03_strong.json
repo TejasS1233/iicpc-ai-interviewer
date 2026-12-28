@@ -19,27 +19,27 @@
     },
     {
       "question": null,
-      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are file, one and organise. It also has python, service, small and tool."
-    },
-    {
-      "question": null,
-      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are conn, raise and store. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
-    },
-    {
-      "question": null,
-      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are assertEqual, parcels and call. It also has fail. The test asserts the behaviour and would fail if the code returned the wrong result."
-    },
-    {
-      "question": null,
-      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are conn, raise and store. It also has break. Under that load the step and the lock break first; I would add a cache and a queue, then measure."
-    },
-    {
-      "question": null,
       "answer": "Roomsplit is a project I wrote myself. The main pieces are names, paise and owes. It also has wrote. I wrote this first, then fixed it after a failing test; the commit shows the change."
     },
     {
       "question": null,
+      "answer": "In my own work as a Backend Engineer I wrote this myself. The main pieces are log, reproduce and rollback."
+    },
+    {
+      "question": null,
+      "answer": "In my own work as a Backend Engineer I wrote this myself. The main pieces are wrote, endpoint and review. I wrote this first, then fixed it after a failing test; the commit shows the change."
+    },
+    {
+      "question": null,
+      "answer": "In my own work as a Backend Engineer I wrote this myself. The main pieces are because, latency and reliability."
+    },
+    {
+      "question": null,
       "answer": "Parcel Tracker is a project I wrote myself. The main pieces are apis, choice and code. It also has design, endpoint, explain and format."
+    },
+    {
+      "question": null,
+      "answer": "Parcel Tracker is a project I wrote myself. The main pieces are conn, raise and store. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
     }
   ]
 }

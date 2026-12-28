@@ -266,5 +266,82 @@
         "weight": 2
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "data_pipeline",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through an ETL or data pipeline you built. What were the input and the output?",
+      "reason": "Role question: tests how the candidate describes a data pipeline.",
+      "rubric": [
+        [
+          "input",
+          "output",
+          "result"
+        ],
+        [
+          "extract",
+          "transform",
+          "load"
+        ],
+        [
+          "test",
+          "check",
+          "validate"
+        ]
+      ],
+      "follow_up": "What happens to the pipeline when a run fails halfway?"
+    },
+    {
+      "key": "data_quality",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about a data quality check you wrote yourself. What did it catch, and what did you change?",
+      "reason": "Role question: separates the candidate's data work and its effect.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "added"
+        ],
+        [
+          "check",
+          "duplicate",
+          "missing"
+        ],
+        [
+          "fixed",
+          "changed",
+          "alert"
+        ]
+      ],
+      "follow_up": "Which bad row would your check still miss?"
+    },
+    {
+      "key": "data_choice",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Why did you choose the storage or processing tool you used for a data task, and which alternative did you reject?",
+      "reason": "Role question: asks for a data tool trade-off and its reason.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "sql",
+          "warehouse",
+          "file"
+        ],
+        [
+          "cost",
+          "speed",
+          "scale"
+        ]
+      ],
+      "follow_up": "What would break if the data grew ten times larger?"
+    }
+  ]
 }

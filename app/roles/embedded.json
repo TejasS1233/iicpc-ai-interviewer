@@ -56,5 +56,82 @@
       {"word": "device driver", "weight": 3},
       {"word": "embedded c", "weight": 4}
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "embedded_debug",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through how you would debug a device that crashes only after running for hours.",
+      "reason": "Role question: tests how the candidate debugs a long-running device failure.",
+      "rubric": [
+        [
+          "log",
+          "trace",
+          "watchdog"
+        ],
+        [
+          "reproduce",
+          "test",
+          "measure"
+        ],
+        [
+          "memory",
+          "stack",
+          "leak"
+        ]
+      ],
+      "follow_up": "Which tool would you reach for first, and why?"
+    },
+    {
+      "key": "embedded_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about firmware or hardware code you wrote yourself. Which part did you build, and which part did you test?",
+      "reason": "Role question: separates the candidate's device work from the rest.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "implemented"
+        ],
+        [
+          "driver",
+          "sensor",
+          "interrupt"
+        ],
+        [
+          "test",
+          "measure",
+          "fix"
+        ]
+      ],
+      "follow_up": "Which timing or memory bug was hardest to find?"
+    },
+    {
+      "key": "embedded_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made between memory use and responsiveness in an embedded system. Why did you choose it?",
+      "reason": "Role question: asks for a memory and latency trade-off.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "memory",
+          "buffer",
+          "ram"
+        ],
+        [
+          "latency",
+          "fast",
+          "response"
+        ]
+      ],
+      "follow_up": "What would you change if the device lost power without warning?"
+    }
+  ]
 }

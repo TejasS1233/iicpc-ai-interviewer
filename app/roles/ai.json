@@ -1,0 +1,326 @@
+{
+  "version": 1,
+  "id": "ai",
+  "title": "AI Engineer",
+  "family": "data",
+  "evidence": {
+    "required": [
+      "code",
+      "commit"
+    ],
+    "preferred": [
+      "tests",
+      "build"
+    ],
+    "code_expected": true
+  },
+  "concepts": {
+    "agents": [
+      "agent",
+      "agentic",
+      "tool use",
+      "tool calling",
+      "function calling",
+      "workflow",
+      "planner",
+      "orchestration"
+    ],
+    "evaluation": [
+      "eval",
+      "evaluation",
+      "benchmark",
+      "rubric",
+      "accuracy",
+      "precision",
+      "recall",
+      "baseline",
+      "test set",
+      "regression"
+    ],
+    "llm": [
+      "llm",
+      "large language model",
+      "language model",
+      "transformer",
+      "token",
+      "context window",
+      "fine-tune",
+      "fine-tuning",
+      "inference"
+    ],
+    "prompt_engineering": [
+      "prompt",
+      "prompting",
+      "system prompt",
+      "few-shot",
+      "chain of thought",
+      "prompt template",
+      "guardrail"
+    ],
+    "rag": [
+      "rag",
+      "retrieval",
+      "retrieval augmented generation",
+      "embedding",
+      "embeddings",
+      "vector store",
+      "vector database",
+      "chunking",
+      "rerank",
+      "semantic search"
+    ],
+    "safety": [
+      "prompt injection",
+      "jailbreak",
+      "guardrail",
+      "moderation",
+      "pii",
+      "redact",
+      "redaction",
+      "hallucination",
+      "fallback"
+    ],
+    "testing": [
+      "test",
+      "tests",
+      "pytest",
+      "unittest",
+      "coverage",
+      "integration test",
+      "unit test",
+      "mock",
+      "fixture"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "step",
+        "first",
+        "then"
+      ],
+      [
+        "input",
+        "output",
+        "result"
+      ],
+      [
+        "test",
+        "tests",
+        "tested"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "built",
+        "implemented"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "changed",
+        "fixed",
+        "iterated"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "trade",
+        "cost",
+        "alternative"
+      ],
+      [
+        "latency",
+        "quality",
+        "cost"
+      ]
+    ],
+    "job_fit": [
+      [
+        "code",
+        "project",
+        "built"
+      ],
+      [
+        "test",
+        "tests",
+        "evaluation"
+      ]
+    ]
+  },
+  "constraints": [
+    "the model returns an answer that cites no source",
+    "the prompt size doubles and the latency budget stays the same",
+    "one tool call fails or times out during a run"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and which part of it is your own work?",
+        "reason": "Level 1: establish what the project is and where the candidate's part begins."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how {project} works, from the input it receives to the result it produces.",
+        "reason": "Level 2: a concrete mechanism, not a summary of the README."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you write yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the most consequential decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What breaks first in {project}, and what would you change?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "ai engineer",
+        "weight": 5
+      },
+      {
+        "word": "artificial intelligence",
+        "weight": 4
+      },
+      {
+        "word": "genai",
+        "weight": 4
+      },
+      {
+        "word": "generative ai",
+        "weight": 4
+      },
+      {
+        "word": "llm",
+        "weight": 4
+      },
+      {
+        "word": "large language model",
+        "weight": 4
+      },
+      {
+        "word": "retrieval augmented generation",
+        "weight": 4
+      },
+      {
+        "word": "agentic",
+        "weight": 3
+      },
+      {
+        "word": "rag",
+        "weight": 3
+      },
+      {
+        "word": "prompt engineering",
+        "weight": 3
+      }
+    ]
+  },
+  "general_questions": [
+    {
+      "key": "ai_pipeline",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through how you would build a feature that uses a large language model, from input to answer.",
+      "reason": "Role question: tests how the candidate designs an AI feature end to end.",
+      "rubric": [
+        [
+          "prompt",
+          "context",
+          "retrieval"
+        ],
+        [
+          "output",
+          "answer",
+          "test"
+        ],
+        [
+          "check",
+          "validate",
+          "fallback"
+        ]
+      ],
+      "follow_up": "How would you stop the model from making up an answer?"
+    },
+    {
+      "key": "ai_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about an AI feature or agent you built yourself. Which part did you implement, and which part used a framework or a model?",
+      "reason": "Role question: separates the candidate's AI work from the rest.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "implemented"
+        ],
+        [
+          "prompt",
+          "tool",
+          "agent"
+        ],
+        [
+          "tested",
+          "evaluated",
+          "fixed"
+        ]
+      ],
+      "follow_up": "Which failure of the model was hardest to catch?"
+    },
+    {
+      "key": "ai_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made when using a model: cost, latency or accuracy. Why did you choose that point?",
+      "reason": "Role question: asks for an AI cost or latency trade-off and its reason.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "cost",
+          "latency",
+          "tokens"
+        ],
+        [
+          "accuracy",
+          "quality",
+          "result"
+        ]
+      ],
+      "follow_up": "What would you change if the model price doubled?"
+    }
+  ]
+}

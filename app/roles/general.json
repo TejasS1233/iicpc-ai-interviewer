@@ -208,5 +208,82 @@
         "weight": 3
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "general_story",
+      "area": "understanding",
+      "level": 2,
+      "question": "Tell me about a piece of work you are proud of. What was the goal, and what was the result?",
+      "reason": "Role question: tests how the candidate explains a piece of work.",
+      "rubric": [
+        [
+          "goal",
+          "problem",
+          "result"
+        ],
+        [
+          "first",
+          "then",
+          "step"
+        ],
+        [
+          "test",
+          "check",
+          "review"
+        ]
+      ],
+      "follow_up": "What would you do differently next time?"
+    },
+    {
+      "key": "general_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Describe a task where you did most of the work yourself. What did you build, and what did you change?",
+      "reason": "Role question: asks what work the candidate did personally.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "led"
+        ],
+        [
+          "first",
+          "then",
+          "later"
+        ],
+        [
+          "changed",
+          "fixed",
+          "improved"
+        ]
+      ],
+      "follow_up": "Which part did you have to fix more than once?"
+    },
+    {
+      "key": "general_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a decision where you had to choose between two options. Why did you choose one, and what did you give up?",
+      "reason": "Role question: asks for a decision and the trade-off behind it.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "option",
+          "alternative",
+          "trade"
+        ],
+        [
+          "cost",
+          "time",
+          "risk"
+        ]
+      ],
+      "follow_up": "What would make you choose the other option?"
+    }
+  ]
 }

@@ -225,5 +225,82 @@
         "weight": 2
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "fullstack_request",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through a request in a web application you built, from the browser click to the response.",
+      "reason": "Role question: tests how the candidate describes a full request path.",
+      "rubric": [
+        [
+          "client",
+          "browser",
+          "request"
+        ],
+        [
+          "route",
+          "api",
+          "server"
+        ],
+        [
+          "database",
+          "response",
+          "render"
+        ]
+      ],
+      "follow_up": "Where would you look first if the response is slow?"
+    },
+    {
+      "key": "fullstack_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about a full-stack feature you built yourself. What did you write on the front end and on the back end?",
+      "reason": "Role question: separates the candidate's full-stack work from the rest.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "implemented"
+        ],
+        [
+          "component",
+          "page",
+          "api"
+        ],
+        [
+          "test",
+          "review",
+          "deploy"
+        ]
+      ],
+      "follow_up": "Which side was harder, and why?"
+    },
+    {
+      "key": "fullstack_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made between server work and browser work in a web application. Why did you choose it?",
+      "reason": "Role question: asks for a client and server trade-off.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "server",
+          "api",
+          "client"
+        ],
+        [
+          "fast",
+          "cache",
+          "state"
+        ]
+      ],
+      "follow_up": "What would you change with ten times the users?"
+    }
+  ]
 }

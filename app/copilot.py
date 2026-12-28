@@ -480,7 +480,8 @@ class Interviewer:
                 )
             )
         extras = self.project_probes + self.experience_probes + self.item_probes
-        self.queue = planner.order_questions(self.contexts, extras=extras)
+        self.role_probes = probe_mod.build_role_probes(self.role)
+        self.queue = planner.order_questions(self.contexts, extras=extras, general=self.role_probes)
         self.index = 0
         project_names = [context.project.name for context in self.contexts]
         self.robust = (
@@ -495,7 +496,9 @@ class Interviewer:
         )
 
         brief_projects = [self._brief_project(context) for context in self.contexts]
-        plan = planner.plan_for_brief(self.contexts, extras=extras, verdicts=self.verdicts)
+        plan = planner.plan_for_brief(
+            self.contexts, extras=extras, verdicts=self.verdicts, general=self.role_probes
+        )
         total_claims = sum(len(verdicts) for verdicts in self.verdicts.values())
         contradicted = sum(
             1 for verdicts in self.verdicts.values() for verdict in verdicts if verdict.status == CONTRADICTED
@@ -527,6 +530,7 @@ class Interviewer:
             "Interviewing %s for %s (%s). %d project(s), %d claim(s): %d verified, %d contradicted, "
             "%d unverifiable. %d resume item(s) parsed (%d tier 1, %d tier 2); credentials and "
             "publications are never treated as contradictions. %d question(s) planned across %d area(s). "
+            "%d stored role question(s) for %s are in the pool. "
             "Every score in the report is scored from rubric coverage, not from how polished an answer "
             "sounds. %s%s"
             % (
@@ -543,6 +547,8 @@ class Interviewer:
                 tier2,
                 len(self.queue),
                 len({step["area"] for step in plan}),
+                len(self.role_probes),
+                self.role.title,
                 _requirement_note(len(self.requirements), self.requirement_source),
                 resume_note,
             )
@@ -748,9 +754,12 @@ class Interviewer:
         key = root.key + ("_follow" if depth == 0 else "_follow2")
         next_static = None
         if depth == 0:
-            next_static = (
-                "Can you point to one file, function or commit in %s that shows that?" % root.project
-            )
+            if "general" in root.tags:
+                next_static = "Can you give one concrete example from your own work that shows that?"
+            else:
+                next_static = (
+                    "Can you point to one file, function or commit in %s that shows that?" % root.project
+                )
             if normalize_ws(next_static).lower() in {normalize_ws(turn.question).lower() for turn in self.turns}:
                 next_static = "What concrete change in the code came from that work?"
         follow_probe = probe_mod.Probe(

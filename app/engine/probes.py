@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from ..ingest.roles import RoleConfig
+from ..ingest.roles import RoleConfig, RoleSet
 from . import metrics as metrics_mod
 from .repo import CodeFile, RepoFacts
 from .resume import Requirement, ResumeProject
@@ -449,6 +449,30 @@ def build_probes(
             probes.append(numeric)
 
     return probes
+
+
+def build_role_probes(role: RoleSet | RoleConfig) -> list[Probe]:
+    """Stored role questions that do not depend on a repository project.
+
+    Each probe is labelled with the role title, not a project name, so the
+    project verdicts and project notes never read these turns as project
+    evidence. The rubric comes straight from the role config.
+    """
+    return [
+        Probe(
+            key="general_" + item.key,
+            area=item.area,
+            level=item.level,
+            project=role.title,
+            question=item.question,
+            reason=item.reason,
+            evidence=(),
+            rubric=item.rubric,
+            follow_up=item.follow_up,
+            tags=("general", "role", role.id, item.area),
+        )
+        for item in role.general_questions
+    ]
 
 
 def _metric_probes(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> list[Probe]:

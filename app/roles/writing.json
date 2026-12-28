@@ -248,5 +248,82 @@
         "weight": 2
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "writing_clarity",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through how you would rewrite a complex process guide so a new user can follow it.",
+      "reason": "Role question: tests how the candidate edits for a reader.",
+      "rubric": [
+        [
+          "reader",
+          "audience",
+          "goal"
+        ],
+        [
+          "step",
+          "order",
+          "section"
+        ],
+        [
+          "example",
+          "edit",
+          "test"
+        ]
+      ],
+      "follow_up": "How would you check that the guide works for a new reader?"
+    },
+    {
+      "key": "writing_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about a piece of writing you created yourself. What did you write, and what did an editor change?",
+      "reason": "Role question: separates the candidate's writing work from the rest.",
+      "rubric": [
+        [
+          "wrote",
+          "created",
+          "edited"
+        ],
+        [
+          "draft",
+          "guide",
+          "document"
+        ],
+        [
+          "review",
+          "feedback",
+          "changed"
+        ]
+      ],
+      "follow_up": "Which edit improved it most, and why?"
+    },
+    {
+      "key": "writing_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made between completeness and brevity in a document. Why did you choose it?",
+      "reason": "Role question: asks for a writing trade-off and its reason.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "short",
+          "brief",
+          "long"
+        ],
+        [
+          "detail",
+          "complete",
+          "scope"
+        ]
+      ],
+      "follow_up": "What would you cut if the limit were halved?"
+    }
+  ]
 }

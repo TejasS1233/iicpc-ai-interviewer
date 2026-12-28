@@ -264,5 +264,82 @@
         "weight": 1
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "frontend_accessibility",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through how you would make a form usable for a keyboard-only user and a screen reader.",
+      "reason": "Role question: tests how the candidate builds an accessible form.",
+      "rubric": [
+        [
+          "label",
+          "aria",
+          "focus"
+        ],
+        [
+          "keyboard",
+          "tab",
+          "order"
+        ],
+        [
+          "test",
+          "screen",
+          "reader"
+        ]
+      ],
+      "follow_up": "Which accessibility check is easiest to forget, and why?"
+    },
+    {
+      "key": "frontend_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about a UI feature you built yourself. Which component did you write, and what did you change after review?",
+      "reason": "Role question: separates the candidate's UI work from the rest.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "designed"
+        ],
+        [
+          "component",
+          "page",
+          "state"
+        ],
+        [
+          "review",
+          "test",
+          "fixed"
+        ]
+      ],
+      "follow_up": "Which change improved the experience most?"
+    },
+    {
+      "key": "frontend_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made between loading speed and visual quality. Why did you choose it?",
+      "reason": "Role question: asks for a frontend performance trade-off.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "bundle",
+          "image",
+          "load"
+        ],
+        [
+          "render",
+          "layout",
+          "view"
+        ]
+      ],
+      "follow_up": "What would you do on a slow mobile connection?"
+    }
+  ]
 }

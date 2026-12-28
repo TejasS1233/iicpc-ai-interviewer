@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "id": "sde",
+  "title": "Software Development Engineer",
+  "family": "software",
+  "evidence": {
+    "required": [
+      "code",
+      "commit"
+    ],
+    "preferred": [
+      "tests",
+      "build"
+    ],
+    "code_expected": true
+  },
+  "concepts": {
+    "algorithms": [
+      "algorithm",
+      "algorithms",
+      "complexity",
+      "big o",
+      "sorting",
+      "searching",
+      "dynamic programming",
+      "recursion",
+      "graph",
+      "tree",
+      "heap",
+      "hash map"
+    ],
+    "api_design": [
+      "api",
+      "rest",
+      "endpoint",
+      "http",
+      "graphql",
+      "grpc",
+      "openapi",
+      "request validation",
+      "pagination",
+      "idempotency"
+    ],
+    "data_structures": [
+      "array",
+      "list",
+      "linked list",
+      "stack",
+      "queue",
+      "hash map",
+      "hash table",
+      "set",
+      "tree",
+      "graph",
+      "heap"
+    ],
+    "debugging": [
+      "debug",
+      "debugger",
+      "breakpoint",
+      "log",
+      "logging",
+      "stack trace",
+      "reproduce",
+      "root cause",
+      "profile",
+      "profilers"
+    ],
+    "object_oriented": [
+      "object-oriented",
+      "oop",
+      "class",
+      "interface",
+      "inheritance",
+      "polymorphism",
+      "encapsulation",
+      "design pattern"
+    ],
+    "persistence": [
+      "database",
+      "sql",
+      "postgres",
+      "sqlite",
+      "mysql",
+      "storage",
+      "schema",
+      "migration",
+      "transaction",
+      "index"
+    ],
+    "testing": [
+      "test",
+      "tests",
+      "pytest",
+      "unittest",
+      "junit",
+      "coverage",
+      "integration test",
+      "unit test",
+      "mock",
+      "fixture",
+      "end-to-end"
+    ],
+    "version_control": [
+      "git",
+      "github",
+      "gitlab",
+      "branch",
+      "merge",
+      "pull request",
+      "commit",
+      "code review"
+    ]
+  },
+  "rubrics": {
+    "understanding": [
+      [
+        "step",
+        "first",
+        "then"
+      ],
+      [
+        "input",
+        "output",
+        "result"
+      ],
+      [
+        "test",
+        "tests",
+        "tested"
+      ]
+    ],
+    "ownership": [
+      [
+        "wrote",
+        "built",
+        "implemented"
+      ],
+      [
+        "first",
+        "then",
+        "later"
+      ],
+      [
+        "changed",
+        "fixed",
+        "refactored"
+      ]
+    ],
+    "design_reasoning": [
+      [
+        "because",
+        "reason",
+        "chose"
+      ],
+      [
+        "trade",
+        "cost",
+        "alternative"
+      ],
+      [
+        "simple",
+        "clear",
+        "maintain"
+      ]
+    ],
+    "job_fit": [
+      [
+        "code",
+        "project",
+        "built"
+      ],
+      [
+        "test",
+        "tests",
+        "testing"
+      ]
+    ]
+  },
+  "constraints": [
+    "the input grows to a million records",
+    "the code must run on a machine with very little memory",
+    "one dependency fails on every tenth call"
+  ],
+  "probes": {
+    "understanding": [
+      {
+        "key": "role_what",
+        "level": 1,
+        "template": "In a few sentences, what is {project}, and which part of it is your own work?",
+        "reason": "Level 1: establish what the project is and where the candidate's part begins."
+      },
+      {
+        "key": "role_how",
+        "level": 2,
+        "template": "Walk me through how {project} works, from the input it receives to the result it produces.",
+        "reason": "Level 2: a concrete mechanism, not a summary of the README."
+      }
+    ],
+    "ownership": [
+      {
+        "key": "role_ownership",
+        "level": 3,
+        "template": "Which parts of {project} did you write yourself, and which parts did someone else contribute?",
+        "reason": "Ownership: separate the candidate's work from the rest of the artifact."
+      }
+    ],
+    "design_reasoning": [
+      {
+        "key": "role_why",
+        "level": 3,
+        "template": "What was the most consequential decision in {project}, and which alternative did you reject?",
+        "reason": "Level 3: a trade-off with a real alternative, in the candidate's own words."
+      }
+    ],
+    "adapt": [
+      {
+        "key": "role_adapt",
+        "level": 4,
+        "template": "Suppose {focus}. What breaks first in {project}, and what would you change?",
+        "reason": "Level 4: extend the work under a constraint it was not designed for."
+      }
+    ]
+  },
+  "detect": {
+    "keywords": [
+      {
+        "word": "sde",
+        "weight": 5
+      },
+      {
+        "word": "software development engineer",
+        "weight": 5
+      },
+      {
+        "word": "software engineer",
+        "weight": 2
+      },
+      {
+        "word": "computer science",
+        "weight": 3
+      },
+      {
+        "word": "data structures",
+        "weight": 2
+      },
+      {
+        "word": "algorithms",
+        "weight": 2
+      }
+    ]
+  },
+  "general_questions": [
+    {
+      "key": "sde_debug",
+      "area": "understanding",
+      "level": 2,
+      "question": "A bug is reported in code you wrote. Walk me through how you find the cause and confirm the fix.",
+      "reason": "Role question: tests how the candidate debugs and verifies a fix.",
+      "rubric": [
+        [
+          "reproduce",
+          "repro",
+          "log"
+        ],
+        [
+          "test",
+          "check",
+          "debug"
+        ],
+        [
+          "cause",
+          "root",
+          "fixed"
+        ]
+      ],
+      "follow_up": "Which test would you add so the bug cannot return?"
+    },
+    {
+      "key": "sde_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about a feature you built yourself from start to finish. What did you design, and what did you review or change?",
+      "reason": "Role question: separates the candidate's feature work from the rest.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "designed"
+        ],
+        [
+          "test",
+          "tests",
+          "review"
+        ],
+        [
+          "changed",
+          "fixed",
+          "shipped"
+        ]
+      ],
+      "follow_up": "Which part would you design differently now?"
+    },
+    {
+      "key": "sde_design",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe one trade-off you made in a recent program between simplicity and performance, and why you chose it.",
+      "reason": "Role question: asks for a code design trade-off and its reason.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "simple",
+          "clear",
+          "readable"
+        ],
+        [
+          "fast",
+          "speed",
+          "memory"
+        ]
+      ],
+      "follow_up": "How would you know the simpler version was too slow?"
+    }
+  ]
+}

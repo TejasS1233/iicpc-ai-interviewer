@@ -93,6 +93,21 @@ ANSWERS = {
         "standard library is enough for small data files and a plain text format is easy to test; the unittest "
         "tests cover the store, the parser and the export."
     ),
+    "data_pipeline": (
+        "The input is the notes file and the output is a sorted list from find, so the result is a set of matching notes. "
+        "First extract reads each JSON line, then transform splits the query words, then load returns the result list. "
+        "I also validate each line with a check and a test that skips a cut-off line."
+    ),
+    "data_quality": (
+        "I wrote the data quality check myself and added it to the store tests. The check catches a duplicate note id "
+        "or a missing tag in the JSON line, and it raises an alert in the test. I fixed the store and changed the parser "
+        "so a bad line is skipped."
+    ),
+    "data_choice": (
+        "I chose an append-only JSON Lines file because it is cheap and the reason is that the notes are small and a "
+        "plain file is easy to test. I rejected a SQL database or warehouse because the cost and scale of a server was "
+        "too much, and the file is faster to start."
+    ),
     "fallback": (
         "I wrote selfchat by myself in Python with 61 unittest tests, and Tlawng Raft by myself in JavaScript with 30 "
         "Node.js tests. I chose a fixed timestep and a seeded random generator for the game, and an append-only JSON "
@@ -125,6 +140,12 @@ def answer_for(question: str) -> str:
         return ANSWERS["own_raft"]
     if "the job asks for python" in lowered:
         return ANSWERS["job_python"]
+    if "etl or data pipeline" in lowered:
+        return ANSWERS["data_pipeline"]
+    if "data quality check" in lowered:
+        return ANSWERS["data_quality"]
+    if "storage or processing tool" in lowered:
+        return ANSWERS["data_choice"]
     return ANSWERS["fallback"]
 
 

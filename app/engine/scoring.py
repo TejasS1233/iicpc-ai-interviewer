@@ -194,9 +194,12 @@ def _score(
                 found.append(name)
         specifics = tuple(unique(found)[:12])
 
-    if coverage >= RUBRIC_PASS and len(hits) >= min(RUBRIC_MIN_HITS, len(groups)):
+    min_hits = min(RUBRIC_MIN_HITS, len(groups))
+    if coverage >= RUBRIC_PASS and len(hits) >= min_hits:
         level = probe.level
-    elif coverage >= RUBRIC_PARTIAL:
+    elif coverage >= RUBRIC_PARTIAL and ("general" not in probe.tags or len(hits) >= min_hits):
+        # A stored role question has no code anchor, so one fluent keyword is
+        # not enough for partial credit. Two rubric points are required.
         level = max(1, probe.level - 1)
     else:
         level = None
@@ -707,13 +710,17 @@ def notes_from(verdicts_by_project: dict[str, list[ClaimVerdict]], turns: list[T
                 }
             )
         elif turn.level >= 3:
-            verified.append(
-                {
-                    "text": "Turn %d reached level %d on %s: %s"
-                    % (turn.number, turn.level, turn.area, turn.assessment),
-                    "evidence": turn.evidence,
-                }
-            )
+            # A stored role question has no repository evidence, so its answer
+            # stays in the report's skill level and turn list but not as a
+            # repository-verified note. Project turns keep their note.
+            if any(item.get("type") in ("code", "commit", "build") for item in turn.evidence):
+                verified.append(
+                    {
+                        "text": "Turn %d reached level %d on %s: %s"
+                        % (turn.number, turn.level, turn.area, turn.assessment),
+                        "evidence": turn.evidence,
+                    }
+                )
     if not turns:
         unclear.append({"text": "No answer was recorded, so no interview evidence exists.", "evidence": []})
     return {"verified": verified[:20], "contradicted": contradicted[:20], "unclear": unclear[:20]}

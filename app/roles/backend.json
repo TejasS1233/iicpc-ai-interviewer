@@ -300,5 +300,82 @@
         "weight": 1
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "backend_incident",
+      "area": "understanding",
+      "level": 2,
+      "question": "A service you own starts returning errors after a deploy. Walk me through how you would find the cause.",
+      "reason": "Role question: tests how the candidate debugs a live backend failure.",
+      "rubric": [
+        [
+          "log",
+          "logs",
+          "metric"
+        ],
+        [
+          "reproduce",
+          "check",
+          "test"
+        ],
+        [
+          "rollback",
+          "fix",
+          "changed"
+        ]
+      ],
+      "follow_up": "Which clue would tell you the database is the cause rather than the code?"
+    },
+    {
+      "key": "backend_api_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about an API or service you built yourself. Which part did you design, and which part did someone else contribute?",
+      "reason": "Role question: separates the candidate's backend work from the rest.",
+      "rubric": [
+        [
+          "wrote",
+          "built",
+          "designed"
+        ],
+        [
+          "endpoint",
+          "api",
+          "request"
+        ],
+        [
+          "review",
+          "test",
+          "deploy"
+        ]
+      ],
+      "follow_up": "Which endpoint was the hardest to get right, and why?"
+    },
+    {
+      "key": "backend_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made between speed and reliability in a backend service. What did you choose, and why?",
+      "reason": "Role question: asks for a concrete backend trade-off and its reason.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "latency",
+          "speed",
+          "throughput"
+        ],
+        [
+          "reliability",
+          "retry",
+          "failover"
+        ]
+      ],
+      "follow_up": "What would you change if the traffic doubled?"
+    }
+  ]
 }

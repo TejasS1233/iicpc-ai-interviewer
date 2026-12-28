@@ -58,12 +58,15 @@ def load_candidate(candidate, job_override=None):
 
 
 def natural(probe, interviewer):
-    project = next(c for c in interviewer.contexts if c.project.name == probe.project).project
+    context = next((c for c in interviewer.contexts if c.project.name == probe.project), None)
     terms = [group[0] for group in probe.rubric if group and group[0]]
     domain = [t for t in terms if not t.isdigit()]
     lead = domain[:3]
     rest = domain[3:7]
-    intro = "%s is a project I wrote myself." % project.name
+    if context is not None:
+        intro = "%s is a project I wrote myself." % context.project.name
+    else:
+        intro = "In my own work as a %s I wrote this myself." % probe.project
     body = ""
     if lead:
         body = " The main pieces are %s." % _join(lead)

@@ -60,6 +60,53 @@ def test_a_job_requirement_is_never_asked_twice():
     assert len(keys) == len(set(keys))
 
 
+def test_role_questions_join_the_budget_after_both_ownership_probes():
+    contexts = [context("P"), context("Q")]
+    general = [
+        probe("general_one", 2, "understanding", "Role"),
+        probe("general_two", 3, "ownership", "Role"),
+        probe("general_three", 3, "design_reasoning", "Role"),
+        probe("general_four", 2, "job_fit", "Role"),
+    ]
+    script = order_questions(contexts, general=general)
+    assert len(script) <= MAX_QUESTIONS
+    keys = [probe_.key for probe_ in script]
+    ownership_positions = [index for index, key in enumerate(keys) if key == "ownership_history"]
+    general_positions = [index for index, key in enumerate(keys) if key.startswith("general_")]
+    assert len(ownership_positions) == 2
+    assert general_positions == list(range(max(ownership_positions) + 1, max(ownership_positions) + 4))
+    assert keys.count("general_one") == 1 and keys.count("general_three") == 1
+    assert "general_four" not in keys
+    for probe_ in script:
+        assert probe_.asked
+
+
+def test_role_questions_do_not_change_the_script_without_them():
+    first = order_questions([context("P"), context("Q")])
+    second = order_questions([context("P"), context("Q")], general=[])
+    assert [probe_.key for probe_ in first] == [probe_.key for probe_ in second]
+    assert not any(probe_.key.startswith("general_") for probe_ in first)
+
+
+def test_a_projectless_script_keeps_the_first_extra_then_role_questions():
+    extras = [
+        probe("claim_extra", 2, "ownership", "Cert"),
+        probe("item_extra", 2, "understanding", "Award"),
+    ]
+    general = [probe("general_one", 2, "understanding", "Role")]
+    script = order_questions([], extras=extras, general=general)
+    assert [probe_.key for probe_ in script] == ["claim_extra", "general_one", "item_extra"]
+
+
+def test_brief_plan_notes_role_questions_and_keeps_four_areas():
+    general = [probe("general_one", 2, "understanding", "Role")]
+    plan = plan_for_brief([context("P")], general=general)
+    assert [entry["area"] for entry in plan] == ["understanding", "ownership", "design_reasoning", "job_fit"]
+    assert "Stored role questions" in plan[0]["focus"]
+    plain = plan_for_brief([context("P")])
+    assert "Stored role questions" not in plain[0]["focus"]
+
+
 def test_both_projects_appear_and_keep_their_own_probes():
     contexts = [context("P"), context("Q")]
     script = order_questions(contexts)

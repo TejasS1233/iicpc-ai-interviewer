@@ -235,5 +235,82 @@
         "weight": 2
       }
     ]
-  }
+  },
+  "general_questions": [
+    {
+      "key": "design_discovery",
+      "area": "understanding",
+      "level": 2,
+      "question": "Walk me through how you would turn a vague user request into a testable design.",
+      "reason": "Role question: tests how the candidate frames a design problem.",
+      "rubric": [
+        [
+          "user",
+          "interview",
+          "research"
+        ],
+        [
+          "problem",
+          "goal",
+          "need"
+        ],
+        [
+          "prototype",
+          "test",
+          "feedback"
+        ]
+      ],
+      "follow_up": "Which assumption would you test first?"
+    },
+    {
+      "key": "design_ownership",
+      "area": "ownership",
+      "level": 3,
+      "question": "Tell me about a design you created yourself. Which decisions were yours, and what did you change after feedback?",
+      "reason": "Role question: separates the candidate's design work from the rest.",
+      "rubric": [
+        [
+          "designed",
+          "made",
+          "created"
+        ],
+        [
+          "layout",
+          "flow",
+          "component"
+        ],
+        [
+          "changed",
+          "fixed",
+          "iterated"
+        ]
+      ],
+      "follow_up": "Which part did you cut, and why?"
+    },
+    {
+      "key": "design_tradeoff",
+      "area": "design_reasoning",
+      "level": 3,
+      "question": "Describe a trade-off you made between usability and delivery time. Why did you choose it?",
+      "reason": "Role question: asks for a design trade-off and its reason.",
+      "rubric": [
+        [
+          "because",
+          "reason",
+          "chose"
+        ],
+        [
+          "user",
+          "usable",
+          "clear"
+        ],
+        [
+          "time",
+          "deadline",
+          "scope"
+        ]
+      ],
+      "follow_up": "What would you do with one more week?"
+    }
+  ]
 }

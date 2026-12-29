@@ -38,18 +38,33 @@ def server(tmp_path):
         thread.join(timeout=5)
 
 
+_TOKENS: dict[str, str] = {}
+
+
 def _request(base, path, payload=None, headers=None):
     data = None
     request_headers = dict(headers or {})
+    if path.startswith("/api/session/") and not path.startswith("/api/session/start"):
+        token = _TOKENS.get(base)
+        if token:
+            request_headers.setdefault("X-Session-Token", token)
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         request_headers.setdefault("Content-Type", "application/json")
     request = urllib.request.Request(base + path, data=data, headers=request_headers, method="POST" if data is not None else "GET")
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            return response.status, response.headers, response.read()
+            status, response_headers, body = response.status, response.headers, response.read()
     except urllib.error.HTTPError as error:
-        return error.code, error.headers, error.read()
+        status, response_headers, body = error.code, error.headers, error.read()
+    if path == "/api/session/start" and status == 200:
+        try:
+            token = json.loads(body.decode("utf-8")).get("token")
+        except (ValueError, UnicodeDecodeError):
+            token = None
+        if isinstance(token, str) and token:
+            _TOKENS[base] = token
+    return status, response_headers, body
 
 
 def _json(base, path, payload=None):
@@ -360,6 +375,29 @@ def test_sessions_survive_reload_and_validation_errors_are_clean(server):
     assert status == 400 and "question" in body["error"].lower()
     status, body = _json(base, "/api/session/start", {"resume": {"path": str(SAMPLE / "resume.txt")}, "job": {"path": str(SAMPLE / "job_description.md")}, "mode": "weird"})
     assert status == 400
+
+
+def test_session_roles_follow_the_interview_mode(server):
+    base, _app = server
+    if not (SAMPLE / "resume.txt").exists():
+        pytest.skip("starter-kit candidate files are missing")
+    payload = {
+        "resume": {"path": str(SAMPLE / "resume.txt")},
+        "job": {"path": str(SAMPLE / "job_description.md")},
+        "repos": [],
+    }
+    status, body = _json(base, "/api/session/start", {**payload, "mode": "copilot"})
+    assert status == 200
+    assert body["role"] == "interviewer"
+    assert body["roles"] == ["interviewer", "viewee"]
+    status, body = _json(base, "/api/session/start", {**payload, "mode": "copilot", "role": "viewee"})
+    assert status == 200 and body["role"] == "viewee"
+    status, body = _json(base, "/api/session/start", {**payload, "mode": "ai_only"})
+    assert status == 200
+    assert body["role"] == "viewee"
+    assert body["roles"] == ["viewee"]
+    status, body = _json(base, "/api/session/start", {**payload, "mode": "ai_only", "role": "interviewer"})
+    assert status == 400 and "interviewer" in body["error"].lower()
 
 
 def test_an_open_interview_survives_a_server_restart(tmp_path):

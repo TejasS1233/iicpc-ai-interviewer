@@ -38,8 +38,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import copilot, viewer
+from app.engine import integrity as integrity_mod
 from app.engine import llm, security
 from app.engine import resume as resume_mod
+from app.engine import stt as stt_mod
 from app.ingest import items as items_mod
 from app.ingest import roles
 from app.ingest.resume import ReviewError
@@ -82,9 +84,14 @@ RUN_FILES = {
     "validation.json",
     "latency.json",
     "meta.json",
+    "integrity.json",
+    "events.json",
+    "events.csv",
+    "integrity_review.json",
     "data/resume.txt",
     "data/job_description.md",
 }
+SNAPSHOT_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png)$")
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; "
@@ -301,7 +308,29 @@ class UiApp:
         self.sessions_dir = os.path.join(self.runs_dir, "sessions")
         self.sessions: dict[str, dict] = {}
         self.lock = threading.RLock()
+        self.secret = self._load_secret()
         self._load_sessions()
+
+    def _load_secret(self) -> bytes:
+        """A local signing key for session links; kept beside the session files."""
+        os.makedirs(self.sessions_dir, exist_ok=True)
+        path = os.path.join(self.sessions_dir, ".secret")
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read().strip()
+            if len(data) >= 32:
+                return data
+        except OSError:
+            pass
+        data = os.urandom(32)
+        try:
+            with open(path, "wb") as handle:
+                handle.write(data)
+            if os.name == "posix":
+                os.chmod(path, 0o600)
+        except OSError:
+            pass
+        return data
 
     # ------------------------------------------------------------- metadata
     def meta(self) -> dict:
@@ -332,6 +361,9 @@ class UiApp:
             },
             "cache": llm.cache_stats(),
             "sample": sample,
+            "stt": stt_mod.status(),
+            "face": stt_mod.face_status(),
+            "integrity_thresholds": integrity_mod.THRESHOLDS,
             "constants": {
                 "rubric_pass": 0.50,
                 "rubric_partial": 0.25,
@@ -457,6 +489,13 @@ class UiApp:
                     os.environ["INTERVIEW_ALLOW_NETWORK"] = old_network
         candidate = interviewer.resume.name if interviewer.resume is not None else ""
         sid = "s-" + os.urandom(8).hex()
+        settings_in = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
+        practice = bool(payload.get("practice")) or bool(settings_in.get("practice"))
+        settings = integrity_mod.parse_settings({**settings_in, "practice": practice})
+        created = _now_iso()
+        token_info = integrity_mod.issue_token(self.secret, sid, created, settings["link_ttl_hours"])
+        brief_with_settings = dict(brief)
+        brief_with_settings["interview_settings"] = integrity_mod.public_settings(settings)
         sources = {}
         for name, facts in interviewer.repos.items():
             sources[name] = {
@@ -467,13 +506,27 @@ class UiApp:
             }
         session = {
             "id": sid,
-            "created": _now_iso(),
+            "created": created,
+            "started_at": created,
             "status": "active",
             "mode": amp["mode"],
+            "role": amp["role"],
+            "practice": practice,
+            "settings": settings,
+            "token": token_info["token"],
+            "token_expires_at": token_info["expires_at"],
             "candidate": candidate or "candidate",
             "interviewer": interviewer,
-            "brief": brief,
+            "brief": brief_with_settings,
             "turns": [],
+            "events": [],
+            "devices": {},
+            "timer": integrity_mod.new_timer(),
+            "question_asked_at": None,
+            "question_limit_seconds": None,
+            "question_meta": None,
+            "snapshots": [],
+            "consent": False,
             "calls": [
                 {
                     "method": "start",
@@ -482,6 +535,9 @@ class UiApp:
                         "job": {"path": amp["job_path"]},
                         "repos": amp["repos"],
                         "mode": amp["mode"],
+                        "role": amp["role"],
+                        "settings": integrity_mod.public_settings(settings),
+                        "practice": practice,
                     },
                     "result": brief,
                     "seconds": elapsed,
@@ -498,7 +554,9 @@ class UiApp:
                 "job": {"path": amp["job_path"], "title": _job_title(amp["job_path"])},
                 "repos": amp["repos"],
                 "mode": amp["mode"],
+                "role": amp["role"],
                 "fetch": amp["fetch"],
+                "settings": integrity_mod.public_settings(settings),
             },
             "sources": sources,
             "build_results": amp["build_results"],
@@ -540,6 +598,13 @@ class UiApp:
         mode = str(payload.get("mode") or "copilot").strip()
         if mode not in ("copilot", "ai_only"):
             raise UiError("mode must be copilot or ai_only")
+        role = str(payload.get("role") or "").strip()
+        if not role:
+            role = "interviewer" if mode == "copilot" else "viewee"
+        if role not in ("interviewer", "viewee"):
+            raise UiError("role must be interviewer or viewee")
+        if mode == "ai_only" and role == "interviewer":
+            raise UiError("ai_only mode has no interviewer role; the AI asks the questions and the human is the viewee")
         repos = []
         raw_repos = payload.get("repos") or []
         if not isinstance(raw_repos, list):
@@ -584,6 +649,7 @@ class UiApp:
             "review_path": review_path or "",
             "job_path": job_path,
             "mode": mode,
+            "role": role,
             "repos": repos,
             "build_results": build_results,
             "fetch": bool(payload.get("fetch")),
@@ -596,12 +662,70 @@ class UiApp:
             raise UiError("that interview session is not open; start a new interview", 404)
         return session
 
+    @staticmethod
+    def _roles_for_mode(mode: str) -> list:
+        return ["interviewer", "viewee"] if mode == "copilot" else ["viewee"]
+
+    def _session_settings(self, session: dict) -> dict:
+        settings = session.get("settings")
+        return settings if isinstance(settings, dict) else integrity_mod.default_settings()
+
+    def _session_timer(self, session: dict) -> dict:
+        timer = session.get("timer")
+        return timer if isinstance(timer, dict) else integrity_mod.new_timer()
+
+    def _next_event_seq(self, session: dict) -> int:
+        events = session.get("events") or []
+        if not events:
+            return 1
+        last = events[-1]
+        return int(last.get("seq") or len(events)) + 1 if isinstance(last, dict) else len(events) + 1
+
+    def _append_event(self, session: dict, kind: str, **fields) -> dict:
+        events = session.setdefault("events", [])
+        event = {
+            "seq": self._next_event_seq(session),
+            "type": kind,
+            "received_at": _now_iso(),
+        }
+        for key, value in fields.items():
+            if value is not None:
+                event[key] = value
+        events.append(event)
+        if len(events) > 5000:
+            del events[: len(events) - 5000]
+        return event
+
+    def _consent_given(self, session: dict) -> bool:
+        if session.get("consent"):
+            return True
+        return any(isinstance(e, dict) and e.get("type") == "consent" for e in session.get("events") or [])
+
+    def _session_integrity(self, session: dict) -> dict:
+        timer = dict(self._session_timer(session))
+        timer["paused_seconds"] = integrity_mod.timer_state(session, time.time()).get("paused_seconds")
+        return integrity_mod.evaluate(
+            session.get("turns") or [],
+            session.get("events") or [],
+            self._session_settings(session),
+            timer,
+            session.get("created"),
+            session.get("finished"),
+            session.get("devices") or {},
+            mode=session.get("mode") or "",
+            practice=bool(session.get("practice")),
+        )
+
     def _session_view(self, session: dict, include_brief: bool = True) -> dict:
+        default_role = "interviewer" if session["mode"] == "copilot" else "viewee"
+        settings = self._session_settings(session)
         view = {
             "id": session["id"],
             "created": session["created"],
             "status": session["status"],
             "mode": session["mode"],
+            "role": session.get("role") or default_role,
+            "roles": self._roles_for_mode(session["mode"]),
             "candidate": session["candidate"],
             "turns": list(session["turns"]),
             "question": session["current_question"],
@@ -610,6 +734,13 @@ class UiApp:
             "inputs": session["inputs"],
             "max_questions": copilot.MAX_QUESTIONS,
             "start_seconds": session.get("start_seconds"),
+            "settings": integrity_mod.public_settings(settings),
+            "practice": bool(session.get("practice") or settings.get("practice")),
+            "timer_state": integrity_mod.timer_state(session),
+            "consent": self._consent_given(session),
+            "token": session.get("token") or "",
+            "token_expires_at": session.get("token_expires_at") or "",
+            "integrity": self._session_integrity(session),
         }
         if include_brief:
             view["brief"] = session["brief"]
@@ -622,6 +753,12 @@ class UiApp:
     def session_detail(self, sid: str) -> dict:
         return self._session_view(self._session(sid))
 
+    def check_token(self, sid: str, token: str | None) -> None:
+        """A session link must carry a valid signed token. Raises 401 otherwise."""
+        session = self._session(sid)
+        if not integrity_mod.verify_token(self.secret, token or "", session["id"]):
+            raise UiError("this session link is missing or expired", 401)
+
     def sessions_list(self) -> dict:
         with self.lock:
             items = [
@@ -629,9 +766,11 @@ class UiApp:
                     "id": session["id"],
                     "created": session["created"],
                     "status": session["status"],
+                    "mode": session["mode"],
                     "candidate": session["candidate"],
                     "turns": len(session["turns"]),
                     "run_id": session["run_id"],
+                    "practice": bool(session.get("practice")),
                 }
                 for session in self.sessions.values()
             ]
@@ -740,10 +879,112 @@ class UiApp:
             started = time.time()
             interviewer.asked(question)
             elapsed = round(time.time() - started, 3)
+            now = _now_iso()
+            now_ts = time.time()
+            timers = self._session_timer(session)
+            probe = interviewer.pending or interviewer.last_suggested
+            probe_kind = {
+                "level": getattr(probe, "level", None) if probe is not None else None,
+                "area": getattr(probe, "area", "") if probe is not None else "",
+            }
+            limit = integrity_mod.question_limit(self._session_settings(session), probe_kind)
+            number = len(session["turns"]) + 1
+            previous = session["turns"][-1] if session["turns"] else None
+            if isinstance(previous, dict) and previous.get("submitted_at"):
+                waiting = integrity_mod.effective_seconds(previous["submitted_at"], now_ts, timers.get("pauses") or [])
+                previous["waiting_seconds"] = round(waiting, 1)
             session["current_question"] = question
+            session["question_asked_at"] = now
+            session["question_limit_seconds"] = limit
+            session["question_meta"] = {
+                "number": number,
+                "level": probe_kind["level"],
+                "area": probe_kind["area"],
+            }
+            timers["question_extension_seconds"] = 0
             session["calls"].append({"method": "asked", "params": {"question": question}, "seconds": elapsed})
+            self._append_event(session, "question_asked", turn=number, question=question[:200], limit_seconds=limit)
             self._persist_session(session)
-            return {"question": question}
+            return {
+                "question": question,
+                "asked_at": now,
+                "limit_seconds": limit,
+                "number": number,
+                "timer_state": integrity_mod.timer_state(session, now_ts),
+            }
+
+    @staticmethod
+    def _clamp_number(value, low: float = 0.0, high: float = 86400.0) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if number != number:  # NaN
+            return None
+        return max(low, min(high, number))
+
+    @staticmethod
+    def _clamp_int(value, low: int = 0, high: int = 100000) -> int:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return 0
+        try:
+            return max(low, min(high, int(value)))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+    @staticmethod
+    def _clean_text(value, limit: int = 5000) -> str:
+        if not isinstance(value, str):
+            return ""
+        return value[:limit]
+
+    def _clean_draft_history(self, raw) -> list[dict]:
+        rows = []
+        if not isinstance(raw, list):
+            return rows
+        for item in raw[-120:]:
+            if not isinstance(item, dict):
+                continue
+            ms = self._clamp_int(item.get("ms"), 0, 24 * 3600 * 1000)
+            text = self._clean_text(item.get("text"), 4000)
+            rows.append({"ms": ms, "text": text})
+        return rows
+
+    def _clean_audio(self, raw) -> dict | None:
+        if not isinstance(raw, dict):
+            return None
+        result = {}
+        for key in ("avg_rms", "peak"):
+            value = self._clamp_number(raw.get(key), 0.0, 1.0)
+            if value is not None:
+                result[key] = round(value, 4)
+        ratio = self._clamp_number(raw.get("silence_ratio"), 0.0, 1.0)
+        if ratio is not None:
+            result["silence_ratio"] = round(ratio, 3)
+        seconds = self._clamp_number(raw.get("seconds"), 0.0, 3600.0)
+        if seconds is not None:
+            result["seconds"] = round(seconds, 1)
+        return result or None
+
+    def _save_snapshot(self, session: dict, turn_number: int, image_base64) -> tuple[str | None, int | None]:
+        if not image_base64:
+            return None, None
+        data, _problem = stt_mod.decode_image(image_base64)
+        if data is None:
+            return None, None
+        folder = os.path.join(self.sessions_dir, "snapshots", session["id"])
+        name = "turn-%d.jpg" % turn_number
+        try:
+            os.makedirs(folder, exist_ok=True)
+            target = os.path.join(folder, name)
+            with open(target, "wb") as handle:
+                handle.write(data)
+        except OSError:
+            return None, None
+        session.setdefault("snapshots", []).append({"turn": turn_number, "name": name})
+        return name, stt_mod.count_faces(target)
 
     def record(self, sid: str, payload: dict) -> dict:
         session = self._session(sid)
@@ -766,8 +1007,23 @@ class UiApp:
             started = time.time()
             result = interviewer.record(answer)
             elapsed = round(time.time() - started, 3)
+            number = len(session["turns"]) + 1
+            now = _now_iso()
+            now_ts = time.time()
+            timers = self._session_timer(session)
+            pauses = timers.get("pauses") or []
+            asked_at = session.get("question_asked_at") or now
+            duration = round(integrity_mod.effective_seconds(asked_at, now_ts, pauses), 1)
+            timed_out = bool(payload.get("timed_out"))
+            words = integrity_mod.word_count(answer)
+            typing_seconds = self._clamp_number(payload.get("typing_seconds"), 0.0, 86400.0)
+            wpm = round(words / (typing_seconds / 60.0), 1) if typing_seconds and typing_seconds >= 1 else None
+            pasted_samples = [self._clean_text(item, 500) for item in (payload.get("pasted_samples") or [])[:10] if isinstance(item, str)]
+            draft_history = self._clean_draft_history(payload.get("draft_history"))
+            speech_text = self._clean_text(payload.get("speech_text"), 5000).strip()
+            snapshot_name, snapshot_faces = self._save_snapshot(session, number, payload.get("snapshot_base64"))
             turn = {
-                "number": len(session["turns"]) + 1,
+                "number": number,
                 "question": question,
                 "answer": answer,
                 "assessment": result.get("assessment", ""),
@@ -777,7 +1033,37 @@ class UiApp:
                 "area": area,
                 "level": level,
                 "project": project,
+                "asked_at": asked_at,
+                "submitted_at": now,
+                "duration_seconds": duration,
+                "question_limit_seconds": session.get("question_limit_seconds"),
+                "timed_out": timed_out,
+                "word_count": words,
+                "char_count": len(answer),
+                "empty_answer": not answer.strip(),
+                "wpm": wpm,
+                "typing_seconds": None if typing_seconds is None else round(typing_seconds, 1),
+                "first_keystroke_seconds": self._clamp_number(payload.get("first_keystroke_seconds"), 0.0, 86400.0),
+                "idle_seconds": self._clamp_number(payload.get("idle_seconds"), 0.0, 86400.0),
+                "max_idle_seconds": self._clamp_number(payload.get("max_idle_seconds"), 0.0, 86400.0),
+                "paste_count": self._clamp_int(payload.get("paste_count"), 0, 1000),
+                "pasted_chars": self._clamp_int(payload.get("pasted_chars"), 0, 1000000),
+                "max_paste_chars": self._clamp_int(payload.get("max_paste_chars"), 0, 1000000),
+                "copy_count": self._clamp_int(payload.get("copy_count"), 0, 1000),
+                "edit_count": self._clamp_int(payload.get("edit_count"), 0, 1000000),
+                "delete_count": self._clamp_int(payload.get("delete_count"), 0, 1000000),
+                "clear_count": self._clamp_int(payload.get("clear_count"), 0, 1000),
+                "pasted_samples": pasted_samples,
+                "large_delete_rewrite": integrity_mod.detect_large_delete_rewrite(draft_history),
+                "style_shift": integrity_mod.style_shift(pasted_samples, answer),
+                "snapshot": snapshot_name,
+                "snapshot_faces": snapshot_faces,
+                "speech_text": speech_text or None,
+                "speech_overlap": integrity_mod.speech_overlap(speech_text, answer) if speech_text else None,
+                "audio": self._clean_audio(payload.get("audio")),
             }
+            if draft_history and len(answer) <= 4000:
+                turn["draft_history"] = draft_history
             if result.get("reader"):
                 turn["reader"] = result["reader"]
             session["turns"].append(turn)
@@ -794,6 +1080,12 @@ class UiApp:
             )
             session["current_question"] = ""
             session["suggestion"] = None
+            session["question_asked_at"] = None
+            session["question_limit_seconds"] = None
+            session["question_meta"] = None
+            self._append_event(session, "answer_submitted", turn=number, detail="%d words in %.0f s" % (words, duration))
+            if timed_out:
+                self._append_event(session, "timed_out", turn=number)
             self._persist_session(session)
             return turn
 
@@ -818,14 +1110,181 @@ class UiApp:
                 session["calls"].append({"method": "report", "result": report, "seconds": elapsed})
                 session["status"] = "finished"
                 session["finished"] = _now_iso()
-                session["run_id"] = self._save_run(session)
+                practice = bool(session.get("practice") or self._session_settings(session).get("practice"))
+                integrity = self._session_integrity(session)
+                session["integrity"] = integrity
+                if practice:
+                    session["run_id"] = None
+                else:
+                    session["run_id"] = self._save_run(session, integrity)
                 self._persist_session(session)
             return {
                 "run_id": session["run_id"],
                 "notes": session["notes"],
                 "report": session["report"],
                 "status": session["status"],
+                "practice": bool(session.get("practice")),
+                "integrity": session.get("integrity") or self._session_integrity(session),
             }
+
+    # ---------------------------------------------- integrity, media, links
+    def record_event(self, sid: str, payload: dict) -> dict:
+        """Accept a batch of browser integrity events for this session."""
+        session = self._session(sid)
+        raw_events = payload.get("events")
+        if isinstance(raw_events, dict):
+            raw_events = [raw_events]
+        if not isinstance(raw_events, list):
+            raw_events = [payload] if payload.get("type") else []
+        role = str(payload.get("role") or "").strip().lower()
+        roles = self._roles_for_mode(session["mode"])
+        if role not in roles:
+            role = ""
+        device_id = str(payload.get("device_id") or "").strip()[:80]
+        device_in = payload.get("device") if isinstance(payload.get("device"), dict) else {}
+        now_ts = time.time()
+        now = integrity_mod.iso_from(now_ts)
+        with session["lock"]:
+            if session["status"] == "finished":
+                return {"ok": False, "accepted": 0, "warning": "this interview is finished"}
+            warning = None
+            devices = session.setdefault("devices", {})
+            if device_id:
+                previous = devices.get(device_id) if isinstance(devices.get(device_id), dict) else None
+                entry = dict(previous or {})
+                ua = self._clean_text(device_in.get("ua") or device_in.get("user_agent"), 240).strip()
+                platform = self._clean_text(device_in.get("platform"), 120).strip()
+                screen = self._clean_text(device_in.get("screen"), 60).strip()
+                changed = previous is not None and (
+                    (ua and previous.get("user_agent") and ua != previous.get("user_agent"))
+                    or (platform and previous.get("platform") and platform != previous.get("platform"))
+                    or (screen and previous.get("screen") and screen != previous.get("screen"))
+                )
+                entry.update(
+                    {
+                        "device_id": device_id,
+                        "role": role or entry.get("role") or "",
+                        "first_seen": entry.get("first_seen") or now,
+                        "last_seen": now,
+                        "user_agent": ua or entry.get("user_agent") or "",
+                        "platform": platform or entry.get("platform") or "",
+                        "screen": screen or entry.get("screen") or "",
+                    }
+                )
+                devices[device_id] = entry
+                if changed:
+                    self._append_event(session, "device_change", device_id=device_id, detail="browser or device changed")
+                if role == "viewee":
+                    window = integrity_mod.THRESHOLDS["second_device_window_seconds"]
+                    for other_id, other in devices.items():
+                        if other_id == device_id or not isinstance(other, dict):
+                            continue
+                        if other.get("role") != "viewee":
+                            continue
+                        seen_ts = integrity_mod.parse_iso(other.get("last_seen"))
+                        if seen_ts is not None and now_ts - seen_ts <= window:
+                            self._append_event(session, "second_device", device_id=device_id, detail="another viewee device was active")
+                            warning = "This viewee link is already open on another device. Use one device for the interview."
+                            break
+            accepted = 0
+            for raw in raw_events[:200]:
+                event = integrity_mod.normalize_event(raw, now, self._next_event_seq(session))
+                if event is None:
+                    continue
+                if role and not event.get("role"):
+                    event["role"] = role
+                if device_id and not event.get("device_id"):
+                    event["device_id"] = device_id
+                session.setdefault("events", []).append(event)
+                accepted += 1
+                if event.get("type") == "consent":
+                    session["consent"] = True
+            events = session.get("events") or []
+            if len(events) > 5000:
+                del events[: len(events) - 5000]
+            self._persist_session(session)
+            return {
+                "ok": True,
+                "accepted": accepted,
+                "warning": warning,
+                "consent": self._consent_given(session),
+                "timer_state": integrity_mod.timer_state(session, now_ts),
+            }
+
+    def timer_control(self, sid: str, payload: dict) -> dict:
+        """Pause, resume or extend the timer (interviewer), or take one view break."""
+        session = self._session(sid)
+        action = str(payload.get("action") or "").strip().lower()
+        role = str(payload.get("role") or "").strip().lower()
+        with session["lock"]:
+            if session["status"] == "finished":
+                raise UiError("this interview is finished")
+            settings = self._session_settings(session)
+            timers = self._session_timer(session)
+            now_ts = time.time()
+            now = integrity_mod.iso_from(now_ts)
+            if action in ("pause", "resume", "extend"):
+                if role != "interviewer" or session["mode"] != "copilot":
+                    raise UiError("only the interviewer can %s the timer" % action, 403)
+            if action == "pause":
+                if not settings.get("allow_pause"):
+                    raise UiError("timer pause is off for this interview")
+                if not integrity_mod.is_paused_now(timers.get("pauses") or [], now_ts):
+                    timers.setdefault("pauses", []).append({"start": now, "end": None})
+                self._append_event(session, "timer_pause", role=role)
+            elif action == "resume":
+                for item in reversed(timers.get("pauses") or []):
+                    if isinstance(item, dict) and item.get("end") is None:
+                        item["end"] = now
+                        break
+                self._append_event(session, "timer_resume", role=role)
+            elif action == "extend":
+                if not settings.get("allow_extend"):
+                    raise UiError("adding time is off for this interview")
+                seconds = self._clamp_int(payload.get("seconds"), 30, 1800)
+                if seconds < 30:
+                    raise UiError("send 30 seconds or more to extend")
+                timers["extended_seconds"] = int(timers.get("extended_seconds") or 0) + seconds
+                if session.get("current_question"):
+                    timers["question_extension_seconds"] = int(timers.get("question_extension_seconds") or 0) + seconds
+                self._append_event(session, "timer_extend", role=role, detail="+%d s" % seconds)
+            elif action == "break":
+                if role != "viewee":
+                    raise UiError("only the viewee can take a break", 403)
+                if not settings.get("allow_break"):
+                    raise UiError("breaks are off for this interview")
+                if int(timers.get("breaks_used") or 0) >= 1:
+                    raise UiError("the viewee already used the one short break")
+                seconds = self._clamp_int(settings.get("break_seconds"), 30, 300) or 60
+                timers["pauses"].append(
+                    {"start": now, "end": integrity_mod.iso_from(now_ts + seconds), "kind": "break"}
+                )
+                timers["breaks_used"] = int(timers.get("breaks_used") or 0) + 1
+                self._append_event(session, "break", role=role, detail="%d s" % seconds)
+            else:
+                raise UiError("timer action must be pause, resume, extend or break")
+            self._persist_session(session)
+            return {
+                "action": action,
+                "timer_state": integrity_mod.timer_state(session, now_ts),
+                "breaks_used": int(timers.get("breaks_used") or 0),
+            }
+
+    def transcribe(self, sid: str, payload: dict) -> dict:
+        """Run the optional local speech-to-text command on one recorded answer."""
+        session = self._session(sid)
+        with session["lock"]:
+            if session["status"] == "finished":
+                raise UiError("this interview is finished")
+        return stt_mod.transcribe(payload.get("audio_base64"), str(payload.get("mime") or "audio/webm"))
+
+    def session_events(self, sid: str) -> dict:
+        session = self._session(sid)
+        return {
+            "events": list(session.get("events") or []),
+            "integrity": self._session_integrity(session),
+            "consent": self._consent_given(session),
+        }
 
     # ------------------------------------------------------ session persistence
     # An active interview is written to `runs_dir/sessions/<id>.json` after every
@@ -835,13 +1294,28 @@ class UiApp:
     PERSISTED_KEYS = (
         "id",
         "created",
+        "started_at",
         "finished",
         "status",
         "mode",
+        "role",
+        "practice",
+        "settings",
+        "token",
+        "token_expires_at",
         "candidate",
         "brief",
         "turns",
         "calls",
+        "events",
+        "devices",
+        "timer",
+        "question_asked_at",
+        "question_limit_seconds",
+        "question_meta",
+        "snapshots",
+        "consent",
+        "integrity",
         "suggestion",
         "current_question",
         "notes",
@@ -899,10 +1373,29 @@ class UiApp:
         if status not in ("active", "finished"):
             return None
         session = {key: record.get(key) for key in self.PERSISTED_KEYS}
+        if not session.get("role"):
+            session["role"] = "interviewer" if session.get("mode") == "copilot" else "viewee"
         session["turns"] = list(session.get("turns") or [])
         session["calls"] = list(session.get("calls") or [])
         session["sources"] = session.get("sources") or {}
         session["build_results"] = session.get("build_results") or []
+        session["events"] = list(session.get("events") or [])
+        session["devices"] = session.get("devices") or {}
+        session["settings"] = integrity_mod.parse_settings(session.get("settings"))
+        session["timer"] = session.get("timer") if isinstance(session.get("timer"), dict) else integrity_mod.new_timer()
+        session["snapshots"] = list(session.get("snapshots") or [])
+        session["practice"] = bool(session.get("practice") or session["settings"].get("practice"))
+        if not session.get("started_at"):
+            session["started_at"] = session.get("created")
+        if not session.get("token"):
+            issued = integrity_mod.issue_token(
+                self.secret,
+                session["id"],
+                session.get("created") or _now_iso(),
+                int(session["settings"].get("link_ttl_hours") or 24),
+            )
+            session["token"] = issued["token"]
+            session["token_expires_at"] = issued["expires_at"]
         session["lock"] = threading.Lock()
         session["interviewer"] = None
         session["prefetch_cancel"] = None
@@ -954,7 +1447,7 @@ class UiApp:
                 break
         return interviewer
 
-    def _save_run(self, session: dict) -> str:
+    def _save_run(self, session: dict, integrity: dict | None = None) -> str:
         os.makedirs(self.runs_dir, exist_ok=True)
         base = "ui-%s-%s" % (_stamp(), _slugify(session["candidate"]) or "candidate")
         run_id = base
@@ -964,9 +1457,16 @@ class UiApp:
             suffix += 1
         folder = os.path.join(self.runs_dir, run_id)
         os.makedirs(os.path.join(folder, "data"), exist_ok=True)
+        integrity = integrity or session.get("integrity") or self._session_integrity(session)
+        report = dict(session["report"] or {})
+        report["integrity"] = integrity
         _write_json(os.path.join(folder, "brief.json"), session["brief"])
         _write_json(os.path.join(folder, "notes.json"), session["notes"])
-        _write_json(os.path.join(folder, "report.json"), session["report"])
+        _write_json(os.path.join(folder, "report.json"), report)
+        _write_json(os.path.join(folder, "integrity.json"), integrity)
+        _write_json(os.path.join(folder, "events.json"), {"events": list(session.get("events") or [])})
+        with open(os.path.join(folder, "events.csv"), "w", encoding="utf-8", newline="") as handle:
+            handle.write(integrity_mod.events_csv(session.get("events") or []))
         _write_json(
             os.path.join(folder, "transcript.json"),
             {
@@ -980,10 +1480,14 @@ class UiApp:
             "version": 1,
             "id": run_id,
             "origin": "ui",
+            "session_id": session.get("id") or "",
             "created": session["created"],
             "finished": session.get("finished") or _now_iso(),
             "candidate": session["candidate"],
             "mode": session["mode"],
+            "practice": bool(session.get("practice")),
+            "settings": integrity_mod.public_settings(self._session_settings(session)),
+            "integrity_summary": integrity.get("summary") or {},
             "inputs": session["inputs"],
             "sources": session["sources"],
             "build_results": session["build_results"],
@@ -995,12 +1499,37 @@ class UiApp:
         builds = self._snapshot_build_logs(session, folder)
         if builds:
             meta["build_snapshots"] = builds
+        copied = self._snapshot_camera(session, folder)
+        if copied:
+            meta["camera_snapshots"] = copied
         _write_json(os.path.join(folder, "meta.json"), meta)
         with open(os.path.join(folder, "data", "resume.txt"), "w", encoding="utf-8") as handle:
             handle.write(session.get("resume_text") or "")
         with open(os.path.join(folder, "data", "job_description.md"), "w", encoding="utf-8") as handle:
             handle.write(session.get("job_text") or "")
         return run_id
+
+    def _snapshot_camera(self, session: dict, folder: str) -> list[str]:
+        """Copy local camera snapshots into the saved run folder."""
+        source = os.path.join(self.sessions_dir, "snapshots", session["id"])
+        if not os.path.isdir(source):
+            return []
+        target = os.path.join(folder, "data", "snapshots")
+        copied = []
+        for row in session.get("snapshots") or []:
+            name = row.get("name") if isinstance(row, dict) else ""
+            if not isinstance(name, str) or not SNAPSHOT_NAME.match(name):
+                continue
+            src = os.path.join(source, name)
+            if not os.path.isfile(src):
+                continue
+            try:
+                os.makedirs(target, exist_ok=True)
+                shutil.copy2(src, os.path.join(target, name))
+                copied.append(name)
+            except OSError:
+                continue
+        return copied
 
     def _snapshot_build_logs(self, session: dict, folder: str) -> dict:
         """Copy captured build logs to `data/build_results/<repo>` so evidence survives."""
@@ -1108,6 +1637,11 @@ class UiApp:
             )
             created = dt.datetime.fromtimestamp(newest).astimezone().isoformat(timespec="seconds")
         claims = _claims_counts(brief if isinstance(brief, dict) else {})
+        integrity = report.get("integrity") if isinstance(report, dict) else None
+        if not isinstance(integrity, dict):
+            integrity = _read_json(os.path.join(folder, "integrity.json"), None)
+        summary = integrity.get("summary") if isinstance(integrity, dict) else {}
+        summary = summary if isinstance(summary, dict) else {}
         return {
             "id": run_id,
             "origin": origin,
@@ -1122,6 +1656,13 @@ class UiApp:
             "claims": claims,
             "job_fit_assessed": assessed,
             "job_fit_total": len(job_fit or []),
+            "practice": bool(meta.get("practice") if isinstance(meta, dict) else False),
+            "integrity": {
+                "flagged": summary.get("flagged"),
+                "notices": summary.get("notices"),
+                "avg_question_seconds": summary.get("average_question_seconds"),
+                "tab_switches": summary.get("tab_switches"),
+            },
         }
 
     def list_runs(self) -> dict:
@@ -1212,6 +1753,26 @@ class UiApp:
         if not candidate:
             candidate = meta.get("candidate") or brief.get("candidate") or os.path.basename(folder)
         data_dir = os.path.join(folder, "data")
+        stored_integrity = report.get("integrity") if isinstance(report.get("integrity"), dict) else None
+        if stored_integrity is None:
+            stored_integrity = _read_json(os.path.join(folder, "integrity.json"), None)
+        reviews = _read_json(os.path.join(folder, "integrity_review.json"), {})
+        if isinstance(stored_integrity, dict):
+            stored_integrity = integrity_mod.apply_reviews(stored_integrity, reviews)
+            report["integrity"] = stored_integrity
+            rows = stored_integrity.get("questions") if isinstance(stored_integrity.get("questions"), list) else []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                number = row.get("turn")
+                turn = next((item for item in turns if item.get("number") == number), None)
+                if turn is None:
+                    continue
+                for key, value in row.items():
+                    if key in ("turn", "question"):
+                        continue
+                    if key not in turn or turn.get(key) is None:
+                        turn[key] = value
         data = {
             "run": {
                 "id": run_id or os.path.basename(folder),
@@ -1221,6 +1782,7 @@ class UiApp:
                 "mode": mode,
                 "failure": failure,
                 "has_data": os.path.isdir(data_dir),
+                "practice": bool(meta.get("practice") if isinstance(meta, dict) else False),
             },
             "validation": validation,
             "latency": latency,
@@ -1234,6 +1796,7 @@ class UiApp:
             "meta": meta if isinstance(meta, dict) else {},
             "sources": (meta.get("sources") if isinstance(meta.get("sources"), dict) else {}),
             "created": meta.get("finished") or meta.get("created") or "",
+            "integrity": stored_integrity if isinstance(stored_integrity, dict) else None,
         }
         ui_prefix = os.path.realpath(self.runs_dir) + os.sep
         data["origin"] = "ui" if os.path.realpath(folder + os.sep).startswith(ui_prefix) else "harness"
@@ -1438,6 +2001,8 @@ class UiApp:
             report = data.get("report") or {}
             if not report:
                 raise UiError("run %s has no report yet" % rid)
+            if data["run"].get("practice"):
+                raise UiError("run %s is a practice run and has no score" % rid)
             entries.append({"candidate": rid, "report": report})
             skills = report.get("skills") or {}
             info[rid] = {
@@ -1485,6 +2050,76 @@ class UiApp:
             merged["reason"] = entry.get("reason") or ""
             ranking.append(merged)
         return {"ranking": ranking}
+
+    # ------------------------------------------------------- integrity review
+    def _ui_run_folder(self, run_id: str) -> str:
+        folder = self._resolve_run(run_id)
+        if folder is None:
+            raise UiError("no such run: %s" % run_id, 404)
+        ui_root = os.path.realpath(self.runs_dir) + os.sep
+        if not os.path.realpath(folder + os.sep).startswith(ui_root) or os.path.basename(folder) in ("sessions", "uploads"):
+            raise UiError("only local UI runs can be changed; harness runs stay read-only", 400)
+        return folder
+
+    def review_flag(self, run_id: str, payload: dict) -> dict:
+        """A reviewer marks one integrity flag as acknowledged, dismissed or open."""
+        folder = self._ui_run_folder(run_id)
+        flag_id = str(payload.get("flag_id") or "").strip()[:120]
+        status = str(payload.get("status") or "open").strip().lower()
+        note = self._clean_text(payload.get("note"), 500).strip()
+        if status not in ("open", "acknowledged", "dismissed"):
+            raise UiError("status must be open, acknowledged or dismissed")
+        report = _read_json(os.path.join(folder, "report.json"), {})
+        integrity = report.get("integrity") if isinstance(report, dict) else None
+        if not isinstance(integrity, dict):
+            integrity = _read_json(os.path.join(folder, "integrity.json"), None)
+        flags = integrity.get("flags") if isinstance(integrity, dict) else []
+        known = {item.get("id") for item in (flags or []) if isinstance(item, dict)}
+        if flag_id not in known:
+            raise UiError("no such integrity flag in this run: %s" % flag_id, 404)
+        saved = _read_json(os.path.join(folder, "integrity_review.json"), {})
+        flags_review = saved.get("flags") if isinstance(saved, dict) and isinstance(saved.get("flags"), dict) else {}
+        entry = None
+        if status == "open":
+            flags_review.pop(flag_id, None)
+        else:
+            entry = {"status": status, "note": note, "at": _now_iso()}
+            flags_review[flag_id] = entry
+        _write_json(os.path.join(folder, "integrity_review.json"), {"flags": flags_review})
+        return {"saved": True, "flag_id": flag_id, "review": entry}
+
+    def delete_run(self, run_id: str, payload: dict | None = None) -> dict:
+        """Remove one local UI run and its session files."""
+        folder = self._ui_run_folder(run_id)
+        meta = _read_json(os.path.join(folder, "meta.json"), {})
+        session_id = meta.get("session_id") if isinstance(meta, dict) else ""
+        shutil.rmtree(folder, ignore_errors=True)
+        if isinstance(session_id, str) and re.fullmatch(r"s-[0-9a-f]{16}", session_id):
+            with self.lock:
+                self.sessions.pop(session_id, None)
+            try:
+                os.remove(os.path.join(self.sessions_dir, "%s.json" % session_id))
+            except OSError:
+                pass
+            shutil.rmtree(os.path.join(self.sessions_dir, "snapshots", session_id), ignore_errors=True)
+        return {"deleted": True, "run_id": run_id}
+
+    def run_snapshot(self, run_id: str, name: str) -> tuple[bytes, str]:
+        folder = self._resolve_run(run_id)
+        if folder is None:
+            raise UiError("no such run: %s" % run_id, 404)
+        if not isinstance(name, str) or not SNAPSHOT_NAME.match(name):
+            raise UiError("that snapshot name is not valid", 404)
+        target = os.path.join(folder, "data", "snapshots", name)
+        if not os.path.isfile(target):
+            raise UiError("snapshot not found in the run: %s" % name, 404)
+        try:
+            with open(target, "rb") as handle:
+                body = handle.read()
+        except OSError:
+            raise UiError("snapshot not found in the run: %s" % name, 404)
+        kind = "image/png" if name.lower().endswith(".png") else "image/jpeg"
+        return body, kind
 
 
 # ------------------------------------------------------------------- server
@@ -1662,11 +2297,16 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 sid = match.group(1)
                 action = match.group(2) or ""
+                token = (query.get("token") or [""])[0] or (self.headers.get("X-Session-Token") or "")
+                app.check_token(sid, token)
                 if not action:
                     self._json(app.session_detail(sid))
                     return
                 if action == "/evidence":
                     self._json(app.session_evidence(sid, query))
+                    return
+                if action == "/events":
+                    self._json(app.session_events(sid))
                     return
             match = RUN_ROUTE.match(path)
             if match:
@@ -1691,6 +2331,11 @@ class Handler(BaseHTTPRequestHandler):
                         200,
                         {"Content-Disposition": 'attachment; filename="%s"' % filename},
                     )
+                    return
+                if action == "/snapshot":
+                    name = (query.get("name") or [""])[0]
+                    body, kind = app.run_snapshot(run_id, name)
+                    self._send(body, kind)
                     return
             raise UiError("not found", 404)
         except Exception as error:  # noqa: BLE001 - every route returns JSON on failure
@@ -1723,6 +2368,19 @@ class Handler(BaseHTTPRequestHandler):
             match = SESSION_ROUTE.match(path)
             if match:
                 sid, action = match.group(1), match.group(2)
+                token = body.get("token") if isinstance(body.get("token"), str) else ""
+                if not token:
+                    token = self.headers.get("X-Session-Token") or ""
+                app.check_token(sid, token)
+                if action == "event":
+                    self._json(app.record_event(sid, body))
+                    return
+                if action == "timer":
+                    self._json(app.timer_control(sid, body))
+                    return
+                if action == "stt":
+                    self._json(app.transcribe(sid, body))
+                    return
                 if action == "suggest":
                     self._json(app.suggest(sid))
                     return
@@ -1746,6 +2404,15 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if action == "discard":
                     self._json(app.discard(sid))
+                    return
+            run_match = RUN_ROUTE.match(path)
+            if run_match:
+                run_id, action = run_match.group(1), run_match.group(2) or ""
+                if action == "/flag":
+                    self._json(app.review_flag(run_id, body))
+                    return
+                if action == "/delete":
+                    self._json(app.delete_run(run_id, body))
                     return
             if path == "/api/rank":
                 self._json(app.rank(body))
@@ -1841,6 +2508,56 @@ def _bundle_evidence(data: dict) -> str:
                     provenance.get("declared_coverage", "unknown"),
                 )
             )
+    integrity = report.get("integrity") if isinstance(report.get("integrity"), dict) else None
+    if integrity:
+        summary = integrity.get("summary") or {}
+        lines += ["", "## Interview integrity", ""]
+        lines.append("- Policy: %s" % (integrity.get("rank_policy") or ""))
+        lines.append("- Flagged items: %s, notices: %s, questions: %s" % (
+            summary.get("flagged"), summary.get("notices"), summary.get("total_questions")
+        ))
+        lines.append("- Average question time: %s s, total answer time: %s s" % (
+            summary.get("average_question_seconds"), summary.get("total_answer_seconds")
+        ))
+        lines.append("- Tab switches: %s, time away: %s s, paste events: %s" % (
+            summary.get("tab_switches"), summary.get("time_away_seconds"), summary.get("paste_events")
+        ))
+        flags = integrity.get("flags") or []
+        if flags:
+            lines += ["", "| severity | flag | observed | threshold | time | review |", "| --- | --- | --- | --- | --- | --- |"]
+            for flag in flags:
+                if not isinstance(flag, dict):
+                    continue
+                review = flag.get("review") if isinstance(flag.get("review"), dict) else {}
+                lines.append(
+                    "| %s | %s | %s | %s | %s | %s |"
+                    % (
+                        flag.get("severity") or "",
+                        str(flag.get("title") or "").replace("|", "\\|"),
+                        str(flag.get("observed") or "").replace("|", "\\|")[:120],
+                        str(flag.get("threshold") or "").replace("|", "\\|"),
+                        flag.get("time") or "",
+                        str(review.get("status") or "open") + ((": " + str(review.get("note"))) if review.get("note") else ""),
+                    )
+                )
+        questions = integrity.get("questions") or []
+        if questions:
+            lines += ["", "| turn | seconds | limit | words | pastes | tab switches | timed out |", "| --- | --- | --- | --- | --- | --- | --- |"]
+            for row in questions:
+                if not isinstance(row, dict):
+                    continue
+                lines.append(
+                    "| %s | %s | %s | %s | %s | %s | %s |"
+                    % (
+                        row.get("turn"),
+                        row.get("duration_seconds"),
+                        row.get("limit_seconds"),
+                        row.get("word_count"),
+                        row.get("paste_count"),
+                        row.get("tab_switches"),
+                        "yes" if row.get("timed_out") else "no",
+                    )
+                )
     lines += ["", "## Key evidence", ""]
     for item in report.get("evidence") or []:
         lines.append("- `%s`" % json.dumps(item, sort_keys=True, ensure_ascii=False))

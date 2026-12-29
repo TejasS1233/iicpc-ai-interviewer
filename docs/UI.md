@@ -31,11 +31,11 @@ still the standard library only. To rebuild the UI, run `npm ci` and
 | page | what it does |
 | --- | --- |
 | Overview | Saved run count, verified and contradicted claim totals, verdict mix, recent runs and quick actions |
-| New interview | Resume, job description, review and start, plus a repositories step only when the resume has no repository links. Resume and job description accept upload, a server file path or pasted text. Repository links printed in the resume (project links and owner/repo links) become repository inputs automatically, so the setup goes straight from the job description to review; enable URL cloning there to fetch them, or edit the list to point at local folders. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. |
-| Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Job-description questions follow the same flow: their label is `Job description`, they carry a job-description quote as evidence, and their rubric comes from the requirement line. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. |
-| Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
+| New interview | Resume, job description, review and start, plus a repositories step only when the resume has no repository links. Resume and job description accept upload, a server file path or pasted text. Repository links printed in the resume (project links and owner/repo links) become repository inputs automatically, so the setup goes straight from the job description to review; enable URL cloning there to fetch them, or edit the list to point at local folders. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. The review step chooses Copilot or AI-only mode. Copilot asks for a starting role (interviewer or viewee); AI-only fixes the role to viewee because the AI asks the questions. |
+| Interview | Brief summary, planned areas, question timer and progress. Copilot mode has two roles: the interviewer suggests, edits and asks questions (and can switch role or copy a viewee link), while the viewee sees the asked question and submits the answer. The page checks for changes from the other role every 1.5 seconds. AI-only mode has only the viewee role: the AI suggests and asks each question automatically, and the viewee only answers. Copilot's interviewer view shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line. Each answer shows its assessment, follow-up and evidence. Job-description questions follow the same flow: their label is `Job description`, they carry a job-description quote as evidence, and their rubric comes from the requirement line. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. |
+| Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. The Integrity tab starts with an Interview integrity block: summary tiles, timing per question, flags with thresholds and reviewer notes (acknowledge, dismiss, reopen), a timeline, `events.json`, `events.csv` and `integrity.json` downloads, camera snapshots, and a delete button for local runs. Integrity flags never change the verdict or the scores. |
 | Runs | All saved runs: UI runs from `ui-runs/` plus harness sample runs from `starter-kit/runs/`. Search and filter by verdict or origin. |
-| Compare | Select runs and rank them with the same deterministic key as `rank`: verified authorship first, then job fit. A model takes no part. |
+| Compare | Select runs and rank them with the same deterministic key as `rank`: verified authorship first, then job fit. A model takes no part. A timing and integrity table below the ranking shows average time per question, flag count and tab switches against the group average. |
 | Help & settings | Workspace paths, model-reader status, cache entries with size limit and hit/miss counters, fixed thresholds and links to the docs. |
 
 The app also has a sidebar with recent runs, a `Ctrl+K` (`Cmd+K`) command
@@ -138,11 +138,15 @@ simple requests without CORS preflight.
 | POST | `/api/upload` | save a base64 file into `ui-runs/uploads/` and return its path |
 | POST | `/api/resume/parse` | parse a resume from `path` or pasted `text`; returns the structured preview and review template. Returns `409` with `needs_pages` and a split plan when a PDF holds several resumes. |
 | POST | `/api/job/parse` | parse a job description from `path` or pasted `text`; returns title, role, requirements and injection findings |
-| POST | `/api/session/start` | run `Interviewer.start` with `{resume, job, repos, mode, fetch, build_results}` and return the brief |
-| GET | `/api/session/{id}` | current session state, turns, brief and report when finished |
+| POST | `/api/session/start` | run `Interviewer.start` with `{resume, job, repos, mode, fetch, build_results, settings, practice}` and return the brief, settings, timer state and signed session `token` |
+| GET | `/api/session/{id}` | current session state, turns, brief, report when finished, settings, timer state, consent, live integrity and token |
 | POST | `/api/session/{id}/suggest` | `Interviewer.suggest` |
-| POST | `/api/session/{id}/asked` | `Interviewer.asked` with the question actually asked |
-| POST | `/api/session/{id}/record` | `Interviewer.record` with a candidate answer |
+| POST | `/api/session/{id}/asked` | `Interviewer.asked` with the question actually asked; returns the question, limit and timer state |
+| POST | `/api/session/{id}/record` | `Interviewer.record` with a candidate answer plus optional timing, paste, draft history, speech, audio and snapshot fields |
+| POST | `/api/session/{id}/event` | accept a batch of browser integrity events (focus, visibility, paste, media, consent, role); warns on a second viewee device |
+| POST | `/api/session/{id}/timer` | interview timer: `pause`, `resume`, `extend` (interviewer) or `break` (viewee, once) |
+| POST | `/api/session/{id}/stt` | run the optional local speech-to-text command on one recorded answer |
+| GET | `/api/session/{id}/events` | the session event log and live integrity payload |
 | POST | `/api/session/{id}/prefetch` | warm the reader cache for a draft `answer`; changes no turn or session state. A newer prefetch or any real action cancels the previous one |
 | POST | `/api/session/{id}/cancelprefetch` | stop a running prefetch for this session; returns `{"cancelled": bool}` |
 | GET | `/api/cache` | reply cache entries, size limit and process counters (hits, misses, writes, evictions, invalid, cancelled) |
@@ -152,9 +156,22 @@ simple requests without CORS preflight.
 | GET | `/api/runs` | list saved UI and harness runs |
 | GET | `/api/runs/{id}` | full saved run payload (brief, report, notes, turns, resume and job text, meta) |
 | GET | `/api/runs/{id}/evidence` | evidence lookup for a saved run |
-| GET | `/api/runs/{id}/file?name=` | download one allowed run file |
-| GET | `/api/runs/{id}/bundle` | download a zip bundle of the run JSON files, evidence summary, certificates, metadata and `evidence.md` |
-| POST | `/api/rank` | rank selected runs with `Interviewer.rank`; each reason includes a detail breakdown |
+| GET | `/api/runs/{id}/file?name=` | download one allowed run file (includes `integrity.json`, `events.json`, `events.csv`) |
+| GET | `/api/runs/{id}/snapshot?name=` | download one local camera snapshot from a UI run |
+| GET | `/api/runs/{id}/bundle` | download a zip bundle of the run JSON files, evidence summary, certificates, metadata and `evidence.md` (with an Interview integrity section) |
+| POST | `/api/runs/{id}/flag` | save a reviewer decision on one integrity flag: `open`, `acknowledged` or `dismissed`, with an optional note (local UI runs only) |
+| POST | `/api/runs/{id}/delete` | delete one local UI run, its session file and its snapshots (local UI runs only) |
+| POST | `/api/rank` | rank selected runs with `Interviewer.rank`; each reason includes a detail breakdown. Practice runs are rejected |
+
+Every `/api/session/{id}` route needs the signed session token, sent as the
+`X-Session-Token` header or as `token` in the query or body. A missing or
+expired token returns `401`. The token lifetime comes from
+`settings.link_ttl_hours` (default 24). `settings` holds
+`question_limit_seconds`, `total_limit_seconds`, `extra_time_percent`,
+`link_ttl_hours`, `allow_pause`, `allow_extend`, `allow_break`, `camera` and
+`stt`; each value is clamped and validated. `practice: true` makes a run
+with feedback but no saved run and no score. The task checklist for timing,
+integrity and media is `docs/INTEGRITY_CHECKLIST.md`.
 
 `mode` is `copilot` (default) or `ai_only`. `fetch` turns on network cloning
 for that session only; local repository paths work without it. Repository rows
@@ -178,10 +195,15 @@ ui-runs/ui-20261223-160625-tejas-sidhwani/
   notes.json
   report.json
   transcript.json      harness-shaped: candidate, mode, interview_mode, calls[]
-  meta.json            inputs, repository sources, build results, timing, snapshots, build snapshots
+  meta.json            inputs, repository sources, build results, timing, snapshots, build snapshots, settings, practice flag, integrity summary
+  integrity.json       timing per question, flags, thresholds, timeline, signals
+  events.json          the raw browser event log
+  events.csv           the event log as a table
+  integrity_review.json  reviewer notes on flags (written when a reviewer saves one)
   data/resume.txt
   data/job_description.md
   data/repos/<name>/   copy of each local checkout when it is 60 MB or smaller
+  data/snapshots/      local camera snapshots taken at answer submit, when enabled
 ```
 
 `transcript.json` uses the harness shape (`calls` with `method`, `params`,
@@ -219,6 +241,17 @@ and its file.
 - Resume, job and repository text are untrusted. Injection text detected by
   the engine appears as a warning in the preview and the report, and is never
   followed.
+- Session routes need a signed HMAC token bound to the session id with an
+  expiry (default 24 hours). The signing key lives in `ui-runs/sessions/.secret`.
+  A missing, tampered or expired token returns `401`.
+- Integrity flags are deterministic facts. A reviewer note (`/flag`) records a
+  decision but never edits the verdict, the skill levels or the ranking key.
+  Only local UI runs can be reviewed or deleted; harness runs stay read-only.
+- Camera snapshots, microphone recordings and speech-to-text stay local. A
+  snapshot is capped at 3 MB; audio is capped at 12 MB and sent to a local
+  command only when `INTERVIEW_STT=1` or `INTERVIEW_STT_CMD` is set, with
+  network access off for that command. Face count uses `INTERVIEW_FACE_CMD`.
+  When a local tool is missing, the reply says so and nothing fails.
 - No model is called by the UI code itself. If `INTERVIEW_MODEL_CMD` is set
   for the server, the existing validated, cached and fallback-protected reader
   path applies, including the option-constrained reader when

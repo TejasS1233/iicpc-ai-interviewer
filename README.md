@@ -61,10 +61,13 @@ builds once.
 | `report` | Per-project verdict, skill levels for ownership, understanding and design reasoning, one job-fit entry per requirement line with a real repository anchor when one exists, and every heuristic and threshold declared with its value, threshold, verdict and source. |
 | `rank` | Orders candidates by verified authorship and job fit, with the candidate id as the final tie-break. A longer resume or more projects cannot move anyone up. |
 
-Both interview modes are supported. In AI-only mode the system ends the interview on its
-own once every planned skill area and every project have graded evidence; the generated
-scripts end at that point, so `copilot` and `ai_only` produce identical replies on all six
-sample candidates.
+Both interview modes are supported. Copilot mode has two roles: the interviewer suggests,
+edits and asks questions, and the viewee answers. The review step picks the starting role,
+and the interviewer can switch roles or copy a viewee link. AI-only mode has only the
+viewee role because the AI is the interviewer and asks each question automatically. In
+AI-only mode the system ends the interview on its own once every planned skill area and
+every project have graded evidence; the generated scripts end at that point, so `copilot`
+and `ai_only` produce identical replies on all six sample candidates.
 
 ## Built for more than the sample six
 
@@ -313,13 +316,22 @@ a fallback. Frontend tests run with `npm test` in `frontend/`.
 - **New interview**: upload, paste or point at a resume (PDF, DOCX, text), a job
 description and any repositories. The parsed preview shows name, confidence, warnings,
 projects, experience, tiered items and skills before you start. A multi-resume PDF asks
-for a page range instead of guessing.
-- **Interview**: up to ten questions from the plan, with editable suggestions in copilot
-mode or automatic questions in AI-only mode, per-answer assessment, follow-ups and
-evidence chips.
+for a page range instead of guessing. The review step chooses copilot or AI-only mode and,
+for copilot, the starting role (interviewer or viewee). It also sets the question and total
+time limits, extra time, link lifetime, optional camera or speech-to-text, and whether the
+run is a practice run with no score.
+- **Interview**: up to ten questions from the plan. Copilot mode splits the two roles:
+the interviewer sees editable suggestions and asks, while the viewee sees the asked
+question and answers. AI-only mode has only the viewee role and asks automatically. Each
+answer gets an assessment, follow-ups and evidence chips. The viewee sees a consent notice
+before the first question, a per-question countdown, remaining questions, copy and read
+aloud buttons, fullscreen, one short break and autosaved drafts. The interviewer sees the
+live timer and can pause, resume or add time.
 - **Report**: verdict, skill gauges, project verdicts, job fit by requirement,
 resume-only entries and items, transcript, ingestion warnings and declared heuristics.
-Every chip opens code lines, a commit, a build log, a resume quote or an answer.
+Every chip opens code lines, a commit, a build log, a resume quote or an answer. The
+Integrity tab adds an Interview integrity block with timing per question, flags, a
+timeline, reviewer notes, event exports and a delete button for local runs.
 - **Runs and Compare**: saved UI runs and harness sample runs in one library, and ranking
 with the same deterministic key as the `rank` method.
 - **Help**: workspace paths, model-reader status, fixed thresholds and limits.
@@ -329,13 +341,53 @@ with the same deterministic key as the `rank` method.
 Seed a complete demo run with `.venv\Scripts\python.exe -m app.cli demo`. It clones the sample repositories into a temporary folder, runs a ten-turn scripted interview and saves a run with repository snapshots.
 
 Finished UI runs are saved to `ui-runs/` (ignored by git) as `brief.json`, `notes.json`,
-`report.json`, `transcript.json`, `meta.json` and the resume and job text. The transcript
-uses the harness shape, so `app/viewer.py` can open a UI run too. A saved run also copies
+`report.json`, `transcript.json`, `meta.json`, `integrity.json`, `events.json`,
+`events.csv` and the resume and job text. The transcript uses the harness shape, so
+`app/viewer.py` can open a UI run too. A saved run also copies
 its local repository checkouts into `data/repos/<name>` (up to 60 MB each), so its code
 and commit evidence stays clickable after the original folder moves. An open interview
 is written to `ui-runs/sessions/` after every step and is restored when the server
 starts again. See `docs/UI.md` for the API, the saved layout, the Shoogle component
 references and the security model.
+
+#### Interview integrity and timing
+
+Timing and signals are optional extras. They keep the same rule as the rest of the tool:
+verification, thresholds and flags are code, and a local model is never asked to judge a
+person. Each flag is a fact beside the verdict. A flag never changes the verdict, the skill
+levels or the ranking, and the rank method rejects practice runs.
+
+- **Timers:** a per-question soft limit that depends on the probe level and area, a total
+  interview limit, warnings at 1 minute and 10 seconds, pause, resume and added time for
+  the interviewer, and one 60 second break for the viewee. In AI-only mode a timed-out
+  question records "no answer" and the interview ends when the total time ends. In
+  copilot mode the interviewer sees elapsed and remaining time and the total timer; the
+  viewee sees only the per-question countdown. The limits are written into the brief and
+  the run metadata.
+- **Captured signals:** time per question, reading time to the first key press, typing
+  time and words per minute, idle time, draft history for replay, focus and tab switches
+  with time away, fullscreen exits, offline and online events, paste and copy events,
+  deletes and clears, browser or device changes, a second viewee device, role switches,
+  camera on and off, camera snapshots at submit, microphone level, screen share flags and
+  speech-to-text text next to the typed answer.
+- **Flags:** a declared threshold table in `app/engine/integrity.py` drives every flag:
+tab switches of 3 or more or 30 seconds away, 5 or more blurs, 3 or more fullscreen exits,
+a paste of 200 or more characters, a long answer in 15 seconds or less, a large delete
+plus a quick rewrite, a style difference between typed and pasted text as a soft notice,
+long idle time, a speech and typed text mismatch, a second device and a device change. A
+browser cannot see other apps or other tabs, so these are hints, not proof.
+- **Links:** each session link carries a signed token with a set lifetime (default 24
+hours), so a guessed session id does not open a session. Joins and role switches are
+logged. A second viewee device gets a warning.
+- **Local media only:** camera, microphone, screen share and speech-to-text are opt-in.
+Speech-to-text runs through a local whisper.cpp command when `INTERVIEW_STT=1` and the
+model is installed, or through `INTERVIEW_STT_CMD`. Face count runs through
+`INTERVIEW_FACE_CMD`. When a local tool is missing, the page says so and the interview
+keeps working.
+- **Practice runs:** marked on the setup page. They finish with feedback and an integrity
+summary but no saved run and no score, and they stay out of the runs list and the ranking.
+
+The full item checklist is in `docs/INTEGRITY_CHECKLIST.md`.
 
 #### Screens
 

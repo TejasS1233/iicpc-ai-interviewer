@@ -10,6 +10,8 @@ export type RunsFilterOrigin = "all" | "ui" | "harness"
 
 export type ThemeMode = "dark" | "light"
 
+export type InterviewRole = "interviewer" | "viewee"
+
 export type ReportTabKey = "overview" | "evidence" | "job_fit" | "transcript" | "integrity"
 
 export type SettingsSectionKey =
@@ -91,8 +93,16 @@ export interface SetupDraft {
   readonly jobText: string
   readonly jobMethod: InputMethodKey
   readonly mode: "copilot" | "ai_only"
+  readonly role: InterviewRole
   readonly repos: readonly RepoInputDto[]
   readonly fetchRemote: boolean
+  readonly questionLimitSeconds: number
+  readonly totalLimitMinutes: number
+  readonly extraTimePercent: number
+  readonly linkTtlHours: number
+  readonly cameraEnabled: boolean
+  readonly sttEnabled: boolean
+  readonly practice: boolean
 }
 
 export interface PaletteItem {

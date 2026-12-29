@@ -114,8 +114,16 @@ export function createEmptySetupDraft(patch?: Partial<SetupDraft>): SetupDraft {
     jobText: "",
     jobMethod: "upload",
     mode: "copilot",
+    role: "interviewer",
     repos: [],
     fetchRemote: false,
+    questionLimitSeconds: 180,
+    totalLimitMinutes: 30,
+    extraTimePercent: 0,
+    linkTtlHours: 24,
+    cameraEnabled: false,
+    sttEnabled: false,
+    practice: false,
     ...patch,
   }
 }
@@ -168,14 +176,19 @@ export function transitionSetup(
       }
     }
 
-    case "UPDATE_DRAFT":
+    case "UPDATE_DRAFT": {
+      const mode = event.patch.mode ?? state.draft.mode
+      let role = event.patch.role ?? state.draft.role
+      if (mode === "ai_only") role = "viewee"
+      else if (event.patch.role === undefined && state.draft.mode === "ai_only") role = "interviewer"
       return {
         state: {
           ...state,
-          draft: { ...state.draft, ...event.patch },
+          draft: { ...state.draft, ...event.patch, mode, role },
         },
         accepted: true,
       }
+    }
 
     case "SET_RESUME_METHOD":
       if (isBusy(state)) {

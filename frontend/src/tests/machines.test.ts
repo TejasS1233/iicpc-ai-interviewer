@@ -5,6 +5,7 @@ import { createInitialCompareState, transitionCompare } from "../machines/compar
 import { createInitialInterviewState, transitionInterview } from "../machines/interview"
 import { createInitialOverviewState, transitionOverview } from "../machines/overview"
 import { createInitialRunsFilterState, transitionRunsFilter } from "../machines/runs-filter"
+import { resolveInterviewRole, rolesForMode } from "../lib/interview-roles"
 import { createInitialSetupState, transitionSetup } from "../machines/setup"
 import { createInitialThemeState, transitionTheme } from "../machines/theme"
 import { createInitialSettingsViewState, transitionSettingsView } from "../machines/views"
@@ -352,6 +353,68 @@ describe("interview machine", () => {
     })
     expect(synced.state.phase.kind).toBe("brief")
     expect(synced.state.questionDraft).toBe("")
+  })
+
+  it("leaves the answering phase when a poll sees that another role recorded the answer", () => {
+    let s = createInitialInterviewState("sess-role")
+    s = transitionInterview(s, { type: "SET_QUESTION_DRAFT", value: "Q1" }).state
+    s = transitionInterview(s, { type: "ASK_BEGIN", transitionId: 1 }).state
+    s = transitionInterview(s, { type: "ASK_SUCCESS", transitionId: 1, sessionId: "sess-role" }).state
+    expect(s.phase.kind).toBe("answering")
+    const synced = transitionInterview(s, {
+      type: "SYNC_SESSION",
+      session: {
+        id: "sess-role",
+        created: "2026-12-29T10:00:00+05:30",
+        status: "active",
+        mode: "copilot",
+        role: "interviewer",
+        roles: ["interviewer", "viewee"],
+        candidate: "Mira Patel",
+        turns: [
+          {
+            number: 1,
+            question: "Q1",
+            answer: "A1",
+            assessment: "ok",
+            evidence: [],
+            level: 2,
+          },
+        ],
+        question: null,
+        suggestion: null,
+        run_id: null,
+        inputs: {},
+        max_questions: 10,
+        start_seconds: 1,
+      },
+    })
+    expect(synced.state.phase.kind).toBe("brief")
+    expect(synced.state.questionDraft).toBe("")
+  })
+})
+
+describe("interview roles", () => {
+  it("keeps copilot on two roles and AI-only on the viewee only", () => {
+    expect(rolesForMode("copilot")).toEqual(["interviewer", "viewee"])
+    expect(rolesForMode("ai_only")).toEqual(["viewee"])
+    expect(resolveInterviewRole("copilot", null, "interviewer")).toBe("interviewer")
+    expect(resolveInterviewRole("copilot", "viewee", "interviewer")).toBe("viewee")
+    expect(resolveInterviewRole("ai_only", "interviewer", "interviewer")).toBe("viewee")
+  })
+
+  it("forces viewee in AI-only mode and restores interviewer when switching back to copilot", () => {
+    const s0 = createInitialSetupState()
+    expect(s0.draft.role).toBe("interviewer")
+    const ai = transitionSetup(s0, { type: "UPDATE_DRAFT", patch: { mode: "ai_only" } }).state
+    expect(ai.draft.role).toBe("viewee")
+    const back = transitionSetup(ai, { type: "UPDATE_DRAFT", patch: { mode: "copilot" } }).state
+    expect(back.draft.role).toBe("interviewer")
+    const selected = transitionSetup(back, {
+      type: "UPDATE_DRAFT",
+      patch: { role: "viewee" },
+    }).state
+    expect(selected.draft.role).toBe("viewee")
   })
 })
 

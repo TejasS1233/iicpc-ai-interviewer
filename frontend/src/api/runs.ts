@@ -1,11 +1,14 @@
 import type {
+  DeleteRunResponse,
   EvidenceRef,
   EvidenceResponse,
+  FlagReviewRequest,
+  FlagReviewResponse,
   RunDetailResponse,
   RunsListResponse,
   SessionDetailResponse,
 } from "../types/api"
-import { getJson, type RequestOptions } from "./client"
+import { getJson, postJson, type RequestOptions } from "./client"
 
 export function fetchRuns(options?: RequestOptions): Promise<RunsListResponse> {
   return getJson<RunsListResponse>("/api/runs", options)
@@ -94,6 +97,33 @@ export function runFileDownloadUrl(runId: string, name: string): string {
 
 export function runBundleDownloadUrl(runId: string): string {
   return `/api/runs/${encodeURIComponent(runId)}/bundle`
+}
+
+export function runSnapshotUrl(runId: string, name: string): string {
+  return `/api/runs/${encodeURIComponent(runId)}/snapshot?name=${encodeURIComponent(name)}`
+}
+
+export function reviewRunFlag(
+  runId: string,
+  payload: FlagReviewRequest,
+  options?: RequestOptions,
+): Promise<FlagReviewResponse> {
+  return postJson<FlagReviewResponse, FlagReviewRequest>(
+    `/api/runs/${encodeURIComponent(runId)}/flag`,
+    payload,
+    options,
+  )
+}
+
+export function deleteRun(
+  runId: string,
+  options?: RequestOptions,
+): Promise<DeleteRunResponse> {
+  return postJson<DeleteRunResponse, Record<string, never>>(
+    `/api/runs/${encodeURIComponent(runId)}/delete`,
+    {},
+    options,
+  )
 }
 
 export type EvidenceSourceRecord = RunDetailResponse | SessionDetailResponse | null

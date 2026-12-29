@@ -246,7 +246,7 @@ export type InterviewMachineEvent =
     }
   | { readonly type: "ASK_BEGIN"; readonly transitionId: number }
   | { readonly type: "ASK_SUCCESS"; readonly transitionId: number; readonly sessionId: string }
-  | { readonly type: "RECORD_BEGIN"; readonly transitionId: number }
+  | { readonly type: "RECORD_BEGIN"; readonly transitionId: number; readonly allowEmpty?: boolean }
   | { readonly type: "RECORD_SUCCESS"; readonly transitionId: number; readonly sessionId: string }
   | { readonly type: "PREFETCH_BEGIN"; readonly transitionId: number; readonly answerSnapshot: string }
   | { readonly type: "PREFETCH_SUCCESS"; readonly transitionId: number; readonly sessionId: string; readonly answerSnapshot: string }

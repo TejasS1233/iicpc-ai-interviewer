@@ -82,6 +82,18 @@ export function transitionInterview(
       if (isFlightPhase(state) || state.phase.kind === "finished" || state.phase.kind === "discarded") {
         return { state, accepted: true }
       }
+      if (!s.question && state.phase.kind === "answering") {
+        return {
+          state: {
+            ...state,
+            phase: { kind: "brief" },
+            questionDraft: "",
+            answerDraft: "",
+            prefetch: { kind: "idle" },
+          },
+          accepted: true,
+        }
+      }
       const limitReached = s.turns.length >= (s.max_questions || 10)
       if (!s.question && limitReached) {
         if (state.phase.kind === "question_ready" || state.questionDraft !== "") {
@@ -183,7 +195,7 @@ export function transitionInterview(
             ...state,
             phase: { kind: "brief" },
             questionDraft: "",
-            errorMessage: event.reason || null,
+            errorMessage: event.reason || "No more questions.",
           },
           accepted: true,
         }
@@ -234,7 +246,7 @@ export function transitionInterview(
       if (isFlightPhase(state) || state.phase.kind === "finished" || state.phase.kind === "discarded") {
         return { state, accepted: false, reason: "Cannot double-submit answer while busy", event }
       }
-      if (!state.answerDraft.trim()) {
+      if (!state.answerDraft.trim() && !event.allowEmpty) {
         return { state, accepted: false, reason: "Answer cannot be empty", event }
       }
       return {

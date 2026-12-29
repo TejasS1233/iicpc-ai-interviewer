@@ -62,6 +62,7 @@ export const sessionDetailQueryOptions = (sessionId: string) =>
     queryFn: ({ signal }) => fetchSessionDetail(sessionId, { signal }),
     enabled: Boolean(sessionId),
     staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.status === "finished" ? false : 1500),
   })
 
 export const sessionEvidenceQueryOptions = (sessionId: string, reference: EvidenceRef) =>

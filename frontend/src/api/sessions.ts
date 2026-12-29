@@ -3,6 +3,8 @@ import type {
   AskedResponseDto,
   CancelPrefetchResponseDto,
   DiscardSessionResponseDto,
+  EventBatchRequest,
+  EventBatchResponse,
   EvidenceRef,
   EvidenceResponse,
   FinishSessionResponse,
@@ -11,11 +13,72 @@ import type {
   QuestionSuggestionDto,
   RecordRequest,
   SessionDetailResponse,
+  SessionEventsResponse,
   SessionsListResponse,
+  SttRequest,
+  SttResponse,
+  TimerControlRequest,
+  TimerControlResponse,
   TurnDto,
 } from "../types/api"
 import { getJson, postJson, type RequestOptions } from "./client"
 import { buildEvidenceQueryString } from "./runs"
+
+const TOKEN_KEY = "evident.session.tokens"
+
+function tokenMap(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(TOKEN_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : {}
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export function rememberSessionToken(sessionId: string, token: string): void {
+  if (!sessionId || !token) return
+  try {
+    const map = tokenMap()
+    map[sessionId] = token
+    window.localStorage.setItem(TOKEN_KEY, JSON.stringify(map))
+  } catch {
+    // Local storage can be off; the hash token still works in this tab.
+  }
+}
+
+/** The signed session token from the hash link or from local storage. */
+export function sessionToken(sessionId: string): string {
+  try {
+    const hash = window.location.hash || ""
+    const queryAt = hash.indexOf("?")
+    if (queryAt >= 0) {
+      const token = new URLSearchParams(hash.slice(queryAt + 1)).get("token")
+      if (token) {
+        rememberSessionToken(sessionId, token)
+        return token
+      }
+    }
+  } catch {
+    // Ignore malformed URLs.
+  }
+  return tokenMap()[sessionId] ?? ""
+}
+
+function auth(sessionId: string, options?: RequestOptions): RequestOptions {
+  const token = sessionToken(sessionId)
+  return {
+    ...options,
+    headers: {
+      ...(options?.headers ?? {}),
+      ...(token ? { "X-Session-Token": token } : {}),
+    },
+  }
+}
+
+function sessionPath(sessionId: string, action = ""): string {
+  return `/api/session/${encodeURIComponent(sessionId)}${action ? `/${action}` : ""}`
+}
 
 export function fetchSessions(options?: RequestOptions): Promise<SessionsListResponse> {
   return getJson<SessionsListResponse>("/api/sessions", options)
@@ -25,7 +88,7 @@ export function fetchSessionDetail(
   sessionId: string,
   options?: RequestOptions,
 ): Promise<SessionDetailResponse> {
-  return getJson<SessionDetailResponse>(`/api/session/${encodeURIComponent(sessionId)}`, options)
+  return getJson<SessionDetailResponse>(sessionPath(sessionId), auth(sessionId, options))
 }
 
 export function fetchSessionEvidence(
@@ -35,9 +98,16 @@ export function fetchSessionEvidence(
 ): Promise<EvidenceResponse> {
   const qs = buildEvidenceQueryString(reference)
   return getJson<EvidenceResponse>(
-    `/api/session/${encodeURIComponent(sessionId)}/evidence${qs ? `?${qs}` : ""}`,
-    options,
+    `${sessionPath(sessionId, "evidence")}${qs ? `?${qs}` : ""}`,
+    auth(sessionId, options),
   )
+}
+
+export function fetchSessionEvents(
+  sessionId: string,
+  options?: RequestOptions,
+): Promise<SessionEventsResponse> {
+  return getJson<SessionEventsResponse>(sessionPath(sessionId, "events"), auth(sessionId, options))
 }
 
 /** app/ui.py:suggest returns ONLY the suggestion object, not a full SessionDetailResponse. */
@@ -46,9 +116,9 @@ export function suggestQuestion(
   options?: RequestOptions,
 ): Promise<QuestionSuggestionDto> {
   return postJson<QuestionSuggestionDto, Record<string, never>>(
-    `/api/session/${encodeURIComponent(sessionId)}/suggest`,
+    sessionPath(sessionId, "suggest"),
     {},
-    options,
+    auth(sessionId, options),
   )
 }
 
@@ -59,9 +129,9 @@ export function markQuestionAsked(
   options?: RequestOptions,
 ): Promise<AskedResponseDto> {
   return postJson<AskedResponseDto, AskedRequest>(
-    `/api/session/${encodeURIComponent(sessionId)}/asked`,
+    sessionPath(sessionId, "asked"),
     payload,
-    options,
+    auth(sessionId, options),
   )
 }
 
@@ -72,9 +142,9 @@ export function recordAnswer(
   options?: RequestOptions,
 ): Promise<TurnDto> {
   return postJson<TurnDto, RecordRequest>(
-    `/api/session/${encodeURIComponent(sessionId)}/record`,
+    sessionPath(sessionId, "record"),
     payload,
-    options,
+    auth(sessionId, options),
   )
 }
 
@@ -84,9 +154,9 @@ export function prefetchAnswer(
   options?: RequestOptions,
 ): Promise<PrefetchResponseDto> {
   return postJson<PrefetchResponseDto, PrefetchRequest>(
-    `/api/session/${encodeURIComponent(sessionId)}/prefetch`,
+    sessionPath(sessionId, "prefetch"),
     payload,
-    options,
+    auth(sessionId, options),
   )
 }
 
@@ -95,9 +165,9 @@ export function cancelPrefetch(
   options?: RequestOptions,
 ): Promise<CancelPrefetchResponseDto> {
   return postJson<CancelPrefetchResponseDto, Record<string, never>>(
-    `/api/session/${encodeURIComponent(sessionId)}/cancelprefetch`,
+    sessionPath(sessionId, "cancelprefetch"),
     {},
-    options,
+    auth(sessionId, options),
   )
 }
 
@@ -106,9 +176,9 @@ export function previewSessionNotes(
   options?: RequestOptions,
 ): Promise<Record<string, unknown>> {
   return postJson<Record<string, unknown>, Record<string, never>>(
-    `/api/session/${encodeURIComponent(sessionId)}/notes`,
+    sessionPath(sessionId, "notes"),
     {},
-    options,
+    auth(sessionId, options),
   )
 }
 
@@ -117,9 +187,9 @@ export function finishSession(
   options?: RequestOptions,
 ): Promise<FinishSessionResponse> {
   return postJson<FinishSessionResponse, Record<string, never>>(
-    `/api/session/${encodeURIComponent(sessionId)}/finish`,
+    sessionPath(sessionId, "finish"),
     {},
-    options,
+    auth(sessionId, options),
   )
 }
 
@@ -128,8 +198,44 @@ export function discardSession(
   options?: RequestOptions,
 ): Promise<DiscardSessionResponseDto> {
   return postJson<DiscardSessionResponseDto, Record<string, never>>(
-    `/api/session/${encodeURIComponent(sessionId)}/discard`,
+    sessionPath(sessionId, "discard"),
     {},
-    options,
+    auth(sessionId, options),
+  )
+}
+
+export function sendSessionEvents(
+  sessionId: string,
+  payload: EventBatchRequest,
+  options?: RequestOptions,
+): Promise<EventBatchResponse> {
+  return postJson<EventBatchResponse, EventBatchRequest>(
+    sessionPath(sessionId, "event"),
+    payload,
+    auth(sessionId, options),
+  )
+}
+
+export function controlTimer(
+  sessionId: string,
+  payload: TimerControlRequest,
+  options?: RequestOptions,
+): Promise<TimerControlResponse> {
+  return postJson<TimerControlResponse, TimerControlRequest>(
+    sessionPath(sessionId, "timer"),
+    payload,
+    auth(sessionId, options),
+  )
+}
+
+export function transcribeAudio(
+  sessionId: string,
+  payload: SttRequest,
+  options?: RequestOptions,
+): Promise<SttResponse> {
+  return postJson<SttResponse, SttRequest>(
+    sessionPath(sessionId, "stt"),
+    payload,
+    auth(sessionId, options),
   )
 }

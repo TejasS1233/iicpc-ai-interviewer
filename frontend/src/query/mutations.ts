@@ -1,8 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { rankRuns } from "../api/rank"
+import { deleteRun, reviewRunFlag } from "../api/runs"
 import { parseJob, parseResume, startSession, uploadFile } from "../api/setup"
 import {
   cancelPrefetch,
+  controlTimer,
   discardSession,
   finishSession,
   markQuestionAsked,
@@ -10,15 +12,19 @@ import {
   previewSessionNotes,
   recordAnswer,
   suggestQuestion,
+  transcribeAudio,
 } from "../api/sessions"
 import type {
   AskedRequest,
+  FlagReviewRequest,
   JobParseRequest,
   PrefetchRequest,
   RankRequest,
   RecordRequest,
   ResumeParseRequest,
   StartSessionRequest,
+  SttRequest,
+  TimerControlRequest,
   UploadRequest,
 } from "../types/api"
 import { metaKeys, runsKeys, sessionsKeys } from "./keys"
@@ -162,5 +168,45 @@ export function useRankRunsMutation() {
   return useMutation({
     mutationFn: (payload: RankRequest) => rankRuns(payload),
     retry: 0,
+  })
+}
+
+export function useTimerControlMutation(sessionId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: TimerControlRequest) => controlTimer(sessionId, payload),
+    retry: 0,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: sessionsKeys.detail(sessionId) })
+    },
+  })
+}
+
+export function useTranscribeMutation(sessionId: string) {
+  return useMutation({
+    mutationFn: (payload: SttRequest) => transcribeAudio(sessionId, payload),
+    retry: 0,
+  })
+}
+
+export function useReviewFlagMutation(runId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: FlagReviewRequest) => reviewRunFlag(runId, payload),
+    retry: 0,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: runsKeys.detail(runId) })
+    },
+  })
+}
+
+export function useDeleteRunMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => deleteRun(runId),
+    retry: 0,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: runsKeys.all })
+    },
   })
 }

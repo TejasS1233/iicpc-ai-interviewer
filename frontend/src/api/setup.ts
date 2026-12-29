@@ -9,6 +9,7 @@ import type {
   UploadResponse,
 } from "../types/api"
 import { postJson, type RequestOptions } from "./client"
+import { rememberSessionToken } from "./sessions"
 
 export function uploadFile(payload: UploadRequest, options?: RequestOptions): Promise<UploadResponse> {
   return postJson<UploadResponse, UploadRequest>("/api/upload", payload, options)
@@ -28,9 +29,15 @@ export function parseJob(
   return postJson<JobParseResponse, JobParseRequest>("/api/job/parse", payload, options)
 }
 
-export function startSession(
+export async function startSession(
   payload: StartSessionRequest,
   options?: RequestOptions,
 ): Promise<{ readonly session: SessionDetailResponse } | SessionDetailResponse> {
-  return postJson("/api/session/start", payload, options)
+  const result = await postJson<
+    { readonly session: SessionDetailResponse } | SessionDetailResponse,
+    StartSessionRequest
+  >("/api/session/start", payload, options)
+  const session = "session" in result ? result.session : result
+  if (session?.id && session.token) rememberSessionToken(session.id, session.token)
+  return result
 }

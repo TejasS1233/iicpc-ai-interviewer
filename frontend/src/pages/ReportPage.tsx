@@ -15,6 +15,7 @@ import { useNavigate, useParams } from "react-router-dom"
 import { CitationModal } from "../components/CitationModal"
 import { EmptyState } from "../components/EmptyState"
 import { EvidenceChip } from "../components/EvidenceChip"
+import { IntegrityPanel } from "../components/IntegrityPanel"
 import { SkillGauge } from "../components/SkillGauge"
 import { VerdictBadge } from "../components/VerdictBadge"
 import { Button } from "../components/ui/button"
@@ -86,6 +87,8 @@ export function ReportPage() {
   } = selectReport(ctrl.detail)
   const {dispatch,view}=ctrl
   const {section}=view
+  const integrity = ctrl.detail.integrity ?? report.integrity ?? null
+  const practiceRun = Boolean(run.practice || integrity?.practice)
   const visibleRules=rules.filter(r=>r.section===section)
   const input=report.ingestion?.resume
   const notes=[...(input?.warnings??[]),...(reader?.warnings??[])]
@@ -366,6 +369,28 @@ export function ReportPage() {
           </>:"No answers recorded."}
         </article>
       </div>}
+      {ctrl.notice && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-ev-bad/40 bg-ev-bad/10 px-4 py-2 text-[13px] text-ev-bad">
+          <span>{ctrl.notice}</span>
+          <button type="button" onClick={ctrl.dismissNotice} className="font-medium underline">Dismiss</button>
+        </div>
+      )}
+      {ctrl.view.activeTab==="integrity" && (
+        <div className="mb-8 space-y-8">
+          <IntegrityPanel
+            integrity={integrity}
+            turns={turns}
+            origin={ctrl.detail.origin}
+            practice={practiceRun}
+            busyFlag={ctrl.busyFlag}
+            deleting={ctrl.deleting}
+            fileUrl={ctrl.fileUrl}
+            snapshotUrl={ctrl.snapshotUrl}
+            onReview={ctrl.reviewFlag}
+            onDelete={ctrl.deleteThisRun}
+          />
+        </div>
+      )}
       {ctrl.view.activeTab==="integrity" && <div className="reader integrity">
         <aside className="panel">
           <h2>Integrity checks</h2>

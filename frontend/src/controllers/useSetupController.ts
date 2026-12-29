@@ -304,12 +304,24 @@ export function useSetupController() {
           path: state.draft.jobPath,
         },
         mode: state.draft.mode,
+        role: state.draft.mode === "ai_only" ? "viewee" : state.draft.role,
         repos: state.draft.repos.filter((r) => r.name || r.url || r.path),
         fetch: state.draft.fetchRemote,
+        practice: state.draft.practice,
+        settings: {
+          question_limit_seconds: state.draft.questionLimitSeconds,
+          total_limit_seconds: state.draft.totalLimitMinutes * 60,
+          extra_time_percent: state.draft.extraTimePercent,
+          link_ttl_hours: state.draft.linkTtlHours,
+          camera: state.draft.cameraEnabled,
+          stt: state.draft.sttEnabled,
+          practice: state.draft.practice,
+        },
       })
       const session = "session" in res ? res.session : res
       dispatch({ type: "START_SUCCESS", transitionId: tid, sessionId: session.id })
-      navigate(`/interview/${encodeURIComponent(session.id)}`)
+      const role = state.draft.mode === "ai_only" ? "viewee" : state.draft.role
+      navigate(`/interview/${encodeURIComponent(session.id)}?role=${role}`)
     } catch (err) {
       dispatch({
         type: "ASYNC_FAILURE",

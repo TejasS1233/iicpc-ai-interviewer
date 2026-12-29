@@ -38,6 +38,9 @@ export interface MetaResponse {
   readonly cache: CacheStats
   readonly sample: MetaSamplePaths
   readonly constants: WorkspaceConstants
+  readonly stt?: { readonly configured: boolean; readonly hint: string }
+  readonly face?: { readonly configured: boolean; readonly hint: string }
+  readonly integrity_thresholds?: Readonly<Record<string, number>>
 }
 
 export interface ClaimsCounts {
@@ -60,6 +63,13 @@ export interface RunListEntryDto {
   readonly claims: ClaimsCounts
   readonly job_fit_assessed: number
   readonly job_fit_total: number
+  readonly practice?: boolean
+  readonly integrity?: {
+    readonly flagged?: number | null
+    readonly notices?: number | null
+    readonly avg_question_seconds?: number | null
+    readonly tab_switches?: number | null
+  }
 }
 
 export interface RunsListResponse {
@@ -229,6 +239,36 @@ export interface TurnDto {
   readonly area?: string
   readonly project?: string
   readonly reader?: Record<string, unknown>
+  readonly asked_at?: string | null
+  readonly submitted_at?: string | null
+  readonly duration_seconds?: number | null
+  readonly question_limit_seconds?: number | null
+  readonly timed_out?: boolean
+  readonly word_count?: number
+  readonly char_count?: number
+  readonly empty_answer?: boolean
+  readonly wpm?: number | null
+  readonly typing_seconds?: number | null
+  readonly first_keystroke_seconds?: number | null
+  readonly idle_seconds?: number | null
+  readonly max_idle_seconds?: number | null
+  readonly paste_count?: number
+  readonly pasted_chars?: number
+  readonly max_paste_chars?: number
+  readonly copy_count?: number
+  readonly edit_count?: number
+  readonly delete_count?: number
+  readonly clear_count?: number
+  readonly pasted_samples?: readonly string[]
+  readonly draft_history?: readonly { readonly ms: number; readonly text: string }[]
+  readonly large_delete_rewrite?: boolean
+  readonly style_shift?: Record<string, unknown> | null
+  readonly snapshot?: string | null
+  readonly snapshot_faces?: number | null
+  readonly speech_text?: string | null
+  readonly speech_overlap?: number | null
+  readonly audio?: Record<string, unknown> | null
+  readonly waiting_seconds?: number | null
   readonly [key: string]: unknown
 }
 
@@ -249,6 +289,7 @@ export interface RunDetailResponse {
     readonly mode: string
     readonly failure: unknown
     readonly has_data: boolean
+    readonly practice?: boolean
   }
   readonly origin: "ui" | "harness" | string
   readonly created: string
@@ -263,6 +304,125 @@ export interface RunDetailResponse {
   readonly model_note: string
   readonly meta: Record<string, unknown>
   readonly sources: Record<string, SourceEntryDto>
+  readonly integrity?: IntegrityDto | null
+}
+
+/* ----------------------------------------------------- integrity and media */
+export interface InterviewSettingsDto {
+  readonly question_limit_seconds?: number
+  readonly total_limit_seconds?: number
+  readonly level_limits?: Readonly<Record<string, number>>
+  readonly area_bonus_seconds?: Readonly<Record<string, number>>
+  readonly warn_seconds?: readonly number[]
+  readonly extra_time_percent?: number
+  readonly allow_pause?: boolean
+  readonly allow_extend?: boolean
+  readonly allow_break?: boolean
+  readonly break_seconds?: number
+  readonly camera?: boolean
+  readonly stt?: boolean
+  readonly link_ttl_hours?: number
+  readonly practice?: boolean
+}
+
+export interface TimerStateDto {
+  readonly now: string
+  readonly paused: boolean
+  readonly breaks_used: number
+  readonly allow_break: boolean
+  readonly paused_seconds: number
+  readonly extended_seconds: number
+  readonly elapsed_seconds: number
+  readonly total_limit_seconds: number | null
+  readonly total_remaining_seconds: number | null
+  readonly question_limit_seconds: number | null
+  readonly question_remaining_seconds: number | null
+  readonly question_elapsed_seconds: number | null
+  readonly warn_seconds: readonly number[]
+}
+
+export interface IntegrityFlagReviewDto {
+  readonly status: "open" | "acknowledged" | "dismissed" | string
+  readonly note?: string
+  readonly at?: string
+}
+
+export interface IntegrityFlagDto {
+  readonly id: string
+  readonly kind: string
+  readonly severity: "flag" | "notice" | "info" | string
+  readonly title: string
+  readonly detail: string
+  readonly threshold: unknown
+  readonly observed: unknown
+  readonly time?: string | null
+  readonly turn?: number | null
+  readonly evidence?: Record<string, unknown>
+  readonly review?: IntegrityFlagReviewDto
+}
+
+export interface IntegrityQuestionDto {
+  readonly turn: number
+  readonly question: string
+  readonly area?: string
+  readonly project?: string
+  readonly asked_at?: string | null
+  readonly submitted_at?: string | null
+  readonly duration_seconds?: number | null
+  readonly limit_seconds?: number | null
+  readonly timed_out?: boolean
+  readonly word_count?: number
+  readonly wpm?: number | null
+  readonly first_keystroke_seconds?: number | null
+  readonly idle_seconds?: number | null
+  readonly max_idle_seconds?: number | null
+  readonly typing_seconds?: number | null
+  readonly paste_count?: number
+  readonly pasted_chars?: number
+  readonly max_paste_chars?: number
+  readonly copy_count?: number
+  readonly edit_count?: number
+  readonly delete_count?: number
+  readonly clear_count?: number
+  readonly empty_answer?: boolean
+  readonly large_delete_rewrite?: boolean
+  readonly style_shift?: Record<string, unknown> | null
+  readonly snapshot?: string | null
+  readonly snapshot_faces?: number | null
+  readonly speech_text?: string | null
+  readonly speech_overlap?: number | null
+  readonly audio?: Record<string, unknown> | null
+  readonly waiting_seconds?: number | null
+  readonly tab_switches?: number
+  readonly time_away_seconds?: number
+  readonly [key: string]: unknown
+}
+
+export interface IntegrityTimelineDto {
+  readonly at: string
+  readonly type: string
+  readonly label: string
+  readonly turn?: number
+  readonly role?: string
+  readonly detail?: string
+  readonly chars?: number
+  readonly limit_seconds?: number
+}
+
+export interface IntegrityDto {
+  readonly schema?: string
+  readonly generated_at?: string
+  readonly mode?: string
+  readonly practice?: boolean
+  readonly rank_policy?: string
+  readonly settings?: InterviewSettingsDto
+  readonly thresholds?: Readonly<Record<string, number>>
+  readonly summary?: Record<string, unknown>
+  readonly flags?: readonly IntegrityFlagDto[]
+  readonly questions?: readonly IntegrityQuestionDto[]
+  readonly timeline?: readonly IntegrityTimelineDto[]
+  readonly signals?: Record<string, unknown>
+  readonly notes?: readonly string[]
 }
 
 export interface CodeEvidenceLineDto {
@@ -391,17 +551,22 @@ export interface StartSessionRequest {
     readonly path: string
   }
   readonly mode: "copilot" | "ai_only"
+  readonly role?: "interviewer" | "viewee"
   readonly repos: readonly RepoInputDto[]
   readonly fetch?: boolean
+  readonly settings?: InterviewSettingsDto
+  readonly practice?: boolean
 }
 
 export interface SessionSummaryDto {
   readonly id: string
   readonly created: string
   readonly status: string
+  readonly mode?: string
   readonly candidate: string
   readonly turns: number
   readonly run_id: string | null
+  readonly practice?: boolean
 }
 
 export interface SessionsListResponse {
@@ -421,6 +586,73 @@ export interface QuestionSuggestionDto {
 /** Partial response returned by POST /api/session/<sid>/asked */
 export interface AskedResponseDto {
   readonly question: string
+  readonly asked_at?: string
+  readonly limit_seconds?: number
+  readonly number?: number
+  readonly timer_state?: TimerStateDto
+}
+
+export interface SessionEventDto {
+  readonly seq?: number
+  readonly type: string
+  readonly received_at: string
+  readonly at?: number | string
+  readonly role?: string
+  readonly source?: string
+  readonly detail?: string
+  readonly turn?: number
+  readonly chars?: number
+  readonly limit_seconds?: number
+}
+
+export interface SessionEventsResponse {
+  readonly events: readonly SessionEventDto[]
+  readonly integrity: IntegrityDto
+  readonly consent: boolean
+}
+
+export interface EventBatchRequest {
+  readonly role?: string
+  readonly device_id?: string
+  readonly device?: {
+    readonly ua?: string
+    readonly platform?: string
+    readonly screen?: string
+  }
+  readonly events: readonly Partial<SessionEventDto>[]
+}
+
+export interface EventBatchResponse {
+  readonly ok: boolean
+  readonly accepted: number
+  readonly warning: string | null
+  readonly consent?: boolean
+  readonly timer_state?: TimerStateDto
+}
+
+export interface TimerControlRequest {
+  readonly action: "pause" | "resume" | "extend" | "break"
+  readonly role?: string
+  readonly seconds?: number
+}
+
+export interface TimerControlResponse {
+  readonly action: string
+  readonly timer_state: TimerStateDto
+  readonly breaks_used: number
+}
+
+export interface SttRequest {
+  readonly audio_base64: string
+  readonly mime?: string
+}
+
+export interface SttResponse {
+  readonly available: boolean
+  readonly configured: boolean
+  readonly text: string
+  readonly error: string
+  readonly method: string
 }
 
 /** Partial response returned by POST /api/session/<sid>/prefetch */
@@ -445,6 +677,8 @@ export interface SessionDetailResponse {
   readonly created: string
   readonly status: string
   readonly mode: string
+  readonly role?: string
+  readonly roles?: readonly string[]
   readonly candidate: string
   readonly turns: readonly TurnDto[]
   readonly question: string | null
@@ -456,6 +690,13 @@ export interface SessionDetailResponse {
   readonly brief?: BriefDto
   readonly notes?: Record<string, unknown>
   readonly report?: ReportDto
+  readonly settings?: InterviewSettingsDto
+  readonly practice?: boolean
+  readonly timer_state?: TimerStateDto
+  readonly consent?: boolean
+  readonly token?: string
+  readonly token_expires_at?: string
+  readonly integrity?: IntegrityDto
 }
 
 export interface AskedRequest {
@@ -465,6 +706,23 @@ export interface AskedRequest {
 export interface RecordRequest {
   readonly question: string
   readonly answer: string
+  readonly timed_out?: boolean
+  readonly typing_seconds?: number
+  readonly first_keystroke_seconds?: number
+  readonly idle_seconds?: number
+  readonly max_idle_seconds?: number
+  readonly paste_count?: number
+  readonly pasted_chars?: number
+  readonly max_paste_chars?: number
+  readonly copy_count?: number
+  readonly edit_count?: number
+  readonly delete_count?: number
+  readonly clear_count?: number
+  readonly pasted_samples?: readonly string[]
+  readonly draft_history?: readonly { readonly ms: number; readonly text: string }[]
+  readonly speech_text?: string
+  readonly audio?: Record<string, number>
+  readonly snapshot_base64?: string
 }
 
 export interface PrefetchRequest {
@@ -472,10 +730,12 @@ export interface PrefetchRequest {
 }
 
 export interface FinishSessionResponse {
-  readonly run_id: string
+  readonly run_id: string | null
   readonly status: string
   readonly report?: ReportDto
   readonly notes?: Record<string, unknown>
+  readonly practice?: boolean
+  readonly integrity?: IntegrityDto
 }
 
 export interface RankRequest {
@@ -512,6 +772,23 @@ export interface RankEntryDto {
 
 export interface RankResponse {
   readonly ranking: readonly RankEntryDto[]
+}
+
+export interface FlagReviewRequest {
+  readonly flag_id: string
+  readonly status: "open" | "acknowledged" | "dismissed"
+  readonly note?: string
+}
+
+export interface FlagReviewResponse {
+  readonly saved: boolean
+  readonly flag_id: string
+  readonly review: IntegrityFlagReviewDto | null
+}
+
+export interface DeleteRunResponse {
+  readonly deleted: boolean
+  readonly run_id: string
 }
 
 export interface ApiErrorPayload {

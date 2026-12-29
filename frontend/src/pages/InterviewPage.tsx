@@ -1,22 +1,34 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  CameraIcon,
   CheckCircleIcon,
+  ClockIcon,
+  CopyIcon,
   FolderIcon,
   GitBranchIcon,
   LightbulbIcon,
+  LinkSimpleIcon,
+  MicrophoneIcon,
+  MonitorIcon,
   PaperPlaneRightIcon,
   PlusSquareIcon,
+  ShieldCheckIcon,
   SignOutIcon,
   SparkleIcon,
+  SpeakerHighIcon,
 } from "@phosphor-icons/react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useEffect, useState } from "react"
+import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { CitationModal } from "../components/CitationModal"
 import { EmptyState } from "../components/EmptyState"
 import { EvidenceChip } from "../components/EvidenceChip"
 import { Button } from "../components/ui/button"
 import { useCitationModalController } from "../controllers/useCitationModalController"
 import { useInterviewController } from "../controllers/useInterviewController"
+import { useInterviewMedia } from "../controllers/useInterviewMedia"
+import { formatClock, formatDuration, remainingQuestions } from "../lib/integrity"
+import { roleTitle as interviewRoleTitle } from "../lib/interview-roles"
 import { selectInterviewSavedSummary } from "../lib/interview-summary"
 import { formatModeLabel } from "../lib/verdict"
 
@@ -30,9 +42,49 @@ const QUESTION_PLAN = [
 export function InterviewPage() {
   const { sessionId = "" } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [copiedLink, setCopiedLink] = useState(false)
   const ctrl = useInterviewController(sessionId)
   const citation = useCitationModalController("session", sessionId, ctrl.session)
   const { state, session } = ctrl
+  const sttStatus = ctrl.sttStatus
+  const [speechOn, setSpeechOn] = useState(false)
+  const [copiedQuestion, setCopiedQuestion] = useState(false)
+  const {
+    videoRef,
+    cameraOn,
+    screenOn,
+    recording,
+    transcribing,
+    mediaError,
+    speechText,
+    audioSummary,
+    toggleCamera,
+    toggleScreen,
+    startSpeech,
+    stopSpeech,
+    buildSubmitExtra,
+    resetTurn,
+    clearError,
+  } = useInterviewMedia({
+    sttConfigured: Boolean(sttStatus?.configured),
+    onEvent: ctrl.noteEvent,
+    onSpeech: (text) => {
+      const current = ctrl.state.answerDraft
+      const next = current.trim() ? `${current.trimEnd()} ${text}` : text
+      ctrl.setAnswerDraft(next)
+    },
+    transcribe: ctrl.transcribe,
+  })
+  const activeQuestionKey = session?.question ?? ""
+  useEffect(() => {
+    resetTurn()
+  }, [activeQuestionKey, resetTurn])
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel()
+    }
+  }, [])
 
   if (ctrl.isLoading) {
     return (
@@ -60,7 +112,12 @@ export function InterviewPage() {
   }
 
   if (state.phase.kind === "finished") {
-    const runId = state.phase.result.run_id || session.run_id
+    const runId = state.phase.result.run_id || session.run_id || ""
+    const isPractice = Boolean(state.phase.result.practice || session.practice)
+    const logged = state.phase.result.integrity ?? session.integrity ?? null
+    const loggedSummary = (logged?.summary ?? {}) as Record<string, unknown>
+    const loggedFlags = (logged?.flags ?? []).filter((flag) => flag.severity === "flag" || flag.severity === "notice")
+    const loggedTimeline = (logged?.timeline ?? []).slice(-12)
     const summary = selectInterviewSavedSummary(session, state.phase.result.report)
     const roleLabel = session.brief?.role?.title || ""
     const candidateLabel = session.candidate || "Candidate"
@@ -98,11 +155,16 @@ export function InterviewPage() {
             aria-hidden="true"
           />
           <h2 id="saved-title" className="mt-[18px] text-[25px] leading-[34px] font-[570] tracking-[-0.8px]">
-            Interview saved
+            {isPractice ? "Practice complete" : "Interview saved"}
           </h2>
           <p className="mt-[9px] max-w-full text-[16px] leading-[26px] break-words text-foreground/90">
             {subtitle}
           </p>
+          {isPractice && (
+            <p className="mt-2 text-[13px] text-muted-foreground">
+              This practice run is not scored and is not saved to the runs list or the ranking.
+            </p>
+          )}
 
           <dl className="mt-[32px] grid w-full grid-cols-3 gap-2 rounded-[14px] bg-card px-2 py-[24px] sm:gap-[15px] sm:px-[22px] dark:bg-[#191919]">
             {metrics.map(([label, count]) => (
@@ -141,10 +203,121 @@ export function InterviewPage() {
                 <ArrowRightIcon weight="fill" className="size-[16px]" aria-hidden="true" />
               </Button>
             )}
+            {isPractice && (
+              <Button
+                variant="ghost"
+                onClick={() => void ctrl.discard()}
+                className="h-[36px] text-[14px] text-ev-bad hover:text-ev-bad"
+              >
+                Delete practice session
+              </Button>
+            )}
           </div>
+
+          {logged && (
+            <section
+              aria-label="What was logged"
+              className="mt-8 w-full rounded-xl border border-border bg-card p-5 text-left"
+            >
+              <div className="flex items-center gap-2 text-[13.5px] font-semibold text-foreground">
+                <ShieldCheckIcon weight="fill" className="h-4 w-4 text-ev-lav" aria-hidden="true" />
+                What was logged
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
+                Flags: {String(loggedSummary.flagged ?? 0)} · notices: {String(loggedSummary.notices ?? 0)} ·
+                tab switches: {String(loggedSummary.tab_switches ?? 0)} · paste events: {String(loggedSummary.paste_events ?? 0)}
+              </p>
+              {loggedFlags.length > 0 && (
+                <ul className="mt-3 space-y-1.5 text-[12.5px] text-foreground/90">
+                  {loggedFlags.map((flag) => (
+                    <li key={flag.id} className="flex flex-wrap items-baseline gap-2">
+                      <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+                        {flag.severity}
+                      </span>
+                      <span>{flag.title}</span>
+                      {flag.time && <span className="text-muted-foreground">{flag.time.slice(11, 19)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {loggedTimeline.length > 0 && (
+                <div className="mt-3 max-h-44 overflow-y-auto rounded-lg border border-border bg-background p-3">
+                  <ul className="space-y-1 text-[12px] text-muted-foreground">
+                    {loggedTimeline.map((row, index) => (
+                      <li key={`${row.at}-${row.type}-${index}`} className="flex gap-2">
+                        <span className="font-mono tabular-nums">{row.at.slice(11, 19)}</span>
+                        <span className="text-foreground/90">{row.label}</span>
+                        {row.detail && <span>{row.detail}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          )}
         </section>
       </div>
     )
+  }
+
+  const isCopilot = session.mode === "copilot"
+  const role = ctrl.role
+  const isInterviewer = role === "interviewer"
+  const canFinish = !isCopilot || isInterviewer
+  const personRoleLabel = interviewRoleTitle(role, session.mode)
+  const switchRole = (next: "interviewer" | "viewee") => {
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set("role", next)
+    setSearchParams(nextParams, { replace: true })
+  }
+  const token = ctrl.token
+  const copyVieweeLink = async () => {
+    const link = `${window.location.origin}${window.location.pathname}#/interview/${encodeURIComponent(sessionId)}?role=viewee${token ? `&token=${encodeURIComponent(token)}` : ""}`
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopiedLink(true)
+      window.setTimeout(() => setCopiedLink(false), 2000)
+    } catch {
+      // Clipboard can be unavailable; the URL is still in the address bar.
+    }
+  }
+  const copyQuestion = async () => {
+    const text = state.questionDraft || session.question || ""
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedQuestion(true)
+      window.setTimeout(() => setCopiedQuestion(false), 2000)
+    } catch {
+      // Clipboard can be unavailable.
+    }
+  }
+  const readQuestionAloud = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return
+    const text = state.questionDraft || session.question || ""
+    if (!text) return
+    if (speechOn) {
+      window.speechSynthesis.cancel()
+      setSpeechOn(false)
+      return
+    }
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.onend = () => setSpeechOn(false)
+    utterance.onerror = () => setSpeechOn(false)
+    window.speechSynthesis.speak(utterance)
+    setSpeechOn(true)
+  }
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen()
+      } else {
+        await document.documentElement.requestFullscreen()
+      }
+    } catch {
+      // Fullscreen can be blocked by the browser.
+    }
   }
 
   const busy =
@@ -165,6 +338,25 @@ export function InterviewPage() {
   const briefProjects = session.brief?.projects ?? []
   const suggestion = session.suggestion
   const roleTitle = session.brief?.role?.title || "Technical interview"
+  const timer = ctrl.timerView
+  const settings = ctrl.settings
+  const canPause = Boolean(settings?.allow_pause)
+  const canExtend = Boolean(settings?.allow_extend)
+  const needsConsent = !isInterviewer && !ctrl.consentAck
+  const questionRemaining = timer?.questionRemaining ?? null
+  const totalRemaining = timer?.totalRemaining ?? null
+  const warnList = timer?.warn_seconds ?? [60, 10]
+  const shortWarn = warnList.length > 1 ? warnList[1] : 10
+  const longWarn = warnList[0] ?? 60
+  const questionWarning =
+    questionRemaining === null || timer?.paused
+      ? ""
+      : questionRemaining <= shortWarn
+        ? `Only ${Math.ceil(questionRemaining)} s left on this question. Submit before the timer ends.`
+        : questionRemaining <= longWarn
+          ? `One minute left on this question.`
+          : ""
+  const questionsLeft = remainingQuestions(maxQuestions, answeredCount)
 
   return (
     <div>
@@ -175,22 +367,53 @@ export function InterviewPage() {
             {session.candidate || "Candidate interview"}
           </h1>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
-            {roleTitle} · {formatModeLabel(session.mode)}
+            {roleTitle} · {formatModeLabel(session.mode)} · {personRoleLabel}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isCopilot && (
+            <div
+              className="flex items-center rounded-lg border border-border bg-card p-0.5"
+              role="group"
+              aria-label="Interview role"
+            >
+              {(["interviewer", "viewee"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={role === option}
+                  onClick={() => switchRole(option)}
+                  className={`h-8 rounded-md px-3 text-[13px] font-medium transition-colors ${
+                    role === option
+                      ? "bg-ev-selected text-ev-lav"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {option === "interviewer" ? "Interviewer" : "Viewee"}
+                </button>
+              ))}
+            </div>
+          )}
+          {isCopilot && isInterviewer && (
+            <Button variant="outline" size="sm" onClick={() => void copyVieweeLink()}>
+              <LinkSimpleIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              {copiedLink ? "Link copied" : "Copy viewee link"}
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={() => navigate("/runs")}>
             <SignOutIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
             Leave
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={ctrl.openEndConfirm}
-          >
-            Finish interview
-          </Button>
+          {canFinish && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={ctrl.openEndConfirm}
+            >
+              Finish interview
+            </Button>
+          )}
         </div>
       </header>
 
@@ -200,6 +423,46 @@ export function InterviewPage() {
           <button type="button" onClick={ctrl.dismissError} className="font-medium underline">
             Dismiss
           </button>
+        </div>
+      )}
+
+      {ctrl.notice && (
+        <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-ev-warn/40 bg-ev-warn/10 px-4 py-2.5 text-[13px] text-foreground">
+          <span>{ctrl.notice}</span>
+          <button type="button" onClick={ctrl.dismissNotice} className="font-medium underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {needsConsent && (
+        <section className="mb-6 rounded-xl border border-border bg-card p-6 space-y-3">
+          <h2 className="text-[18px] font-semibold text-foreground">Before you start</h2>
+          <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+            This page logs timing and simple signals for the interviewer. Everything stays on this
+            machine. The interviewer sees: time per question, draft history, tab switches and time
+            away, fullscreen exits, paste and copy events, typing speed and idle time, plus camera,
+            microphone or speech-to-text data when those options are on.
+          </p>
+          <p className="text-[13.5px] leading-relaxed text-foreground/90">
+            Type your answer in your own words. Do not paste long text. A browser cannot see other
+            apps, so these signals are hints only and never fail you on their own.
+          </p>
+          <div className="pt-1">
+            <Button
+              onClick={ctrl.giveConsent}
+              className="bg-ev-accent text-white hover:bg-ev-accent-hover"
+            >
+              I understand
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {!isInterviewer && !needsConsent && questionWarning && (
+        <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-ev-warn/40 bg-ev-warn/10 px-4 py-2.5 text-[13px] text-foreground">
+          <span>{questionWarning}</span>
+          <span className="tabular-nums">{formatClock(questionRemaining ?? undefined)}</span>
         </div>
       )}
 
@@ -215,23 +478,26 @@ export function InterviewPage() {
                 </span>
               </div>
               <p className="text-[13.5px] leading-relaxed text-muted-foreground">
-                The interview has reached its {maxQuestions}-question limit. Finish to compute
-                verdicts, save the run bundle, and open the full report.
+                {canFinish
+                  ? `The interview has reached its ${maxQuestions}-question limit. Finish to compute verdicts, save the run bundle, and open the full report.`
+                  : "The interview has reached its question limit. Wait for the interviewer to finish and save the report."}
               </p>
-              <div className="pt-1">
-                <Button
-                  disabled={busy}
-                  onClick={() => void ctrl.finish()}
-                  className="bg-ev-accent text-white hover:bg-ev-accent-hover"
-                >
-                  {state.phase.kind === "finishing" ? "Saving report…" : "Finish & open report"}
-                  <ArrowRightIcon weight="fill" className="ml-1.5 h-4 w-4" aria-hidden="true" />
-                </Button>
-              </div>
+              {canFinish && (
+                <div className="pt-1">
+                  <Button
+                    disabled={busy}
+                    onClick={() => void ctrl.finish()}
+                    className="bg-ev-accent text-white hover:bg-ev-accent-hover"
+                  >
+                    {state.phase.kind === "finishing" ? "Saving report…" : "Finish & open report"}
+                    <ArrowRightIcon weight="fill" className="ml-1.5 h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </div>
+              )}
             </section>
           )}
 
-          {state.phase.kind === "brief" && !limitReached && (
+          {isInterviewer && state.phase.kind === "brief" && !limitReached && (
             <section className="rounded-xl border border-border bg-card p-6 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-[18px] font-semibold text-foreground">Interview brief</h2>
@@ -257,6 +523,12 @@ export function InterviewPage() {
                   </div>
                 </div>
               )}
+              <div className="rounded-lg border border-border bg-background px-3 py-2 text-[12.5px] text-muted-foreground">
+                Interview plan: {formatDuration(settings?.question_limit_seconds)} per question limit ·
+                {formatDuration(settings?.total_limit_seconds)} total · extra time {settings?.extra_time_percent ?? 0}%
+                {settings?.allow_pause ? " · pause allowed" : ""}
+                {settings?.practice ? " · practice run (no score)" : ""}
+              </div>
               <div className="pt-2">
                 <Button
                   disabled={busy}
@@ -270,7 +542,70 @@ export function InterviewPage() {
             </section>
           )}
 
-          {!showLimitCard && (state.phase.kind === "suggesting" || state.phase.kind === "question_ready" || state.phase.kind === "asking") && (
+          {!isInterviewer && isCopilot && state.phase.kind === "brief" && !limitReached && (
+            <section className="rounded-xl border border-border bg-card p-6 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[18px] font-semibold text-foreground">Waiting for the interviewer</h2>
+                <span className="text-[12.5px] text-muted-foreground tabular-nums">
+                  {answeredCount} of {maxQuestions} answered
+                </span>
+              </div>
+              <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+                The interviewer has not asked a question yet. This page checks for the next question automatically.
+              </p>
+              <div className="pt-1">
+                <Button variant="outline" size="sm" disabled={busy} onClick={ctrl.refresh}>
+                  Refresh
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {!isInterviewer &&
+            !isCopilot &&
+            !limitReached &&
+            (state.phase.kind === "brief" ||
+              state.phase.kind === "suggesting" ||
+              state.phase.kind === "question_ready" ||
+              state.phase.kind === "asking") && (
+              <section className="rounded-xl border border-border bg-card p-6 space-y-4">
+                {state.errorMessage ? (
+                  <>
+                    <h2 className="text-[18px] font-semibold text-foreground">Interview pause</h2>
+                    <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+                      {state.errorMessage}
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Button variant="outline" size="sm" disabled={busy} onClick={() => void ctrl.suggest()}>
+                        Try next question
+                      </Button>
+                      <Button
+                        disabled={busy}
+                        onClick={() => void ctrl.finish()}
+                        className="bg-ev-accent text-white hover:bg-ev-accent-hover"
+                      >
+                        Finish & open report
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="text-[18px] font-semibold text-foreground">
+                      AI interviewer is preparing the next question
+                    </h2>
+                    <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+                      AI-only mode has no human interviewer. The question appears here automatically.
+                    </p>
+                  </>
+                )}
+              </section>
+            )}
+
+          {isInterviewer &&
+            !showLimitCard &&
+            (state.phase.kind === "suggesting" ||
+              state.phase.kind === "question_ready" ||
+              state.phase.kind === "asking") && (
             <section className="space-y-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-[18px] font-semibold text-foreground">Suggested question</h2>
@@ -345,13 +680,51 @@ export function InterviewPage() {
             </section>
           )}
 
-          {(state.phase.kind === "answering" || state.phase.kind === "recording") && (
+          {!isInterviewer && !needsConsent && (state.phase.kind === "answering" || state.phase.kind === "recording") && (
             <section className="space-y-4">
-              <div className="rounded-xl border border-border bg-card p-5">
-                <div className="mb-1.5 text-[12px] font-medium text-muted-foreground">Current question</div>
+              <div className="rounded-xl border border-border bg-card p-5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-muted-foreground">
+                  <span>Current question · {answeredCount + 1} of {maxQuestions} · {questionsLeft} left</span>
+                  {questionRemaining !== null && (
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <ClockIcon weight="fill" className="h-3.5 w-3.5" aria-hidden="true" />
+                      {timer?.paused ? "Timer paused" : `Time left ${formatClock(questionRemaining)} / ${formatClock(timer?.question_limit_seconds ?? undefined)}`}
+                    </span>
+                  )}
+                </div>
+                {!isCopilot && totalRemaining !== null && (
+                  <div className="text-[11.5px] text-muted-foreground tabular-nums">
+                    Total time left {formatClock(totalRemaining)}
+                  </div>
+                )}
                 <p className="text-[16px] font-medium text-foreground">
                   {state.questionDraft || session.question}
                 </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button variant="outline" size="sm" onClick={() => void copyQuestion()}>
+                    <CopyIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                    {copiedQuestion ? "Question copied" : "Copy question"}
+                  </Button>
+                  {typeof window !== "undefined" && "speechSynthesis" in window && (
+                    <Button variant="outline" size="sm" onClick={readQuestionAloud}>
+                      <SpeakerHighIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                      {speechOn ? "Stop reading" : "Read aloud"}
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => void toggleFullscreen()}>
+                    {document.fullscreenElement ? "Exit fullscreen" : "Enter fullscreen"}
+                  </Button>
+                  {settings?.allow_break && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || timer?.paused || !timer?.allow_break}
+                      onClick={ctrl.takeBreak}
+                    >
+                      {timer?.breaks_used ? "Break used" : "Take a short break"}
+                    </Button>
+                  )}
+                </div>
               </div>
 
               <div className="rounded-xl border border-border bg-card p-5 space-y-3">
@@ -375,9 +748,69 @@ export function InterviewPage() {
                   disabled={busy}
                   value={state.answerDraft}
                   onChange={(e) => ctrl.setAnswerDraft(e.target.value)}
-                  placeholder="Enter or paste the candidate's response…"
+                  onKeyDown={(e) => ctrl.answerKeyDown(e.key)}
+                  onPaste={(e) => ctrl.answerPaste(e.clipboardData.getData("text"))}
+                  onCopy={ctrl.answerCopy}
+                  placeholder="Type your answer in your own words…"
                   className="w-full rounded-lg border border-border bg-background p-3 text-[14px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
                 />
+                <p className="text-[12px] text-muted-foreground">
+                  Type your answer. Do not paste long text. Your draft is saved on this device.
+                </p>
+                {(settings?.camera || settings?.stt) && (
+                  <div className="rounded-lg border border-border bg-background p-3 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {settings?.camera && (
+                        <>
+                          <Button variant="outline" size="sm" disabled={busy} onClick={() => void toggleCamera()}>
+                            <CameraIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                            {cameraOn ? "Camera off" : "Camera on"}
+                          </Button>
+                          <Button variant="outline" size="sm" disabled={busy} onClick={() => void toggleScreen()}>
+                            <MonitorIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                            {screenOn ? "Stop screen share" : "Share screen"}
+                          </Button>
+                        </>
+                      )}
+                      {settings?.stt && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || transcribing}
+                          onClick={() => (recording ? stopSpeech() : void startSpeech())}
+                        >
+                          <MicrophoneIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                          {recording ? "Stop voice" : transcribing ? "Transcribing…" : "Record voice"}
+                        </Button>
+                      )}
+                    </div>
+                    {settings?.camera && (
+                      <video
+                        ref={videoRef}
+                        muted
+                        playsInline
+                        className={`${cameraOn ? "block" : "hidden"} h-28 w-auto rounded-lg border border-border`}
+                      />
+                    )}
+                    {settings?.stt && !sttStatus?.configured && (
+                      <p className="text-[11.5px] text-muted-foreground">
+                        {sttStatus?.hint || "Local speech-to-text is not set up. The recording saves mic level only."}
+                      </p>
+                    )}
+                    {audioSummary && <p className="text-[11.5px] text-muted-foreground">{audioSummary}</p>}
+                    {speechText && (
+                      <p className="text-[12px] text-foreground/90">Speech text: {speechText}</p>
+                    )}
+                    {mediaError && (
+                      <p className="text-[12px] text-ev-bad">
+                        {mediaError}{" "}
+                        <button type="button" className="underline" onClick={clearError}>
+                          Dismiss
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="flex items-center gap-2">
                     <Button
@@ -395,13 +828,38 @@ export function InterviewPage() {
                     )}
                   </div>
                   <Button
-                    disabled={busy || !state.answerDraft.trim()}
-                    onClick={() => void ctrl.record()}
+                    disabled={busy}
+                    onClick={() => {
+                      const extra = buildSubmitExtra()
+                      resetTurn()
+                      void ctrl.record(extra)
+                    }}
                     className="bg-ev-accent text-white hover:bg-ev-accent-hover"
                   >
                     {state.phase.kind === "recording" ? "Assessing…" : "Submit answer"}
                   </Button>
                 </div>
+              </div>
+            </section>
+          )}
+
+          {isInterviewer && (state.phase.kind === "answering" || state.phase.kind === "recording") && (
+            <section className="space-y-4">
+              <div className="rounded-xl border border-border bg-card p-5">
+                <div className="mb-1.5 text-[12px] font-medium text-muted-foreground">Asked question</div>
+                <p className="text-[16px] font-medium text-foreground">
+                  {state.questionDraft || session.question}
+                </p>
+              </div>
+              <div className="rounded-xl border border-dashed border-border bg-card p-5 space-y-3">
+                <h2 className="text-[17px] font-semibold text-foreground">Waiting for the viewee answer</h2>
+                <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+                  Share the viewee link or switch role to Viewee to answer. This page checks for the answer
+                  automatically.
+                </p>
+                <Button variant="outline" size="sm" disabled={busy} onClick={ctrl.refresh}>
+                  Refresh
+                </Button>
               </div>
             </section>
           )}
@@ -478,6 +936,55 @@ export function InterviewPage() {
                 )
               })}
             </ul>
+          </div>
+
+          <div className="space-y-2 border-t border-border pt-4">
+            <div className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+              <ClockIcon weight="fill" className="h-3.5 w-3.5 text-ev-lav" aria-hidden="true" />
+              Timer
+            </div>
+            {isInterviewer && isCopilot ? (
+              <>
+                <div className="text-[12.5px] text-muted-foreground tabular-nums">
+                  Elapsed {formatClock(timer?.elapsed)} · total left {formatClock(totalRemaining ?? undefined)}
+                </div>
+                {timer?.paused && <div className="text-[12px] text-ev-warn">Timer paused</div>}
+                {canPause && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {timer?.paused ? (
+                      <Button variant="outline" size="sm" onClick={ctrl.resumeTimer}>
+                        Resume timer
+                      </Button>
+                    ) : (
+                      <Button variant="outline" size="sm" onClick={ctrl.pauseTimer}>
+                        Pause timer
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {canExtend && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button variant="outline" size="sm" onClick={() => ctrl.extendTimer(60)}>
+                      +1 min
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => ctrl.extendTimer(300)}>
+                      +5 min
+                    </Button>
+                  </div>
+                )}
+                {Boolean(timer?.extended_seconds) && (
+                  <div className="text-[11.5px] text-muted-foreground">
+                    Added time: {formatDuration(timer?.extended_seconds)}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="text-[12.5px] text-muted-foreground tabular-nums">
+                {timer?.paused
+                  ? "Timer paused"
+                  : `Question time left ${formatClock(questionRemaining ?? undefined)}`}
+              </div>
+            )}
           </div>
 
           <div className="mt-auto space-y-2.5 border-t border-border pt-4">

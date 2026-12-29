@@ -20,6 +20,7 @@ import { Button } from "../components/ui/button"
 import { useCompareController } from "../controllers/useCompareController"
 import { RANKING_RULES, computeJobFitLevel } from "../lib/compare-selectors"
 import { formatRelativeCompleted } from "../lib/date"
+import { formatClock } from "../lib/integrity"
 import { formatVerdictLabel, normalizeVerdictKey } from "../lib/verdict"
 
 export function ComparePage() {
@@ -170,6 +171,53 @@ export function ComparePage() {
                   )
                 })}
               </div>
+            </div>
+          </div>
+
+          <div className="mt-6 rounded-xl border border-border bg-card p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-[14px] font-semibold text-foreground">Timing and integrity vs the group</h3>
+              {(() => {
+                const timed = state.phase.result.ranking
+                  .map((entry) => runs.find((run) => run.id === entry.run_id)?.raw.integrity?.avg_question_seconds)
+                  .filter((value): value is number => typeof value === "number")
+                const avg = timed.length ? Math.round((timed.reduce((sum, v) => sum + v, 0) / timed.length) * 10) / 10 : null
+                return (
+                  <span className="text-[12px] text-muted-foreground tabular-nums">
+                    Group average per question: {avg === null ? "—" : formatClock(avg)}
+                  </span>
+                )
+              })()}
+            </div>
+            <p className="mt-1 text-[12px] text-muted-foreground">
+              Integrity flags are facts beside the verdict. They never change the ranking.
+            </p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[560px] text-left text-[12.5px] text-foreground [&_th]:pb-2 [&_th]:pr-3 [&_th]:text-[11.5px] [&_th]:font-medium [&_th]:text-muted-foreground [&_td]:py-1.5 [&_td]:pr-3">
+                <thead>
+                  <tr className="border-b border-border">
+                    <th>Rank</th>
+                    <th>Candidate</th>
+                    <th>Avg time / question</th>
+                    <th>Flags</th>
+                    <th>Tab switches</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {state.phase.result.ranking.map((entry, idx) => {
+                    const meta = runs.find((run) => run.id === entry.run_id)?.raw.integrity
+                    return (
+                      <tr key={`integrity-${entry.run_id}`} className="border-b border-border/60">
+                        <td className="tabular-nums">{idx + 1}</td>
+                        <td>{entry.name}</td>
+                        <td className="tabular-nums">{meta?.avg_question_seconds != null ? formatClock(meta.avg_question_seconds) : "—"}</td>
+                        <td className="tabular-nums">{meta?.flagged ?? "—"}</td>
+                        <td className="tabular-nums">{meta?.tab_switches ?? "—"}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
 

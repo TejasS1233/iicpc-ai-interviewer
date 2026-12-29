@@ -1184,12 +1184,12 @@ export function SetupPage() {
                     {
                       key: "copilot",
                       title: "Copilot",
-                      desc: "Review each question before asking.",
+                      desc: "An interviewer reviews and asks each question; the viewee answers.",
                     },
                     {
                       key: "ai_only",
                       title: "AI only",
-                      desc: "Ask the planned questions automatically.",
+                      desc: "AI is the interviewer and asks automatically. The viewee answers.",
                     },
                   ] as const
                 ).map((modeOpt) => {
@@ -1223,6 +1223,152 @@ export function SetupPage() {
               </div>
             </div>
 
+            {/* Role picker: copilot needs a human interviewer; AI-only has only the viewee */}
+            {state.draft.mode === "copilot" ? (
+              <div className="space-y-3">
+                <h3 className="text-[14px] font-semibold text-foreground">Your role</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        key: "interviewer",
+                        title: "Interviewer",
+                        desc: "Review, edit and ask questions. Wait for the viewee answer.",
+                      },
+                      {
+                        key: "viewee",
+                        title: "Viewee",
+                        desc: "Open the candidate view and answer the asked questions.",
+                      },
+                    ] as const
+                  ).map((roleOpt) => {
+                    const selected = state.draft.role === roleOpt.key
+                    return (
+                      <button
+                        key={roleOpt.key}
+                        type="button"
+                        onClick={() => ctrl.updateDraft({ role: roleOpt.key })}
+                        className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-colors ${
+                          selected
+                            ? "border-ev-violet/70 bg-ev-selected"
+                            : "border-border bg-card hover:bg-secondary/40"
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                            selected ? "border-ev-violet" : "border-muted-foreground/60"
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {selected && <span className="h-2 w-2 rounded-full bg-ev-violet" />}
+                        </span>
+                        <div>
+                          <div className="text-[14px] font-semibold text-foreground">{roleOpt.title}</div>
+                          <div className="mt-0.5 text-[13px] text-muted-foreground">{roleOpt.desc}</div>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-border bg-card px-4 py-3 text-[13px] text-muted-foreground">
+                <span className="font-semibold text-foreground">Role: Viewee.</span> The AI asks the
+                questions. No human interviewer is needed.
+              </div>
+            )}
+
+            {/* Interview settings: timers, extra time, media and practice */}
+            <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+              <div>
+                <h3 className="text-[14px] font-semibold text-foreground">Interview settings</h3>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                  Limits are written into the brief, so both sides see the plan. Flags stay beside the
+                  verdict and never change the score.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="space-y-1 text-[12.5px] text-muted-foreground">
+                  <span className="block font-medium text-foreground">Question limit (seconds)</span>
+                  <input
+                    type="number"
+                    min={30}
+                    max={3600}
+                    value={state.draft.questionLimitSeconds}
+                    onChange={(e) => ctrl.updateDraft({ questionLimitSeconds: Number(e.target.value) || 180 })}
+                    className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground tabular-nums focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  />
+                </label>
+                <label className="space-y-1 text-[12.5px] text-muted-foreground">
+                  <span className="block font-medium text-foreground">Total limit (minutes)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={360}
+                    value={state.draft.totalLimitMinutes}
+                    onChange={(e) => ctrl.updateDraft({ totalLimitMinutes: Number(e.target.value) || 30 })}
+                    className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground tabular-nums focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  />
+                </label>
+                <label className="space-y-1 text-[12.5px] text-muted-foreground">
+                  <span className="block font-medium text-foreground">Extra time (accessibility, %)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={state.draft.extraTimePercent}
+                    onChange={(e) => ctrl.updateDraft({ extraTimePercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })}
+                    className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground tabular-nums focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  />
+                </label>
+                <label className="space-y-1 text-[12.5px] text-muted-foreground">
+                  <span className="block font-medium text-foreground">Link valid (hours)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={168}
+                    value={state.draft.linkTtlHours}
+                    onChange={(e) => ctrl.updateDraft({ linkTtlHours: Number(e.target.value) || 24 })}
+                    className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground tabular-nums focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-foreground">
+                <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                  <input
+                    type="checkbox"
+                    checked={state.draft.cameraEnabled}
+                    onChange={(e) => ctrl.updateDraft({ cameraEnabled: e.target.checked })}
+                  />
+                  Camera snapshots (local)
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                  <input
+                    type="checkbox"
+                    checked={state.draft.sttEnabled}
+                    onChange={(e) => ctrl.updateDraft({ sttEnabled: e.target.checked })}
+                  />
+                  Voice recording with local speech-to-text
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                  <input
+                    type="checkbox"
+                    checked={state.draft.practice}
+                    onChange={(e) => ctrl.updateDraft({ practice: e.target.checked })}
+                  />
+                  Practice run (no score)
+                </label>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card px-4 py-3 text-[12.5px] leading-relaxed text-muted-foreground">
+              <span className="font-semibold text-foreground">What is logged: </span>
+              the viewee sees a notice before the first question. The interview logs time per question,
+              draft history, tab switches and time away, fullscreen exits, paste and copy events,
+              typing speed and idle time. Camera, microphone and speech-to-text data are logged only
+              when those options are on. All of it stays on this machine.
+            </div>
+
             {/* Allow cloning toggle matching Frame 13 */}
             <label className="inline-flex cursor-pointer items-center gap-3 text-[13.5px] text-foreground select-none">
               <button
@@ -1254,7 +1400,13 @@ export function SetupPage() {
                 className="h-[38px] rounded-lg bg-ev-accent px-4 text-[14px] font-medium text-white hover:bg-ev-accent-hover"
               >
                 <PlayIcon weight="fill" className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                <span>{busy ? "Starting…" : "Start interview"}</span>
+                <span>
+                  {busy
+                    ? "Starting…"
+                    : state.draft.mode === "copilot"
+                      ? `Start as ${state.draft.role}`
+                      : "Start as viewee"}
+                </span>
               </Button>
             </footer>
           </section>

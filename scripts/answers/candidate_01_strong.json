@@ -31,14 +31,6 @@
     },
     {
       "question": null,
-      "answer": "In my own work I did this myself. The main pieces are after, again and behave. It also has etl, extract, failure and load."
-    },
-    {
-      "question": null,
-      "answer": "In my own work I did this myself. The main pieces are check, data and decide. It also has design, duplicat, fail and happen."
-    },
-    {
-      "question": null,
       "answer": "selfchat is a project I wrote myself. The main pieces are LAST_DEFAULT, store and rest. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
     }
   ]

@@ -103,4 +103,6 @@ def test_a_strong_script_is_valid_and_author(tmp_path):
     report = report_of(transcript)
     assert report["verdict"] == "Author"
     assert all(project["verdict"] == "Author" for project in report["projects"])
-    assert len([call for call in transcript["calls"] if call["method"] == "suggest"]) == 10
+    turns = json.loads(STRONG.read_text(encoding="utf-8"))["turns"]
+    assert len(turns) <= 10
+    assert len([call for call in transcript["calls"] if call["method"] == "suggest"]) == len(turns)

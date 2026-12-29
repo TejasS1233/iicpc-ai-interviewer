@@ -642,15 +642,18 @@ def test_experience_with_a_matched_repo_is_a_verified_project(tmp_path):
     )
     names = [project["name"] for project in brief["projects"]]
     assert "Software Engineering Intern" in names
-    # A code-role project with no linked repository is never an unlinked
-    # project report: it does not block the Author verdict of the project whose
-    # repository matched. It is still listed in resume_projects and probed
-    # from its resume claims when the project script leaves a slot.
-    assert "Unlinked Notes" not in names
-    resume_projects = brief["resume_projects"]
-    unlinked = next(entry for entry in resume_projects if entry["name"] == "Unlinked Notes")
+    # Every resume project appears once. A project with no linked repository
+    # stays in the list with repo null, build_status unknown and claims marked
+    # unverifiable, and it is interviewed from its resume claims.
+    assert "Unlinked Notes" in names
+    unlinked = next(project for project in brief["projects"] if project["name"] == "Unlinked Notes")
     assert unlinked["repo"] is None
-    assert unlinked["claims"]
+    assert unlinked["build_status"] == "unknown"
+    assert unlinked["claims"] and all(claim["status"] == "unverifiable" for claim in unlinked["claims"])
+    resume_projects = brief["resume_projects"]
+    listed = next(entry for entry in resume_projects if entry["name"] == "Unlinked Notes")
+    assert listed["repo"] is None
+    assert listed["claims"]
     matched = next(entry for entry in brief["resume_experiences"] if entry["name"] == "Software Engineering Intern")
     assert matched["repo"] == "e-jepa"
     verdicts = interviewer.verdicts["Software Engineering Intern"]
@@ -660,7 +663,11 @@ def test_experience_with_a_matched_repo_is_a_verified_project(tmp_path):
     assert any(verdict.status == "verified" for verdict in verdicts)
     assert [entry["name"] for entry in brief["resume_experiences"]] == ["Software Engineering Intern"]
     report = interviewer.report()
-    assert "Unlinked Notes" not in [project["name"] for project in report["projects"]]
+    report_names = [project["name"] for project in report["projects"]]
+    assert "Unlinked Notes" in report_names
+    unlinked_verdict = next(project for project in report["projects"] if project["name"] == "Unlinked Notes")
+    assert unlinked_verdict["repo"] is None
+    assert unlinked_verdict["verdict"] == "Inconclusive"
     assert any(entry["name"] == "Unlinked Notes" for entry in report["resume_projects"])
     assert any("project" in note["text"].lower() for note in interviewer.notes()["unclear"])
     assert any(probe.project == "Unlinked Notes" for probe in interviewer.queue)

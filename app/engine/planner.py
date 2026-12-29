@@ -118,10 +118,14 @@ def order_questions(
             probe.asked = True
             _add(script, probe)
             break
-    _take_jd(script, jd)
+    # One job-description question here keeps job fit in the early plan; the
+    # rest wait until after the design-reasoning slot, so every skill area is
+    # covered before the budget can run out.
+    _take_jd(script, jd, limit=1)
 
     # Phase 3: Design reasoning (prefer real AST constants when present, then topics), tests, adapt.
     take(primary, "why_literal", "why_topic_", "why")
+    _take_jd(script, jd)
     take(primary, "tests")
     take(primary, "adapt")
     take(secondary, "job_")
@@ -162,10 +166,10 @@ def order_questions(
     return script[:MAX_QUESTIONS]
 
 
-def _take_jd(script: list[Probe], probes: list[Probe]) -> None:
-    taken = 0
+def _take_jd(script: list[Probe], probes: list[Probe], limit: int = MAX_JD_QUESTIONS) -> None:
+    taken = sum(1 for item in script if item.key.startswith("jd_"))
     for probe in probes:
-        if taken >= MAX_JD_QUESTIONS or len(script) >= MAX_QUESTIONS:
+        if taken >= limit or len(script) >= MAX_QUESTIONS:
             break
         if probe.asked:
             continue

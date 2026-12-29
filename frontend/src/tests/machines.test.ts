@@ -195,6 +195,28 @@ describe("setup machine", () => {
     expect(removed.draft.repos).toHaveLength(0)
     expect(removed.repoForm.editingIndex).toBeNull()
   })
+
+  it("fills repositories from resume links and does not keep them when the resume is cleared", () => {
+    const linkedResume: ResumeParseResponse = {
+      ...dummyResume,
+      projects: [
+        { name: "Ledger API", url: "https://github.com/mira/ledger-api" },
+        { name: "Notes", url: "" },
+      ],
+      links: ["https://github.com/mira", "https://github.com/mira/notes", "mailto:mira@example.com"],
+    }
+    const s0 = createInitialSetupState()
+    const s1 = transitionSetup(s0, { type: "RESUME_PARSE_BEGIN", transitionId: 1 }).state
+    const s2 = transitionSetup(s1, {
+      type: "RESUME_PARSE_SUCCESS",
+      transitionId: 1,
+      parsed: linkedResume,
+    }).state
+    expect(s2.draft.repos.map((repo) => repo.name)).toEqual(["ledger-api", "notes"])
+    expect(s2.draft.repos.every((repo) => repo.url && !repo.path)).toBe(true)
+    const cleared = transitionSetup(s2, { type: "CLEAR_RESUME" }).state
+    expect(cleared.draft.repos).toHaveLength(0)
+  })
 })
 
 describe("interview machine", () => {

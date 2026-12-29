@@ -252,7 +252,7 @@ def test_a_full_interview_flow_saves_a_runnable_report(server):
     assert finished["report"]["heuristics"]
     summary = finished["report"]["certificate_summary"]
     assert summary["schema"] == "pcv1"
-    assert summary["total"] == 0 and summary["valid"] == 0
+    assert summary["total"] >= 1 and summary["valid"] == summary["total"]
     assert finished["report"]["methods"]["pcv"] is True
     assert finished["report"]["methods"]["active_selection"]["enabled"] is False
     assert finished["notes"]

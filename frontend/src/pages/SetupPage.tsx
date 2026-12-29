@@ -27,6 +27,7 @@ import jobUpload from "../assets/job-upload.svg"
 import { useNavigate } from "react-router-dom"
 import { Button } from "../components/ui/button"
 import { useSetupController } from "../controllers/useSetupController"
+import { reposFromResume } from "../machines/setup"
 import {
   extractJobSubtitleFromPreview,
   extractResumeProjectMeta,
@@ -83,7 +84,10 @@ export function SetupPage() {
     state.phase.kind === "parsing_job" ||
     state.phase.kind === "starting_session"
 
-  const stepIndex = STEPS.findIndex((s) => s.key === state.step)
+  const resumeLinkedRepos = reposFromResume(state.parsedResume)
+  const hasResumeRepoLinks = resumeLinkedRepos.length > 0
+  const steps = STEPS.filter((s) => !(hasResumeRepoLinks && s.key === "repos"))
+  const stepIndex = steps.findIndex((s) => s.key === state.step)
   const hideDemoButton =
     (state.step === "resume" && Boolean(state.parsedResume)) ||
     (state.step === "job" && Boolean(state.parsedJob))
@@ -139,9 +143,9 @@ export function SetupPage() {
       {/* 796px centered workflow column with flexible footer */}
       <div className="mx-auto flex w-full max-w-[796px] flex-1 flex-col">
         <ol className="mb-[44px] flex items-center justify-between gap-3 sm:gap-[17px]" aria-label="Setup steps">
-          {STEPS.map((s, idx) => {
+          {steps.map((s, idx) => {
             const active = s.key === state.step
-            const done = idx < stepIndex
+            const done = stepIndex >= 0 && idx < stepIndex
             return (
               <li key={s.key} className="flex min-w-0 flex-1 items-center gap-3 sm:flex-auto sm:gap-[17px] last:flex-none">
                 <button
@@ -161,7 +165,7 @@ export function SetupPage() {
                           : "bg-secondary text-muted-foreground"
                     }`}
                   >
-                    {done ? <CheckIcon weight="fill" className="h-3 w-3" /> : s.num}
+                    {done ? <CheckIcon weight="fill" className="h-3 w-3" /> : idx + 1}
                   </span>
                   <span
                     className={`hidden sm:inline ${
@@ -171,7 +175,7 @@ export function SetupPage() {
                     {s.label}
                   </span>
                 </button>
-                {idx < STEPS.length - 1 && (
+                {idx < steps.length - 1 && (
                   <div
                     className={`h-px flex-1 sm:max-w-[95px] ${done ? "bg-ev-violet/60" : "bg-border"}`}
                     aria-hidden="true"
@@ -789,10 +793,10 @@ export function SetupPage() {
               </Button>
               <Button
                 disabled={busy}
-                onClick={() => ctrl.goStep("repos")}
+                onClick={() => ctrl.goStep(hasResumeRepoLinks ? "review" : "repos")}
                 className="h-[38px] rounded-lg bg-ev-accent px-4 text-[14px] font-medium text-white hover:bg-ev-accent-hover"
               >
-                Continue to repositories
+                {hasResumeRepoLinks ? "Continue to review" : "Continue to repositories"}
                 <ArrowRightIcon weight="fill" className="ml-1.5 h-3.5 w-3.5" />
               </Button>
             </footer>
@@ -1157,6 +1161,7 @@ export function SetupPage() {
                         : state.draft.repos.length === 2
                           ? `${state.draft.repos[0].name} and ${state.draft.repos[1].name}`
                           : state.draft.repos.map((r) => r.name).join(", ")}
+                    {hasResumeRepoLinks ? " · from resume links" : ""}
                   </span>
                 </div>
                 <button
@@ -1239,7 +1244,7 @@ export function SetupPage() {
             </label>
 
             <footer className="mt-auto flex items-center justify-between border-t border-border pt-[22px] pb-2">
-              <Button variant="ghost" onClick={() => ctrl.goStep("repos")} className="h-[38px] text-[14px]">
+              <Button variant="ghost" onClick={() => ctrl.goStep(hasResumeRepoLinks ? "job" : "repos")} className="h-[38px] text-[14px]">
                 <ArrowLeftIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" />
                 Back
               </Button>

@@ -31,7 +31,7 @@ still the standard library only. To rebuild the UI, run `npm ci` and
 | page | what it does |
 | --- | --- |
 | Overview | Saved run count, verified and contradicted claim totals, verdict mix, recent runs and quick actions |
-| New interview | Four steps: resume, job description, repositories, review and start. Resume and job description accept upload, a server file path or pasted text. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. |
+| New interview | Resume, job description, review and start, plus a repositories step only when the resume has no repository links. Resume and job description accept upload, a server file path or pasted text. Repository links printed in the resume (project links and owner/repo links) become repository inputs automatically, so the setup goes straight from the job description to review; enable URL cloning there to fetch them, or edit the list to point at local folders. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. |
 | Interview | Brief summary, planned areas, question timer and progress. Copilot mode shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line; AI-only mode asks the suggested question directly. Each answer shows its assessment, follow-up and evidence. Job-description questions follow the same flow: their label is `Job description`, they carry a job-description quote as evidence, and their rubric comes from the requirement line. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. |
 | Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. |
 | Runs | All saved runs: UI runs from `ui-runs/` plus harness sample runs from `starter-kit/runs/`. Search and filter by verdict or origin. |
@@ -159,7 +159,9 @@ simple requests without CORS preflight.
 `mode` is `copilot` (default) or `ai_only`. `fetch` turns on network cloning
 for that session only; local repository paths work without it. Repository rows
 are `{name, url, path, ref, scope}`; `ref` defaults to `auto` so each
-repository is read on its own default branch.
+repository is read on its own default branch. The UI fills repository rows
+from resume links before the session starts, so the same rows can be sent
+without a separate repository step.
 
 ## Saved runs
 

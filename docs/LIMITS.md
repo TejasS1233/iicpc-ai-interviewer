@@ -144,25 +144,28 @@ assumes. If a result seems stronger than this list allows, trust this list.
   supplied repository matches it; an unmatched experience is kept out of
   project reports (so it cannot block an `Author` verdict) and its claims stay
   `unverifiable` and become resume-only claim probes.
-- Unlinked projects: for code roles, a project or experience that does not
-  match any supplied repository is not placed in the `projects` list of the
-  brief or report. It is listed under `resume_projects` with `repo: null`, its
-  claims stay `unverifiable`, it never blocks an `Author` verdict, and its
-  probes fill spare question slots in order: unlinked projects first, then
-  unmatched experiences, then credential/item probes. A full project script is
-  never shortened for them. For non-code roles every project and experience
-  stays a first-class context.
+- Unlinked projects: every project listed in the resume appears once in the
+  `projects` list of the brief and report, ordered by relevance. A project that
+  does not match any supplied repository has `repo: null`, `build_status:
+  unknown`, claims that stay `unverifiable` and an `Inconclusive` project
+  verdict. It is still interviewed from its resume claims. Each repository
+  belongs to at most one entry: a second entry that points at an already used
+  repository is kept unlinked with a warning. For non-code roles every project
+  and experience stays a first-class context. Unmatched experiences and
+  credential/item probes fill spare question slots.
 - Job-description questions: the role configs store no interview questions.
   Instead, up to three questions are built from the job description's
   requirement lines. They enter the 10-question script after the project
-  ownership probes, and the planner never asks the same requirement key twice.
+  ownership probes, with one early and the rest after a design-reasoning slot,
+  and the planner never asks the same requirement key twice.
   Each cites the requirement quote, uses `Job description` as the project label,
   and is scored from the requirement rubric. A job-description question needs at
   least two rubric points for any credit, because with no code anchor one
-  fluent keyword is not enough. These turns are excluded from project decision
-  inputs and project notes, so they can raise a skill level or a job-fit entry
-  but cannot verify a claim or change a project verdict. A level-3
-  job-description answer does not create a repository-verified note. Education,
+  fluent keyword is not enough. These turns credit their own job-fit
+  requirement and cite a real repository anchor when one exists, but they are
+  excluded from project decision inputs and project notes, so they cannot
+  verify a claim or change a project verdict. A level-3 job-description answer
+  does not create a repository-verified note. Education,
   degree and other credential requirement lines do not become interview
   questions.
 - Repository matching uses the project name, repository URL, contact links in

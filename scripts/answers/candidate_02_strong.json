@@ -31,14 +31,6 @@
     },
     {
       "question": null,
-      "answer": "In my own work I did this myself. The main pieces are api, basic and code. It also has http, know, method and rest."
-    },
-    {
-      "question": null,
-      "answer": "In my own work I did this myself. The main pieces are code, cover and say. It also has test, unit, writ and test."
-    },
-    {
-      "question": null,
       "answer": "Campus Eats is a project I wrote myself. The main pieces are MAX_QUANTITY, order and Order. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
     }
   ]

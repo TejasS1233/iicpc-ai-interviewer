@@ -1,5 +1,83 @@
+import type { RepoInputDto, ResumeParseResponse } from "../types/api"
 import type { SetupDraft } from "../types/domain"
 import type { RepoDraftForm, SetupMachineEvent, SetupMachineState, TransitionOutcome } from "../types/machines"
+
+const NON_REPO_LINK = /(?:mailto:|linkedin\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|wa\.me|t\.me)/i
+
+function repoNameFromUrl(url: string): string {
+  const leaf = url.trim().replace(/[?#].*$/, "").replace(/[\\/]+$/, "").split("/").pop() ?? ""
+  return leaf.endsWith(".git") ? leaf.slice(0, -4) : leaf
+}
+
+function normalizeLink(url: string): string {
+  return url.trim().replace(/[?#].*$/, "").replace(/\.git$/i, "").replace(/\/+$/, "").toLowerCase()
+}
+
+function looksLikeRepoLink(url: string): boolean {
+  if (!/^(https?:\/\/|ssh:\/\/|git:\/\/|git@)/i.test(url.trim())) return false
+  if (NON_REPO_LINK.test(url)) return false
+  // owner/repo or a bare repo name on a git host. A profile link has one segment.
+  const cleaned = url.trim()
+  if (/^git@/i.test(cleaned)) {
+    const after = cleaned.split(":").slice(1).join(":")
+    return after.split("/").filter(Boolean).length >= 2
+  }
+  try {
+    const parsedUrl = new URL(cleaned)
+    return parsedUrl.pathname.split("/").filter(Boolean).length >= 2
+  } catch {
+    return false
+  }
+}
+
+/** Repository links already present in a parsed resume: project URLs first, then
+ * header/detail links that look like owner/repo links. */
+export function reposFromResume(parsed: ResumeParseResponse | null): RepoInputDto[] {
+  if (!parsed) return []
+  const seen = new Set<string>()
+  const found: RepoInputDto[] = []
+  const add = (url: string, nameHint?: string) => {
+    const cleaned = url.trim()
+    const key = normalizeLink(cleaned)
+    if (!looksLikeRepoLink(cleaned) || seen.has(key)) return
+    seen.add(key)
+    found.push({
+      name: (nameHint || repoNameFromUrl(cleaned) || "Repository").trim(),
+      url: cleaned,
+      path: "",
+      ref: "auto",
+      scope: null,
+    })
+  }
+  for (const project of parsed.projects) {
+    const url = typeof project.url === "string" ? project.url : ""
+    const name = typeof project.name === "string" ? project.name : ""
+    if (url) add(url, repoNameFromUrl(url) || name)
+  }
+  for (const link of parsed.links) add(link)
+  return found
+}
+
+function mergeResumeRepos(existing: readonly RepoInputDto[], parsed: ResumeParseResponse | null): RepoInputDto[] {
+  const incoming = reposFromResume(parsed)
+  if (!incoming.length) return [...existing]
+  const keys = new Set(existing.flatMap((repo) => [repo.url ? normalizeLink(repo.url) : "", repo.name.toLowerCase()]).filter(Boolean))
+  const merged = [...existing]
+  for (const repo of incoming) {
+    const key = normalizeLink(repo.url)
+    if (keys.has(key) || keys.has(repo.name.toLowerCase())) continue
+    keys.add(key)
+    keys.add(repo.name.toLowerCase())
+    merged.push(repo)
+  }
+  return merged
+}
+
+function removeResumeRepos(existing: readonly RepoInputDto[], parsed: ResumeParseResponse | null): RepoInputDto[] {
+  const auto = new Set(reposFromResume(parsed).map((repo) => normalizeLink(repo.url)))
+  if (!auto.size) return [...existing]
+  return existing.filter((repo) => !(repo.url && !repo.path && auto.has(normalizeLink(repo.url))))
+}
 
 function createEmptyRepoForm(open = false): RepoDraftForm {
   return {
@@ -160,13 +238,17 @@ export function transitionSetup(
       if (state.phase.kind !== "parsing_resume" || state.phase.transitionId !== event.transitionId) {
         return { state, accepted: false, reason: "Stale resume parse completion ignored", event }
       }
+      // Repository links already printed in the resume become repository inputs
+      // automatically, so the setup does not ask for them again.
       return {
         state: {
           ...state,
           parsedResume: event.parsed,
-          draft: event.parsed.path
-            ? { ...state.draft, resumePath: event.parsed.path }
-            : state.draft,
+          draft: {
+            ...state.draft,
+            ...(event.parsed.path ? { resumePath: event.parsed.path } : {}),
+            repos: mergeResumeRepos(state.draft.repos, event.parsed),
+          },
           phase: { kind: "idle" },
         },
         accepted: true,
@@ -407,6 +489,7 @@ export function transitionSetup(
         state: {
           ...state,
           parsedResume: null,
+          draft: { ...state.draft, repos: removeResumeRepos(state.draft.repos, state.parsedResume) },
           phase: { kind: "idle" },
         },
         accepted: true,

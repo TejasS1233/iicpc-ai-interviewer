@@ -23,7 +23,15 @@ from .probes import REQUIREMENT_WORDS, Probe
 from .repo import RepoFacts
 from .resume import Requirement, ResumeProject
 from .util import content_terms, covered, match_tokens, normalize_ws, term_hit, tokens, unique
-from .verify import CONTRADICTED, VERIFIED, ClaimVerdict
+from .verify import (
+    CONTRADICTED,
+    COVERAGE_VERIFIED,
+    MIN_TERM_HITS,
+    TEST_SLACK,
+    TEST_TOLERANCE,
+    VERIFIED,
+    ClaimVerdict,
+)
 
 RUBRIC_PASS = 0.50
 RUBRIC_PARTIAL = 0.25
@@ -305,17 +313,29 @@ def area_level(turns: list[TurnRecord], area: str) -> tuple[int | None, list[dic
     return best, _dedupe(evidence)
 
 
-def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement], role=None) -> list[dict]:
+def _has_repo_evidence(evidence: list[dict]) -> bool:
+    return any(item.get("type") in ("code", "commit", "build") for item in evidence)
+
+
+def job_fit_levels(
+    turns: list[TurnRecord],
+    requirements: list[Requirement],
+    role=None,
+    repo_evidence: dict[str, list[dict]] | None = None,
+    requirement_anchors: dict[int, list[dict]] | None = None,
+) -> list[dict]:
     """One report entry per requirement, credited from what was actually said.
 
     The question names one requirement, but a good answer often demonstrates
     another: "HTTP API with status codes" also evidences "explain what a query
     returns" if the candidate says so. So a requirement is credited when either
     its own question was graded, or any job-fit answer covers its concepts.
+    Every credited level also cites a real repository anchor when one exists,
+    so a job-fit score based on a job-description answer stays traceable to code.
     """
     direct: dict[int, list[TurnRecord]] = {}
     for turn in turns:
-        if not turn.probe_key.startswith("job_"):
+        if not (turn.probe_key.startswith("job_") or turn.probe_key.startswith("jd_")):
             continue
         try:
             index = int(turn.probe_key.split("_", 1)[1])
@@ -323,14 +343,18 @@ def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement], rol
             continue
         direct.setdefault(index, []).append(turn)
 
+    repo_evidence = repo_evidence or {}
+    requirement_anchors = requirement_anchors or {}
     entries: list[dict] = []
     for index, requirement in enumerate(requirements):
         level: int | None = None
         evidence: list[dict] = []
+        credited_projects: list[str] = []
         for turn in direct.get(index, []):
             if turn.level is not None:
                 level = max(level or 0, turn.level)
                 evidence.extend(turn.evidence)
+                credited_projects.append(turn.project)
         if level is None:
             anchors = content_terms(requirement.text) - REQUIREMENT_WORDS
             if role is not None:
@@ -353,9 +377,18 @@ def job_fit_levels(turns: list[TurnRecord], requirements: list[Requirement], rol
                 if best_turn is not None and best_share >= RUBRIC_PASS:
                     level = min(3, best_turn.level)
                     evidence.extend(best_turn.evidence)
+                    credited_projects.append(best_turn.project)
         if level is None:
             evidence = [{"type": "job_description", "quote": requirement.quote}]
         else:
+            if not _has_repo_evidence(evidence):
+                for project in credited_projects:
+                    anchor = repo_evidence.get(project)
+                    if anchor:
+                        evidence.extend(anchor)
+                        break
+            if not _has_repo_evidence(evidence):
+                evidence.extend(requirement_anchors.get(index, []))
             evidence = _dedupe(evidence + [{"type": "job_description", "quote": requirement.quote}])
         entries.append({"requirement": requirement.text, "level": level, "evidence": evidence})
     return entries
@@ -782,6 +815,111 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
             "verdict": "This many contradicted claims, or one material contradiction with no ownership answer at level 3, produce Not Author; one contradicted claim with established ownership, or one test-count mismatch alone, keeps the project Inconclusive.",
             "source": "Declared in app/engine/scoring.py; a single weak claim is not treated as fraud.",
         },
+        {
+            "name": "Minimum answer words to score an answer",
+            "raw_value": MIN_ANSWER_WORDS,
+            "threshold": MIN_ANSWER_WORDS,
+            "verdict": "An answer below this word count is not scored; silence or a fragment earns no level.",
+            "source": "Declared in app/engine/scoring.py; stops a two-word guess from earning credit.",
+        },
+        {
+            "name": "Ownership answer level needed to corroborate authorship",
+            "raw_value": 3,
+            "threshold": 3,
+            "verdict": "Ownership must reach level 3; a lower ownership answer leaves the project Inconclusive unless a contradiction decides it.",
+            "source": "Declared in app/engine/scoring.py and the skill scale in the problem statement.",
+        },
+        {
+            "name": "Other skill area level needed for an interview-only Author verdict",
+            "raw_value": 2,
+            "threshold": 2,
+            "verdict": "On a role with no code expectation, ownership level 3 plus one other area at level 2 or above gives Author from the interview.",
+            "source": "Declared in app/engine/scoring.py.",
+        },
+        {
+            "name": "Distinctive-term share needed to verify a claim",
+            "raw_value": COVERAGE_VERIFIED,
+            "threshold": COVERAGE_VERIFIED,
+            "verdict": "At or above this share of a claim's distinctive terms, with enough term hits, the claim is verified.",
+            "source": "Declared in app/engine/verify.py; README prose is not positive evidence.",
+        },
+        {
+            "name": "Distinctive-term hits needed to verify a claim",
+            "raw_value": MIN_TERM_HITS,
+            "threshold": MIN_TERM_HITS,
+            "verdict": "At least this many distinct terms must occur in source or manifests; one coincidence is not enough.",
+            "source": "Declared in app/engine/verify.py.",
+        },
+        {
+            "name": "Distinctive-term share recorded as unclear instead of unmatched",
+            "raw_value": 0.35,
+            "threshold": 0.35,
+            "verdict": "Between this share and the verify share the claim stays unverifiable with the matched lines cited.",
+            "source": "Declared in app/engine/verify.py.",
+        },
+        {
+            "name": "Test-count tolerance multiplier",
+            "raw_value": TEST_TOLERANCE,
+            "threshold": TEST_TOLERANCE,
+            "verdict": "A claimed test count is contradicted only when it is above the real count times this multiplier plus the slack.",
+            "source": "Declared in app/engine/verify.py; a small counting difference is not treated as fraud.",
+        },
+        {
+            "name": "Test-count tolerance slack",
+            "raw_value": TEST_SLACK,
+            "threshold": TEST_SLACK,
+            "verdict": "Added to the multiplied real test count before a claimed count becomes contradicted.",
+            "source": "Declared in app/engine/verify.py.",
+        },
+        {
+            "name": "Indirect job-fit coverage share",
+            "raw_value": RUBRIC_PASS,
+            "threshold": RUBRIC_PASS,
+            "verdict": "An answer not asked about a requirement can credit it at up to level 3 when this share of the requirement terms is stated.",
+            "source": "Declared in app/engine/scoring.py; capped at level 3 because it was not asked directly.",
+        },
+        {
+            "name": "Shared-history commit share for ownership probing",
+            "raw_value": 0.6,
+            "threshold": 0.6,
+            "verdict": "Below this candidate commit share on a multi-author history, the ownership question names the shared history explicitly.",
+            "source": "Declared in app/engine/probes.py.",
+        },
+        {
+            "name": "Bulk-commit probe threshold",
+            "raw_value": "largest commit adds at least 50% of files within 6 commits",
+            "threshold": "0.5 file share and at most 6 commits",
+            "verdict": "A history this concentrated cannot show the order of work, so the ownership probe asks the candidate.",
+            "source": "Declared in app/engine/probes.py and app/engine/verify.py.",
+        },
+        {
+            "name": "Topic probe occurrence threshold",
+            "raw_value": 3,
+            "threshold": 3,
+            "verdict": "A design topic needs at least this many matching source or test lines to become a level-3 probe.",
+            "source": "Declared in app/engine/probes.py.",
+        },
+        {
+            "name": "Literal constant probe score threshold",
+            "raw_value": 2,
+            "threshold": 2,
+            "verdict": "A numeric constant must score at least this much (config path, comment, ratio or tuning name) to become a design probe.",
+            "source": "Declared in app/engine/probes.py.",
+        },
+        {
+            "name": "Job-description requirement match share",
+            "raw_value": 0.34,
+            "threshold": 0.34,
+            "verdict": "A requirement line must share at least this share of its terms with the repository or role concept to become a job-fit probe.",
+            "source": "Declared in app/engine/probes.py.",
+        },
+        {
+            "name": "AI-only early-stop rule",
+            "raw_value": "all planned skill areas and every project have graded evidence",
+            "threshold": "ownership, understanding, design_reasoning, job_fit (when planned) and one graded ownership answer per project",
+            "verdict": "In AI-only mode the system returns no further question once this evidence is complete; copilot mode never stops the interviewer.",
+            "source": "Declared in app/copilot.py; uses the same level thresholds as scoring.",
+        },
     ]
     for project, repo in project_facts:
         if repo is None:
@@ -799,8 +937,8 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
             {
                 "name": "Largest commit share of files in %s" % project.name,
                 "raw_value": round(repo.bulk_ratio(), 2),
-                "threshold": 0.5,
-                "verdict": "At or above 0.5 the history cannot show the order of work, so the candidate is asked.",
+                "threshold": "0.5 file share and at most 6 commits",
+                "verdict": "At or above 0.5 with at most 6 commits the history cannot show the order of work, so the candidate is asked.",
                 "source": "git log --numstat on main.",
             }
         )

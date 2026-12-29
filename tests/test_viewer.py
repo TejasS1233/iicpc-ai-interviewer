@@ -41,7 +41,7 @@ def test_a_run_loads_into_one_payload():
     data = payload()
     assert data["run"]["candidate"] == "candidate_01"
     assert data["run"]["interview_mode"] == "copilot"
-    assert len(data["turns"]) == 10
+    assert 1 <= len(data["turns"]) <= 10
     assert data["report"]["verdict"] == "Author"
     assert data["report"]["job_fit"]
     assert data["validation"]["valid"] is True

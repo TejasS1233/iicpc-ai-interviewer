@@ -31,14 +31,6 @@
     },
     {
       "question": null,
-      "answer": "In my own work I did this myself. The main pieces are dock, dockerfile and local. It also has run, service and docker."
-    },
-    {
-      "question": null,
-      "answer": "In my own work I did this myself. The main pieces are code, cover and know. It also has test, unit and test."
-    },
-    {
-      "question": null,
       "answer": "Jotter API is a project I wrote myself. The main pieces are MAX_LIMIT, send_json and store. It also has because. I chose it because the simpler option was too slow, and the instead was acceptable."
     }
   ]

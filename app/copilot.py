@@ -92,6 +92,8 @@ class Interviewer:
         self.injections: dict[str, list] = {}
         self.queue: list[probe_mod.Probe] = []
         self.index = 0
+        self.skipped_probes: set[tuple[str, str]] = set()
+        self.plan_adaptations: list[dict] = []
         self.last_suggested: probe_mod.Probe | None = None
         self.pending: probe_mod.Probe | None = None
         self.turns: list[scoring.TurnRecord] = []
@@ -260,14 +262,22 @@ class Interviewer:
         entries = []
         self.standalone_projects = []
         self.standalone_experiences = []
+        used_repos: set[str] = set()
         if not self.role.code_expected:
             # For a non-code role, every project and experience entry is a
             # first-class project: it is the artifact the candidate can be
-            # asked about, and no repository is expected.
+            # asked about, and no repository is expected. One repository can
+            # still belong to at most one entry.
             for project in list(self.resume.projects) + list(self.resume.experiences):
                 original = project.name
                 facts, match_note = _match_repo(
-                    original, project.url, repos, facts_by_name, project.text(), repo_urls=resume_links
+                    original,
+                    project.url,
+                    repos,
+                    facts_by_name,
+                    project.text(),
+                    repo_urls=resume_links,
+                    exclude=used_repos,
                 )
                 if facts is None and project.url:
                     self.ingest_warnings.append(
@@ -280,6 +290,8 @@ class Interviewer:
                         "project %s matched repository %s by %s" % (original, facts.name, match_note)
                     )
                 project.repo = facts.name if facts is not None else None
+                if facts is not None:
+                    used_repos.add(facts.name)
                 name = original
                 while name.lower() in seen:
                     name = "%s (%s)" % (name, facts.name if facts is not None else "project")
@@ -289,22 +301,29 @@ class Interviewer:
                     self.facts_by_project[name] = facts
                 entries.append(project)
         else:
-            # For a code role, a project or experience enters the report only
-            # when a supplied repository matches it. An entry with no matching
-            # repository is still parsed and interviewed from its resume
-            # claims, but as a resume-only probe: it never becomes an unlinked
-            # project report and never blocks an Author verdict for the entries
-            # whose repositories did match.
+            # Every project listed in the resume enters the brief and the
+            # report, ordered by relevance. A project that matches a supplied
+            # repository is verified from it. A project with no matching
+            # repository stays in the list with repo null, claims marked
+            # unverifiable and an Inconclusive verdict, and is interviewed from
+            # its resume claims. Each repository belongs to at most one entry.
             for project in self.resume.projects:
                 original = project.name
                 facts, match_note = _match_repo(
-                    original, project.url, repos, facts_by_name, project.text(), repo_urls=resume_links
+                    original,
+                    project.url,
+                    repos,
+                    facts_by_name,
+                    project.text(),
+                    repo_urls=resume_links,
+                    exclude=used_repos,
                 )
                 if facts is None:
                     if project.url:
+                        suffix = " (%s)" % match_note if match_note else ""
                         self.ingest_warnings.append(
-                            "project %s cites %s, but no supplied repository matched that link or name"
-                            % (original, project.url)
+                            "project %s cites %s, but no supplied repository matched that link or name%s"
+                            % (original, project.url, suffix)
                         )
                         self.ingest_warnings.append(_local_copy_hint(original))
                     elif match_note:
@@ -316,6 +335,7 @@ class Interviewer:
                     seen.add(name.lower())
                     project.name = name
                     self.standalone_projects.append(project)
+                    entries.append(project)
                 else:
                     if match_note:
                         self.ingest_warnings.append(
@@ -328,14 +348,20 @@ class Interviewer:
                     seen.add(name.lower())
                     project.name = name
                     self.facts_by_project[name] = facts
+                    used_repos.add(facts.name)
                     entries.append(project)
-            used_repos = {facts.name for facts in self.facts_by_project.values()}
             for experience in self.resume.experiences:
                 original = experience.name
                 facts, match_note = _match_repo(
-                    original, experience.url, repos, facts_by_name, experience.text(), repo_urls=resume_links
+                    original,
+                    experience.url,
+                    repos,
+                    facts_by_name,
+                    experience.text(),
+                    repo_urls=resume_links,
+                    exclude=used_repos,
                 )
-                if facts is not None and facts.name not in used_repos:
+                if facts is not None:
                     self.ingest_warnings.append(
                         "experience %s matched repository %s by %s"
                         % (original, facts.name, match_note)
@@ -350,18 +376,17 @@ class Interviewer:
                     used_repos.add(facts.name)
                     entries.append(experience)
                 else:
-                    if facts is not None and facts.name in used_repos:
-                        match_note = "another entry already used repository %s" % facts.name
                     if experience.url:
+                        suffix = " (%s)" % match_note if match_note else ""
                         self.ingest_warnings.append(
-                            "experience %s cites %s, but no supplied repository matched that link or name"
-                            % (original, experience.url)
+                            "experience %s cites %s, but no supplied repository matched that link or name%s"
+                            % (original, experience.url, suffix)
                         )
                         self.ingest_warnings.append(_local_copy_hint(original))
                     elif match_note:
                         self.ingest_warnings.append(
                             "experience %s matched repository %s but was kept resume-only (%s)"
-                            % (original, facts.name, match_note)
+                            % (original, facts.name if facts is not None else "", match_note)
                         )
                     experience.repo = None
                     name = original
@@ -468,16 +493,10 @@ class Interviewer:
             )
             self.item_verdicts[item.name] = verify.verify_project(None, item, self.resume.name)
 
-        # Resume-only probes are ordered by closeness to the job: unlinked
-        # projects (when the project script leaves a slot), then experience,
-        # then credential items.
+        # Unlinked projects are contexts too, so their resume-only probes are
+        # already in the plan. Experiences without a matched repository and
+        # credential items fill spare slots behind the project questions.
         self.project_probes = []
-        for project in self.standalone_projects:
-            self.project_probes.extend(
-                probe_mod.build_claim_probes(
-                    project, self.requirements, self.role, self.resume.name
-                )
-            )
         self.experience_probes = []
         for experience in self.standalone_experiences:
             self.experience_probes.extend(
@@ -485,7 +504,7 @@ class Interviewer:
                     experience, self.requirements, self.role, self.resume.name
                 )
             )
-        extras = self.project_probes + self.experience_probes + self.item_probes
+        extras = self.experience_probes + self.item_probes
         self.jd_probes = probe_mod.build_jd_probes(self.requirements, self.role)
         self.queue = planner.order_questions(self.contexts, extras=extras, jd=self.jd_probes)
         self.index = 0
@@ -518,8 +537,9 @@ class Interviewer:
             count = len(self.standalone_projects)
             claims = sum(len(project.claims) for project in self.standalone_projects)
             resume_note += (
-                " %d project entr%s parsed without a linked repository (%d claim(s)); those claims "
-                "stay unverifiable and become resume-only probes when project questions leave a slot."
+                " %d project entr%s parsed without a linked repository (%d claim(s)); they stay in the "
+                "project list with repo null, claims unverifiable and an Inconclusive project verdict, and "
+                "are interviewed from their resume claims."
                 % (count, "y" if count == 1 else "ies", claims)
             )
         if self.standalone_experiences:
@@ -527,7 +547,7 @@ class Interviewer:
             count = len(self.standalone_experiences)
             resume_note += (
                 " %d experience entr%s parsed without a linked repository (%d claim(s)); those claims "
-                "stay unverifiable and become resume-only probes when project questions leave a slot."
+                "stay unverifiable and their probes fill spare question slots."
                 % (count, "y" if count == 1 else "ies", experience_claims)
             )
         summary = (
@@ -642,6 +662,43 @@ class Interviewer:
         }
 
     # ---------------------------------------------------------------- suggest
+    def _advance_skipped(self) -> None:
+        while self.index < len(self.queue):
+            probe = self.queue[self.index]
+            if (probe.project, probe.key) in self.skipped_probes:
+                self.index += 1
+                continue
+            break
+
+    def _evidence_sufficient(self) -> bool:
+        """Whether AI-only mode has enough graded evidence to end the interview.
+
+        Every planned skill area has a graded answer, job fit was touched when
+        it is planned, and every project has at least one graded answer and a
+        graded ownership answer when an ownership probe was planned for it.
+        Same conversation in copilot mode never stops the interviewer.
+        """
+        if self.mode != "ai_only" or not self.contexts or not self.turns:
+            return False
+        graded = [turn for turn in self.turns if turn.level is not None]
+        if not graded:
+            return False
+        planned_areas = {probe.area for probe in self.queue}
+        graded_areas = {turn.area for turn in graded}
+        for area in ("ownership", "understanding", "design_reasoning"):
+            if area in planned_areas and area not in graded_areas:
+                return False
+        if "job_fit" in planned_areas and "job_fit" not in graded_areas:
+            return False
+        for context in self.contexts:
+            name = context.project.name
+            if not any(turn.project == name for turn in graded):
+                return False
+            if any(probe.project == name and probe.area == "ownership" for probe in self.queue):
+                if not any(turn.project == name and turn.area == "ownership" for turn in graded):
+                    return False
+        return True
+
     def suggest(self):
         selector = self.robust or self.active
         if selector is not None:
@@ -652,6 +709,14 @@ class Interviewer:
                 }
             probe = self._adaptive_probe()
             if probe is None:
+                if self.mode == "ai_only" and self._evidence_sufficient():
+                    return {
+                        "question": None,
+                        "reason": (
+                            "AI-only stop: every planned skill area and every project have graded "
+                            "evidence, so no further question is needed."
+                        ),
+                    }
                 probe = selector.choose()
             if probe is None:
                 if (
@@ -670,6 +735,7 @@ class Interviewer:
                 }
             self.last_suggested = probe
             return probe.to_suggestion()
+        self._advance_skipped()
         if len(self.turns) >= MAX_QUESTIONS or self.index >= len(self.queue):
             return {
                 "question": None,
@@ -677,6 +743,14 @@ class Interviewer:
             }
         probe = self._adaptive_probe()
         if probe is None:
+            if self.mode == "ai_only" and self._evidence_sufficient():
+                return {
+                    "question": None,
+                    "reason": (
+                        "AI-only stop: every planned skill area and every project have graded "
+                        "evidence, so no further question is needed."
+                    ),
+                }
             probe = self.queue[self.index]
             self.index += 1
         self.last_suggested = probe
@@ -729,11 +803,14 @@ class Interviewer:
         }
 
     def _remaining_probes(self) -> list[probe_mod.Probe]:
+        def skipped(probe) -> bool:
+            return (probe.project, probe.key) in self.skipped_probes
+
         if self.robust is not None:
-            return [p for p in self.queue if (p.project, p.key) not in self.robust.used]
+            return [p for p in self.queue if (p.project, p.key) not in self.robust.used and not skipped(p)]
         if self.active is not None:
-            return [p for p in self.queue if (p.project, p.key) not in self.active.used]
-        return list(self.queue[self.index :])
+            return [p for p in self.queue if (p.project, p.key) not in self.active.used and not skipped(p)]
+        return [p for p in self.queue[self.index :] if not skipped(p)]
 
     def _planner_allows_follow_up(
         self,
@@ -905,8 +982,49 @@ class Interviewer:
         if probe is not None and _overlap(text, probe.question) >= 0.6:
             self.pending = probe
             return {}
-        self.pending = self._adhoc_probe(text)
+        adhoc = self._adhoc_probe(text)
+        self.pending = adhoc
+        self._adapt_plan(adhoc, text)
         return {}
+
+    def _adapt_plan(self, adhoc: probe_mod.Probe, question: str) -> None:
+        """Adapt remaining suggestions and the plan after the interviewer's own question.
+
+        A planned probe that asks nearly the same question is skipped so the
+        interviewer's question replaces it in the plan. The change and its
+        reason are recorded for the report.
+        """
+        self._advance_skipped()
+        best = None
+        best_overlap = 0.0
+        for probe in self.queue[self.index :]:
+            if (probe.project, probe.key) in self.skipped_probes:
+                continue
+            overlap = _overlap(question, probe.question)
+            if overlap > best_overlap:
+                best, best_overlap = probe, overlap
+        entry = {
+            "turn": len(self.turns) + 1,
+            "question": question,
+            "area": adhoc.area,
+            "project": adhoc.project,
+        }
+        if best is not None and best_overlap >= 0.5:
+            self.skipped_probes.add((best.project, best.key))
+            entry["action"] = "skipped plan item"
+            entry["skipped_probe"] = best.key
+            entry["skipped_project"] = best.project
+            entry["reason"] = (
+                "The interviewer's own question covers the planned probe %s, so it replaces it "
+                "and the next suggestions move on." % best.key
+            )
+        else:
+            entry["action"] = "added own question"
+            entry["reason"] = (
+                "The interviewer's own question was graded against its own terms; remaining plan "
+                "items stay in order and the visited area counts as covered."
+            )
+        self.plan_adaptations.append(entry)
 
     def _adhoc_probe(self, question: str) -> probe_mod.Probe:
         """The interviewer asked their own question; grade it against its own terms.
@@ -921,6 +1039,16 @@ class Interviewer:
         parent = self.last_suggested
         area = parent.area if parent is not None else "understanding"
         project = parent.project if parent is not None else (self.contexts[0].project.name if self.contexts else "")
+        lowered = normalize_ws(question).lower()
+        mentioned = [
+            context.project.name
+            for context in self.contexts
+            if context.project.name
+            and _name_tokens(context.project.name)
+            and _name_tokens(context.project.name) <= set(tokens(lowered))
+        ]
+        if len(mentioned) == 1:
+            project = mentioned[0]
         level = 2
         terms = sorted(content_terms(question))[:8]
         reason = "Question asked by the interviewer, judged against the terms it contains."
@@ -1058,9 +1186,9 @@ class Interviewer:
                     "text": (
                         "%d project entr%s parsed (%d matched to a repository, %d asked from resume "
                         "claims only). A project with no linked repository is never treated as a "
-                        "contradiction and does not block an Author verdict for the matched projects; "
-                        "its claims are reported as unverifiable and probed when the question budget "
-                        "has room."
+                        "contradiction; it is listed with repo null and an Inconclusive verdict, its "
+                        "claims are reported as unverifiable, and it is interviewed from its resume "
+                        "claims."
                     )
                     % (
                         len(self.resume.projects),
@@ -1114,7 +1242,20 @@ class Interviewer:
             level, evidence = scoring.area_level(self.turns, area)
             skills[area] = {"level": level, "evidence": evidence}
 
-        job_fit = scoring.job_fit_levels(self.turns, self.requirements, self.role)
+        project_repo_evidence = {
+            context.project.name: _repo_anchor_evidence(self.facts_by_project.get(context.project.name))
+            for context in self.contexts
+        }
+        requirement_anchors = _requirement_repo_anchors(
+            self.requirements, self.contexts, self.facts_by_project
+        )
+        job_fit = scoring.job_fit_levels(
+            self.turns,
+            self.requirements,
+            self.role,
+            repo_evidence=project_repo_evidence,
+            requirement_anchors=requirement_anchors,
+        )
         facts_pairs = [
             (context.project, self.facts_by_project.get(context.project.name)) for context in self.contexts
         ]
@@ -1165,6 +1306,7 @@ class Interviewer:
                 "warnings": self.ingest_warnings,
             },
             "answers_graded": answers_graded,
+            "plan_adaptations": list(self.plan_adaptations),
             "repo_metrics": self.repo_metrics,
             "certificates": certificates_by_project,
             "certificate_summary": certificates.summary(all_certificates),
@@ -1441,7 +1583,15 @@ def _scope_leaf(scope: str) -> str:
     return parts[-1] if parts else ""
 
 
-def _match_repo(project_name, project_url, repos, facts_by_name, project_text="", repo_urls=()):
+def _match_repo(
+    project_name,
+    project_url,
+    repos,
+    facts_by_name,
+    project_text="",
+    repo_urls=(),
+    exclude=(),
+):
     """Match a resume entry to a supplied repository, or return (None, note).
 
     URL comparison uses a normalised key, so a trailing slash, ``.git`` or an
@@ -1450,12 +1600,34 @@ def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""
     printed in the resume header/contact block, and the entry's own text. A
     tie is never guessed, because a wrong repository would corrupt every later
     check: it returns (None, "ambiguous: ...") so the caller can say so. The
-    note says which rule matched, for the warnings.
+    note says which rule matched, for the warnings. Names in ``exclude`` have
+    already been matched to another entry and are never reused, because each
+    repository belongs to at most one project.
     """
-    available = [(repo, facts_by_name.get(repo["name"])) for repo in repos if facts_by_name.get(repo["name"]) is not None]
-    if not available:
-        return None, ""
+    excluded = {str(name) for name in (exclude or ()) if name}
+    all_available = [
+        (repo, facts_by_name.get(repo["name"]))
+        for repo in repos
+        if facts_by_name.get(repo["name"]) is not None
+    ]
+    available = [(repo, facts) for repo, facts in all_available if facts.name not in excluded]
     wanted_url = normalize_repo_url(project_url)
+    wanted_slug = repo_slug(project_url)
+    if not available:
+        if excluded and wanted_url:
+            for repo, facts in all_available:
+                if facts.name not in excluded:
+                    continue
+                if normalize_repo_url(repo.get("url")) == wanted_url:
+                    return None, "another entry already used repository %s" % facts.name
+                slug = repo_slug(repo.get("url"))
+                if wanted_slug and slug and (
+                    slug == wanted_slug
+                    or slug.endswith("/" + wanted_slug.split("/")[-1])
+                    or wanted_slug.endswith("/" + slug.split("/")[-1])
+                ):
+                    return None, "another entry already used repository %s" % facts.name
+        return None, ""
     if wanted_url:
         for repo, facts in available:
             if normalize_repo_url(repo.get("url")) == wanted_url:
@@ -1465,6 +1637,15 @@ def _match_repo(project_name, project_url, repos, facts_by_name, project_text=""
             slug = repo_slug(repo.get("url"))
             if wanted_slug and slug and (slug == wanted_slug or slug.endswith("/" + wanted_slug.split("/")[-1]) or wanted_slug.endswith("/" + slug.split("/")[-1])):
                 return facts, "repository slug"
+        if excluded:
+            for repo, facts in all_available:
+                if facts.name not in excluded:
+                    continue
+                if normalize_repo_url(repo.get("url")) == wanted_url:
+                    return None, "another entry already used repository %s" % facts.name
+                slug = repo_slug(repo.get("url"))
+                if wanted_slug and slug and (slug == wanted_slug or slug.endswith("/" + wanted_slug.split("/")[-1]) or wanted_slug.endswith("/" + slug.split("/")[-1])):
+                    return None, "another entry already used repository %s" % facts.name
     wanted_name = _norm_repo_name(project_name)
     wanted_tokens = _name_tokens(project_name)
     project_tokens = _name_tokens(project_text)
@@ -1666,6 +1847,48 @@ def _relevance(project, requirements, verdicts) -> str:
 def _short(text: str) -> str:
     words = text.split()
     return " ".join(words[:10]).rstrip(".,;")
+
+
+def _repo_anchor_evidence(repo: RepoFacts | None) -> list[dict]:
+    if repo is None:
+        return []
+    if repo.commits:
+        return [commit_evidence(repo, repo.commits[0].sha)]
+    source = sorted(repo.source_files, key=lambda item: (-len(item.lines), item.path))
+    if source:
+        return [code_evidence(repo, source[0].path, 1, min(3, len(source[0].lines)))]
+    return []
+
+
+def _requirement_repo_anchors(requirements, contexts, facts_by_project) -> dict[int, list[dict]]:
+    """One real repository evidence anchor per job requirement.
+
+    A job-description answer has no code anchor of its own. The requirement is
+    tied to the candidate's most relevant linked repository so the job-fit
+    score still cites a real commit or source block.
+    """
+    anchors: dict[int, list[dict]] = {}
+    candidates = []
+    for context in contexts:
+        facts = facts_by_project.get(context.project.name)
+        if facts is None:
+            continue
+        terms = content_terms(context.project.text()) | facts.source_terms()
+        candidates.append((context.project.name, facts, terms))
+    if not candidates:
+        return anchors
+    for index, requirement in enumerate(requirements):
+        wanted = content_terms(requirement.text)
+        ranked = sorted(
+            candidates,
+            key=lambda entry: (-len(wanted & entry[2]), entry[0]),
+        )
+        for _name, facts, _terms in ranked:
+            evidence = _repo_anchor_evidence(facts)
+            if evidence:
+                anchors[index] = evidence
+                break
+    return anchors
 
 
 def _manifest_evidence(repo: RepoFacts) -> list[dict]:

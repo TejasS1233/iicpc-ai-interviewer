@@ -8,6 +8,7 @@ import { sessionToken } from "../api/sessions"
 import {
   useAskedQuestionMutation,
   useCancelPrefetchMutation,
+  useClarifyMutation,
   useDiscardSessionMutation,
   useFinishSessionMutation,
   usePrefetchAnswerMutation,
@@ -48,6 +49,9 @@ export function useInterviewController(sessionId: string) {
   const [notice, setNotice] = useState<string | null>(null)
   const [consentLocal, setConsentLocal] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [clarification, setClarification] = useState<{ questionKey: string; text: string } | null>(
+    null,
+  )
 
   const sessionQuery = useSessionDetailQuery(sessionId)
   const metaQuery = useMetaQuery()
@@ -60,6 +64,7 @@ export function useInterviewController(sessionId: string) {
   const discardMutation = useDiscardSessionMutation(sessionId)
   const timerMutation = useTimerControlMutation(sessionId)
   const transcribeMutation = useTranscribeMutation(sessionId)
+  const clarifyMutation = useClarifyMutation(sessionId)
 
   const session = sessionQuery.data ?? null
   const mode = session?.mode ?? "copilot"
@@ -70,6 +75,11 @@ export function useInterviewController(sessionId: string) {
   const sessionQuestion = session?.question ?? ""
   const turnCount = session?.turns.length ?? 0
   const consentAck = consentLocal || Boolean(session?.consent)
+  const clarifying = clarifyMutation.isPending
+  // A clarification belongs to the question it was asked for; when the question
+  // changes (or the turn advances) it is derived away without extra state churn.
+  const clarificationText =
+    clarification && clarification.questionKey === sessionQuestion ? clarification.text : null
 
   useEffect(() => {
     stateRef.current = state
@@ -240,6 +250,26 @@ export function useInterviewController(sessionId: string) {
       })
     }
   }, [sessionId, askedMutation])
+
+  const clarify = useCallback(
+    async (kind: "rephrase" | "dont_know") => {
+      const data = sessionQuery.data
+      if (!data || data.status === "finished") return
+      const questionKey = data.question ?? ""
+      try {
+        const response = await clarifyMutation.mutateAsync({ kind })
+        if (!mountedRef.current) return
+        setClarification({ questionKey, text: response.text })
+        await sessionQuery.refetch()
+      } catch (err) {
+        if (!mountedRef.current) return
+        setNotice(err instanceof Error ? err.message : "Failed to clarify question")
+      }
+    },
+    [clarifyMutation, sessionQuery],
+  )
+
+  const clearClarification = useCallback(() => setClarification(null), [])
 
   // In AI-only mode the AI acts as the interviewer: fetch one question and ask it
   // automatically, once for each recorded turn.
@@ -496,6 +526,10 @@ export function useInterviewController(sessionId: string) {
     refresh: () => void sessionQuery.refetch(),
     suggest,
     ask,
+    clarify,
+    clarifying,
+    clarificationText,
+    clearClarification,
     record,
     runPrefetch,
     cancelActivePrefetch,

@@ -580,7 +580,22 @@ export interface QuestionSuggestionDto {
   readonly reason?: string
   readonly why?: string
   readonly evidence?: readonly EvidenceRef[]
+  readonly bridge?: string | null
+  readonly hint?: string | null
+  readonly closing?: string | null
   readonly [key: string]: unknown
+}
+
+export interface ClarifyRequest {
+  readonly kind: "rephrase" | "dont_know"
+}
+
+/** Partial response returned by POST /api/session/<sid>/clarify */
+export interface ClarifyResponseDto {
+  readonly kind: string
+  readonly text: string
+  readonly question: string
+  readonly timer_state?: TimerStateDto
 }
 
 /** Partial response returned by POST /api/session/<sid>/asked */

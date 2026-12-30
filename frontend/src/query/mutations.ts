@@ -4,6 +4,7 @@ import { deleteRun, reviewRunFlag } from "../api/runs"
 import { parseJob, parseResume, startSession, uploadFile } from "../api/setup"
 import {
   cancelPrefetch,
+  clarifyQuestion,
   controlTimer,
   discardSession,
   finishSession,
@@ -16,6 +17,7 @@ import {
 } from "../api/sessions"
 import type {
   AskedRequest,
+  ClarifyRequest,
   FlagReviewRequest,
   JobParseRequest,
   PrefetchRequest,
@@ -91,6 +93,17 @@ export function useAskedQuestionMutation(sessionId: string) {
       queryClient.setQueryData(sessionsKeys.detail(sessionId), (prev: Parameters<typeof applyAskedToSession>[0]) =>
         applyAskedToSession(prev, asked),
       )
+      void queryClient.invalidateQueries({ queryKey: sessionsKeys.detail(sessionId) })
+    },
+  })
+}
+
+export function useClarifyMutation(sessionId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: ClarifyRequest) => clarifyQuestion(sessionId, payload),
+    retry: 0,
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sessionsKeys.detail(sessionId) })
     },
   })

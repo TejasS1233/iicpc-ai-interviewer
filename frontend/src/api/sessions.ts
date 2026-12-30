@@ -2,6 +2,8 @@ import type {
   AskedRequest,
   AskedResponseDto,
   CancelPrefetchResponseDto,
+  ClarifyRequest,
+  ClarifyResponseDto,
   DiscardSessionResponseDto,
   EventBatchRequest,
   EventBatchResponse,
@@ -30,7 +32,9 @@ function tokenMap(): Record<string, string> {
   try {
     const raw = window.localStorage.getItem(TOKEN_KEY)
     const parsed = raw ? (JSON.parse(raw) as unknown) : {}
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {}
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {}
   } catch {
     return {}
   }
@@ -53,6 +57,21 @@ export function sessionToken(sessionId: string): string {
     const hash = window.location.hash || ""
     const queryAt = hash.indexOf("?")
     if (queryAt >= 0) {
+      const path = hash.slice(0, queryAt)
+      const interviewAt = path.indexOf("/interview/")
+      if (interviewAt >= 0) {
+        const rawId = path.slice(interviewAt + "/interview/".length).replace(/\/+$/, "")
+        let hashSessionId = rawId
+        try {
+          hashSessionId = decodeURIComponent(rawId)
+        } catch {
+          hashSessionId = rawId
+        }
+        // A stale hash link for another session must not lend its token.
+        if (hashSessionId && hashSessionId !== sessionId) {
+          return tokenMap()[sessionId] ?? ""
+        }
+      }
       const token = new URLSearchParams(hash.slice(queryAt + 1)).get("token")
       if (token) {
         rememberSessionToken(sessionId, token)
@@ -130,6 +149,19 @@ export function markQuestionAsked(
 ): Promise<AskedResponseDto> {
   return postJson<AskedResponseDto, AskedRequest>(
     sessionPath(sessionId, "asked"),
+    payload,
+    auth(sessionId, options),
+  )
+}
+
+/** app/ui.py:clarify returns { kind, text, question, timer_state } for the current question. */
+export function clarifyQuestion(
+  sessionId: string,
+  payload: ClarifyRequest,
+  options?: RequestOptions,
+): Promise<ClarifyResponseDto> {
+  return postJson<ClarifyResponseDto, ClarifyRequest>(
+    sessionPath(sessionId, "clarify"),
     payload,
     auth(sessionId, options),
   )

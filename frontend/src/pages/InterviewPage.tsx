@@ -23,6 +23,8 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { CitationModal } from "../components/CitationModal"
 import { EmptyState } from "../components/EmptyState"
 import { EvidenceChip } from "../components/EvidenceChip"
+import { InterviewerNotes } from "../components/InterviewerNotes"
+import { VieweeTurns } from "../components/VieweeTurns"
 import { Button } from "../components/ui/button"
 import { useCitationModalController } from "../controllers/useCitationModalController"
 import { useInterviewController } from "../controllers/useInterviewController"
@@ -39,6 +41,23 @@ const QUESTION_PLAN = [
   { key: "job_fit", label: "Job fit", desc: "Evidence for role requirements" },
 ] as const
 
+function suggestionText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : ""
+}
+
+function suggestionIntent(rawReason: string): "Press deeper" | "Move on" {
+  const value = rawReason.trim().toLowerCase()
+  if (
+    value.startsWith("follow-up") ||
+    value.startsWith("follow up") ||
+    value.startsWith("second follow-up") ||
+    value.startsWith("second follow up")
+  ) {
+    return "Press deeper"
+  }
+  return "Move on"
+}
+
 export function InterviewPage() {
   const { sessionId = "" } = useParams()
   const navigate = useNavigate()
@@ -50,6 +69,8 @@ export function InterviewPage() {
   const sttStatus = ctrl.sttStatus
   const [speechOn, setSpeechOn] = useState(false)
   const [copiedQuestion, setCopiedQuestion] = useState(false)
+  const role = ctrl.role
+  const isInterviewer = role === "interviewer"
   const {
     videoRef,
     cameraOn,
@@ -116,12 +137,15 @@ export function InterviewPage() {
     const isPractice = Boolean(state.phase.result.practice || session.practice)
     const logged = state.phase.result.integrity ?? session.integrity ?? null
     const loggedSummary = (logged?.summary ?? {}) as Record<string, unknown>
-    const loggedFlags = (logged?.flags ?? []).filter((flag) => flag.severity === "flag" || flag.severity === "notice")
+    const loggedFlags = (logged?.flags ?? []).filter(
+      (flag) => flag.severity === "flag" || flag.severity === "notice",
+    )
     const loggedTimeline = (logged?.timeline ?? []).slice(-12)
     const summary = selectInterviewSavedSummary(session, state.phase.result.report)
     const roleLabel = session.brief?.role?.title || ""
     const candidateLabel = session.candidate || "Candidate"
     const subtitle = roleLabel ? `${candidateLabel} · ${roleLabel}` : candidateLabel
+    const submittedCount = session.turns.length
 
     const metrics = [
       ["Answers graded", summary.answersGraded],
@@ -155,31 +179,39 @@ export function InterviewPage() {
             aria-hidden="true"
           />
           <h2 id="saved-title" className="mt-[18px] text-[25px] leading-[34px] font-[570] tracking-[-0.8px]">
-            {isPractice ? "Practice complete" : "Interview saved"}
+            {isPractice ? "Practice complete" : isInterviewer ? "Interview saved" : "Interview complete"}
           </h2>
           <p className="mt-[9px] max-w-full text-[16px] leading-[26px] break-words text-foreground/90">
             {subtitle}
           </p>
           {isPractice && (
             <p className="mt-2 text-[13px] text-muted-foreground">
-              This practice run is not scored and is not saved to the runs list or the ranking.
+              {isInterviewer
+                ? "This practice run is not scored and is not saved to the runs list or the ranking."
+                : "This practice run is not saved to the runs list."}
             </p>
           )}
 
-          <dl className="mt-[32px] grid w-full grid-cols-3 gap-2 rounded-[14px] bg-card px-2 py-[24px] sm:gap-[15px] sm:px-[22px] dark:bg-[#191919]">
-            {metrics.map(([label, count]) => (
-              <div key={label} className="flex flex-col-reverse justify-end gap-[5px]">
-                <dt className="text-[13px] leading-[21px] text-muted-foreground sm:text-[14px] dark:text-[#b0b0b0]">
-                  {label}
-                </dt>
-                <dd className="text-[25px] leading-[34px] font-[570] tracking-[-0.8px] tabular-nums">
-                  {count}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          {isInterviewer ? (
+            <dl className="mt-[32px] grid w-full grid-cols-3 gap-2 rounded-[14px] bg-card px-2 py-[24px] sm:gap-[15px] sm:px-[22px] dark:bg-[#191919]">
+              {metrics.map(([label, count]) => (
+                <div key={label} className="flex flex-col-reverse justify-end gap-[5px]">
+                  <dt className="text-[13px] leading-[21px] text-muted-foreground sm:text-[14px] dark:text-[#b0b0b0]">
+                    {label}
+                  </dt>
+                  <dd className="text-[25px] leading-[34px] font-[570] tracking-[-0.8px] tabular-nums">
+                    {count}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="mt-[26px] text-[14px] text-muted-foreground">
+              {submittedCount === 1 ? "1 answer submitted." : `${submittedCount} answers submitted.`}
+            </p>
+          )}
 
-          {summary.endedEarly && (
+          {isInterviewer && summary.endedEarly && (
             <p className="mt-3 text-[13px] text-muted-foreground">
               Only submitted answers are included in the report.
             </p>
@@ -194,7 +226,7 @@ export function InterviewPage() {
               <PlusSquareIcon weight="fill" className="size-[16px] text-foreground/80" aria-hidden="true" />
               New interview
             </Button>
-            {runId && (
+            {isInterviewer && runId && (
               <Button
                 onClick={() => navigate(`/report/${encodeURIComponent(runId)}`)}
                 className="h-[38px] gap-[8px] rounded-[8px] bg-ev-accent px-[15px] text-[14px] text-white hover:bg-ev-accent-hover"
@@ -214,18 +246,32 @@ export function InterviewPage() {
             )}
           </div>
 
-          {logged && (
-            <section
-              aria-label="What was logged"
-              className="mt-8 w-full rounded-xl border border-border bg-card p-5 text-left"
-            >
-              <div className="flex items-center gap-2 text-[13.5px] font-semibold text-foreground">
+          {!isInterviewer && submittedCount > 0 && (
+            <div className="mt-8 w-full text-left">
+              <VieweeTurns turns={session.turns} />
+            </div>
+          )}
+
+          {!isInterviewer && logged && (
+            <p className="mt-6 w-full text-[12.5px] leading-relaxed text-muted-foreground">
+              Timing and integrity signals for this session were logged for the interviewer. They do not
+              affect your answers on their own.
+            </p>
+          )}
+
+          {isInterviewer && logged && (
+            <details className="mt-8 w-full rounded-xl border border-border bg-card p-5 text-left">
+              <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-[13.5px] font-semibold text-foreground">
                 <ShieldCheckIcon weight="fill" className="h-4 w-4 text-ev-lav" aria-hidden="true" />
                 What was logged
-              </div>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
+                <span className="ml-auto text-[11.5px] font-normal text-muted-foreground">
+                  Session logging details
+                </span>
+              </summary>
+              <p className="mt-3 text-[12.5px] leading-relaxed text-muted-foreground">
                 Flags: {String(loggedSummary.flagged ?? 0)} · notices: {String(loggedSummary.notices ?? 0)} ·
-                tab switches: {String(loggedSummary.tab_switches ?? 0)} · paste events: {String(loggedSummary.paste_events ?? 0)}
+                tab switches: {String(loggedSummary.tab_switches ?? 0)} · paste events:{" "}
+                {String(loggedSummary.paste_events ?? 0)}
               </p>
               {loggedFlags.length > 0 && (
                 <ul className="mt-3 space-y-1.5 text-[12.5px] text-foreground/90">
@@ -253,7 +299,7 @@ export function InterviewPage() {
                   </ul>
                 </div>
               )}
-            </section>
+            </details>
           )}
         </section>
       </div>
@@ -261,8 +307,6 @@ export function InterviewPage() {
   }
 
   const isCopilot = session.mode === "copilot"
-  const role = ctrl.role
-  const isInterviewer = role === "interviewer"
   const canFinish = !isCopilot || isInterviewer
   const personRoleLabel = interviewRoleTitle(role, session.mode)
   const switchRole = (next: "interviewer" | "viewee") => {
@@ -271,6 +315,14 @@ export function InterviewPage() {
     setSearchParams(nextParams, { replace: true })
   }
   const token = ctrl.token
+  const displayedQuestion = session.question || state.questionDraft
+  const suggestion = session.suggestion
+  const bridge = suggestionText(suggestion?.bridge)
+  const closing = suggestionText(suggestion?.closing)
+  const clarification = suggestionText(ctrl.clarificationText)
+  const clarifying = Boolean(ctrl.clarifying)
+  const showClosing = Boolean(closing) && !session.question
+  const intent = suggestionIntent(suggestion?.reason || suggestion?.why || "")
   const copyVieweeLink = async () => {
     const link = `${window.location.origin}${window.location.pathname}#/interview/${encodeURIComponent(sessionId)}?role=viewee${token ? `&token=${encodeURIComponent(token)}` : ""}`
     try {
@@ -282,10 +334,9 @@ export function InterviewPage() {
     }
   }
   const copyQuestion = async () => {
-    const text = state.questionDraft || session.question || ""
-    if (!text) return
+    if (!displayedQuestion) return
     try {
-      await navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(displayedQuestion)
       setCopiedQuestion(true)
       window.setTimeout(() => setCopiedQuestion(false), 2000)
     } catch {
@@ -294,15 +345,14 @@ export function InterviewPage() {
   }
   const readQuestionAloud = () => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return
-    const text = state.questionDraft || session.question || ""
-    if (!text) return
+    if (!displayedQuestion) return
     if (speechOn) {
       window.speechSynthesis.cancel()
       setSpeechOn(false)
       return
     }
     window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(text)
+    const utterance = new SpeechSynthesisUtterance(displayedQuestion)
     utterance.onend = () => setSpeechOn(false)
     utterance.onerror = () => setSpeechOn(false)
     window.speechSynthesis.speak(utterance)
@@ -326,6 +376,7 @@ export function InterviewPage() {
     state.phase.kind === "recording" ||
     state.phase.kind === "finishing" ||
     state.phase.kind === "discarding"
+  const canClarify = !busy && !clarifying
 
   const answeredCount = session.turns.length
   const maxQuestions = session.max_questions || 10
@@ -336,7 +387,6 @@ export function InterviewPage() {
       state.phase.kind === "finishing" ||
       (state.phase.kind === "question_ready" && !state.questionDraft.trim()))
   const briefProjects = session.brief?.projects ?? []
-  const suggestion = session.suggestion
   const roleTitle = session.brief?.role?.title || "Technical interview"
   const timer = ctrl.timerView
   const settings = ctrl.settings
@@ -357,6 +407,7 @@ export function InterviewPage() {
           ? `One minute left on this question.`
           : ""
   const questionsLeft = remainingQuestions(maxQuestions, answeredCount)
+  const lastTurn = session.turns.length > 0 ? session.turns[session.turns.length - 1] : null
 
   return (
     <div>
@@ -371,7 +422,7 @@ export function InterviewPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {isCopilot && (
+          {isCopilot && isInterviewer && (
             <div
               className="flex items-center rounded-lg border border-border bg-card p-0.5"
               role="group"
@@ -478,9 +529,11 @@ export function InterviewPage() {
                 </span>
               </div>
               <p className="text-[13.5px] leading-relaxed text-muted-foreground">
-                {canFinish
+                {isInterviewer
                   ? `The interview has reached its ${maxQuestions}-question limit. Finish to compute verdicts, save the run bundle, and open the full report.`
-                  : "The interview has reached its question limit. Wait for the interviewer to finish and save the report."}
+                  : isCopilot
+                    ? "The interview has reached its question limit. Wait for the interviewer to finish and save the interview."
+                    : "You have answered every question in this interview. Finish to submit your answers."}
               </p>
               {canFinish && (
                 <div className="pt-1">
@@ -489,8 +542,16 @@ export function InterviewPage() {
                     onClick={() => void ctrl.finish()}
                     className="bg-ev-accent text-white hover:bg-ev-accent-hover"
                   >
-                    {state.phase.kind === "finishing" ? "Saving report…" : "Finish & open report"}
-                    <ArrowRightIcon weight="fill" className="ml-1.5 h-4 w-4" aria-hidden="true" />
+                    {isInterviewer
+                      ? state.phase.kind === "finishing"
+                        ? "Saving report…"
+                        : "Finish & open report"
+                      : state.phase.kind === "finishing"
+                        ? "Saving…"
+                        : "Finish interview"}
+                    {isInterviewer && (
+                      <ArrowRightIcon weight="fill" className="ml-1.5 h-4 w-4" aria-hidden="true" />
+                    )}
                   </Button>
                 </div>
               )}
@@ -567,9 +628,43 @@ export function InterviewPage() {
             (state.phase.kind === "brief" ||
               state.phase.kind === "suggesting" ||
               state.phase.kind === "question_ready" ||
-              state.phase.kind === "asking") && (
+              state.phase.kind === "asking" ||
+              state.phase.kind === "finishing") && (
               <section className="rounded-xl border border-border bg-card p-6 space-y-4">
-                {state.errorMessage ? (
+                {state.phase.kind === "finishing" ? (
+                  <>
+                    <h2 className="text-[18px] font-semibold text-foreground">Saving your interview</h2>
+                    <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+                      Hang tight while your answers are saved.
+                    </p>
+                  </>
+                ) : showClosing ? (
+                  <>
+                    <h2 className="text-[18px] font-semibold text-foreground">
+                      That&apos;s all the questions
+                    </h2>
+                    <p className="rounded-lg border-l-2 border-ev-violet/60 bg-ev-selected/40 px-3 py-2.5 text-[15px] leading-relaxed text-foreground/90">
+                      {closing}
+                    </p>
+                    <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+                      You can finish now. Your answers have been saved.
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {canFinish && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => void ctrl.finish()}
+                          className="bg-ev-accent text-white hover:bg-ev-accent-hover"
+                        >
+                          Finish interview
+                        </Button>
+                      )}
+                      <Button variant="outline" size="sm" disabled={busy} onClick={() => void ctrl.suggest()}>
+                        Try next question
+                      </Button>
+                    </div>
+                  </>
+                ) : state.errorMessage ? (
                   <>
                     <h2 className="text-[18px] font-semibold text-foreground">Interview pause</h2>
                     <p className="text-[13.5px] leading-relaxed text-muted-foreground">
@@ -579,22 +674,24 @@ export function InterviewPage() {
                       <Button variant="outline" size="sm" disabled={busy} onClick={() => void ctrl.suggest()}>
                         Try next question
                       </Button>
-                      <Button
-                        disabled={busy}
-                        onClick={() => void ctrl.finish()}
-                        className="bg-ev-accent text-white hover:bg-ev-accent-hover"
-                      >
-                        Finish & open report
-                      </Button>
+                      {canFinish && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => void ctrl.finish()}
+                          className="bg-ev-accent text-white hover:bg-ev-accent-hover"
+                        >
+                          Finish interview
+                        </Button>
+                      )}
                     </div>
                   </>
                 ) : (
                   <>
                     <h2 className="text-[18px] font-semibold text-foreground">
-                      AI interviewer is preparing the next question
+                      Preparing your next question
                     </h2>
                     <p className="text-[13.5px] leading-relaxed text-muted-foreground">
-                      AI-only mode has no human interviewer. The question appears here automatically.
+                      Your next question will appear here automatically. You can keep this page open.
                     </p>
                   </>
                 )}
@@ -615,6 +712,17 @@ export function InterviewPage() {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                {(suggestion || state.questionDraft) && (
+                  <span
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
+                      intent === "Press deeper"
+                        ? "bg-ev-selected text-ev-lav"
+                        : "border border-border bg-card text-muted-foreground"
+                    }`}
+                  >
+                    {intent}
+                  </span>
+                )}
                 {suggestion?.area && (
                   <span className="rounded-md bg-ev-selected px-2.5 py-1 text-[12px] font-medium text-ev-lav capitalize">
                     {suggestion.area.replace(/_/g, " ")}
@@ -627,6 +735,15 @@ export function InterviewPage() {
                   </span>
                 )}
               </div>
+
+              {bridge && (
+                <div className="rounded-lg border-l-2 border-ev-violet/60 bg-ev-selected/40 px-3 py-2 text-[12.5px] leading-relaxed text-foreground/90">
+                  <span className="font-medium text-ev-lav">
+                    Interviewer transition (shown to the candidate):
+                  </span>{" "}
+                  {bridge}
+                </div>
+              )}
 
               <div className="rounded-xl border border-border bg-card p-5 space-y-4">
                 <textarea
@@ -651,6 +768,11 @@ export function InterviewPage() {
                 )}
               </div>
 
+              <p className="text-[12px] leading-relaxed text-muted-foreground">
+                Edit the question to press deeper on a specific answer. Use “Move on / different
+                question” for a fresh angle.
+              </p>
+
               {(suggestion?.reason || suggestion?.why) && (
                 <div className="space-y-1.5">
                   <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-foreground">
@@ -663,10 +785,10 @@ export function InterviewPage() {
                 </div>
               )}
 
-              <footer className="flex items-center justify-between border-t border-border pt-4">
+              <footer className="flex items-center justify-between gap-2 border-t border-border pt-4">
                 <Button variant="ghost" disabled={busy} onClick={() => void ctrl.suggest()}>
                   <ArrowLeftIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" />
-                  Refresh suggestion
+                  Move on / different question
                 </Button>
                 <Button
                   disabled={busy || !state.questionDraft.trim()}
@@ -682,7 +804,7 @@ export function InterviewPage() {
 
           {!isInterviewer && !needsConsent && (state.phase.kind === "answering" || state.phase.kind === "recording") && (
             <section className="space-y-4">
-              <div className="rounded-xl border border-border bg-card p-5 space-y-2">
+              <div className="rounded-xl border border-border bg-card p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-muted-foreground">
                   <span>Current question · {answeredCount + 1} of {maxQuestions} · {questionsLeft} left</span>
                   {questionRemaining !== null && (
@@ -692,14 +814,37 @@ export function InterviewPage() {
                     </span>
                   )}
                 </div>
-                {!isCopilot && totalRemaining !== null && (
+                {totalRemaining !== null && (
                   <div className="text-[11.5px] text-muted-foreground tabular-nums">
                     Total time left {formatClock(totalRemaining)}
                   </div>
                 )}
+                {bridge && (
+                  <p className="rounded-lg border-l-2 border-ev-violet/60 bg-ev-selected/40 px-3 py-1.5 text-[12.5px] leading-relaxed text-foreground/85">
+                    <span className="font-medium text-ev-lav">Interviewer:</span> {bridge}
+                  </p>
+                )}
                 <p className="text-[16px] font-medium text-foreground">
-                  {state.questionDraft || session.question}
+                  {displayedQuestion}
                 </p>
+                {clarification && (
+                  <div
+                    role="status"
+                    aria-label="Clarification"
+                    className="rounded-lg border border-ev-lav/40 bg-ev-selected/50 px-3 py-2.5 text-[13px] leading-relaxed text-foreground/90"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="whitespace-pre-wrap">{clarification}</p>
+                      <button
+                        type="button"
+                        onClick={ctrl.clearClarification}
+                        className="shrink-0 text-[12px] font-medium text-ev-lav underline"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Button variant="outline" size="sm" onClick={() => void copyQuestion()}>
                     <CopyIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
@@ -711,6 +856,23 @@ export function InterviewPage() {
                       {speechOn ? "Stop reading" : "Read aloud"}
                     </Button>
                   )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canClarify}
+                    onClick={() => void ctrl.clarify("rephrase")}
+                  >
+                    <LightbulbIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                    Need a hint
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canClarify}
+                    onClick={() => void ctrl.clarify("dont_know")}
+                  >
+                    I don&apos;t know
+                  </Button>
                   <Button variant="outline" size="sm" onClick={() => void toggleFullscreen()}>
                     {document.fullscreenElement ? "Exit fullscreen" : "Enter fullscreen"}
                   </Button>
@@ -724,19 +886,28 @@ export function InterviewPage() {
                       {timer?.breaks_used ? "Break used" : "Take a short break"}
                     </Button>
                   )}
+                  {clarifying && (
+                    <span className="text-[12px] text-ev-lav" role="status">
+                      One moment…
+                    </span>
+                  )}
                 </div>
+                <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                  Need a hint or don&apos;t know? That&apos;s okay — neither counts as a wrong answer
+                  or submits your turn.
+                </p>
               </div>
 
               <div className="rounded-xl border border-border bg-card p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <label htmlFor="answer-input" className="text-[13px] font-medium text-foreground">
-                    Candidate answer
+                    Your answer
                   </label>
                   {state.prefetch.kind === "running" && (
-                    <span className="text-[12px] text-ev-lav">Prefetching check…</span>
+                    <span className="text-[12px] text-ev-lav">Checking your draft…</span>
                   )}
                   {state.prefetch.kind === "completed" && (
-                    <span className="text-[12px] text-ev-good">Prefetch ready</span>
+                    <span className="text-[12px] text-ev-good">Draft checked</span>
                   )}
                   {state.prefetch.kind === "cancelled" && (
                     <span className="text-[12px] text-muted-foreground">Draft updated</span>
@@ -836,11 +1007,17 @@ export function InterviewPage() {
                     }}
                     className="bg-ev-accent text-white hover:bg-ev-accent-hover"
                   >
-                    {state.phase.kind === "recording" ? "Assessing…" : "Submit answer"}
+                    {state.phase.kind === "recording" ? "Submitting…" : "Submit answer"}
                   </Button>
                 </div>
               </div>
             </section>
+          )}
+
+          {!isInterviewer && session.turns.length > 0 && (
+            <div className="border-t border-border pt-4">
+              <VieweeTurns turns={session.turns} />
+            </div>
           )}
 
           {isInterviewer && (state.phase.kind === "answering" || state.phase.kind === "recording") && (
@@ -848,8 +1025,13 @@ export function InterviewPage() {
               <div className="rounded-xl border border-border bg-card p-5">
                 <div className="mb-1.5 text-[12px] font-medium text-muted-foreground">Asked question</div>
                 <p className="text-[16px] font-medium text-foreground">
-                  {state.questionDraft || session.question}
+                  {displayedQuestion}
                 </p>
+                {bridge && (
+                  <p className="mt-3 rounded-lg border-l-2 border-ev-violet/60 bg-ev-selected/40 px-3 py-1.5 text-[12.5px] leading-relaxed text-foreground/85">
+                    <span className="font-medium text-ev-lav">Interviewer transition:</span> {bridge}
+                  </p>
+                )}
               </div>
               <div className="rounded-xl border border-dashed border-border bg-card p-5 space-y-3">
                 <h2 className="text-[17px] font-semibold text-foreground">Waiting for the viewee answer</h2>
@@ -857,6 +1039,26 @@ export function InterviewPage() {
                   Share the viewee link or switch role to Viewee to answer. This page checks for the answer
                   automatically.
                 </p>
+                {lastTurn && (
+                  <div className="rounded-lg border border-border bg-background p-3 space-y-1.5">
+                    <div className="text-[12px] font-medium text-muted-foreground">
+                      Previous answer · Turn {lastTurn.number} (context)
+                    </div>
+                    <p className="line-clamp-3 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/90">
+                      {lastTurn.answer?.trim() || "No answer submitted."}
+                    </p>
+                    {lastTurn.assessment && (
+                      <p className="text-[12px] leading-relaxed text-muted-foreground">
+                        {lastTurn.assessment}
+                      </p>
+                    )}
+                    {lastTurn.level !== null && lastTurn.level !== undefined && (
+                      <span className="inline-block rounded bg-ev-selected px-2 py-0.5 text-[11.5px] font-medium text-ev-lav tabular-nums">
+                        L{lastTurn.level}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <Button variant="outline" size="sm" disabled={busy} onClick={ctrl.refresh}>
                   Refresh
                 </Button>
@@ -864,8 +1066,12 @@ export function InterviewPage() {
             </section>
           )}
 
-          {/* Previous turns summary */}
-          {session.turns.length > 0 && (
+          {isInterviewer && (
+            <InterviewerNotes sessionId={sessionId} refreshKey={session.turns.length} />
+          )}
+
+          {/* Recorded turns summary — interviewer only (internal scoring detail) */}
+          {isInterviewer && session.turns.length > 0 && (
             <section className="space-y-3 pt-4 border-t border-border">
               <h3 className="text-[14px] font-semibold text-foreground">Recorded turns</h3>
               <div className="space-y-2.5">
@@ -913,37 +1119,39 @@ export function InterviewPage() {
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div className="text-[13px] font-medium text-foreground">Question plan</div>
-            <ul className="space-y-3">
-              {QUESTION_PLAN.map((item, idx) => {
-                const active = idx === 0 && answeredCount === 0
-                return (
-                  <li key={item.key} className="flex items-start gap-2.5">
-                    <span
-                      className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full border ${
-                        active ? "border-ev-violet bg-ev-violet" : "border-border bg-transparent"
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <div className={`text-[13px] font-medium ${active ? "text-ev-lav" : "text-foreground"}`}>
-                        {item.label}
+          {isInterviewer && (
+            <div className="space-y-3">
+              <div className="text-[13px] font-medium text-foreground">Question plan</div>
+              <ul className="space-y-3">
+                {QUESTION_PLAN.map((item, idx) => {
+                  const active = idx === 0 && answeredCount === 0
+                  return (
+                    <li key={item.key} className="flex items-start gap-2.5">
+                      <span
+                        className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full border ${
+                          active ? "border-ev-violet bg-ev-violet" : "border-border bg-transparent"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <div className={`text-[13px] font-medium ${active ? "text-ev-lav" : "text-foreground"}`}>
+                          {item.label}
+                        </div>
+                        <div className="text-[12px] text-muted-foreground">{item.desc}</div>
                       </div>
-                      <div className="text-[12px] text-muted-foreground">{item.desc}</div>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
 
           <div className="space-y-2 border-t border-border pt-4">
             <div className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
               <ClockIcon weight="fill" className="h-3.5 w-3.5 text-ev-lav" aria-hidden="true" />
               Timer
             </div>
-            {isInterviewer && isCopilot ? (
+            {isInterviewer ? (
               <>
                 <div className="text-[12.5px] text-muted-foreground tabular-nums">
                   Elapsed {formatClock(timer?.elapsed)} · total left {formatClock(totalRemaining ?? undefined)}
@@ -979,34 +1187,43 @@ export function InterviewPage() {
                 )}
               </>
             ) : (
-              <div className="text-[12.5px] text-muted-foreground tabular-nums">
-                {timer?.paused
-                  ? "Timer paused"
-                  : `Question time left ${formatClock(questionRemaining ?? undefined)}`}
-              </div>
+              <>
+                <div className="text-[12.5px] text-muted-foreground tabular-nums">
+                  {timer?.paused
+                    ? "Timer paused"
+                    : `Question time left ${formatClock(questionRemaining ?? undefined)}`}
+                </div>
+                {totalRemaining !== null && (
+                  <div className="text-[12.5px] text-muted-foreground tabular-nums">
+                    Total time left {formatClock(totalRemaining)}
+                  </div>
+                )}
+              </>
             )}
           </div>
 
-          <div className="mt-auto space-y-2.5 border-t border-border pt-4">
-            <div className="text-[13px] font-medium text-foreground">Repositories</div>
-            {briefProjects.length === 0 ? (
-              <p className="text-[12.5px] text-muted-foreground">No repositories added</p>
-            ) : (
-              <ul className="space-y-2">
-                {briefProjects.map((proj, idx) => (
-                  <li key={proj.name || idx} className="flex items-center justify-between gap-2 text-[12.5px]">
-                    <span className="inline-flex items-center gap-1.5 truncate text-foreground">
-                      <GitBranchIcon weight="fill" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{proj.name}</span>
-                    </span>
-                    <span className="font-mono text-[11.5px] text-muted-foreground">
-                      {String(proj.commit || proj.head || proj.ref || "local").slice(0, 7)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          {isInterviewer && (
+            <div className="mt-auto space-y-2.5 border-t border-border pt-4">
+              <div className="text-[13px] font-medium text-foreground">Repositories</div>
+              {briefProjects.length === 0 ? (
+                <p className="text-[12.5px] text-muted-foreground">No repositories added</p>
+              ) : (
+                <ul className="space-y-2">
+                  {briefProjects.map((proj, idx) => (
+                    <li key={proj.name || idx} className="flex items-center justify-between gap-2 text-[12.5px]">
+                      <span className="inline-flex items-center gap-1.5 truncate text-foreground">
+                        <GitBranchIcon weight="fill" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{proj.name}</span>
+                      </span>
+                      <span className="font-mono text-[11.5px] text-muted-foreground">
+                        {String(proj.commit || proj.head || proj.ref || "local").slice(0, 7)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </aside>
       </div>
 
@@ -1021,7 +1238,9 @@ export function InterviewPage() {
           <div className="w-full max-w-md rounded-xl border border-border bg-popover p-6 shadow-2xl space-y-4">
             <h2 className="text-[17px] font-semibold text-foreground">Finish this interview?</h2>
             <p className="text-[13.5px] text-muted-foreground">
-              Evident will finalize verdicts, save the run bundle, and generate the report from the {answeredCount} recorded turn(s).
+              {isInterviewer
+                ? `Evident will finalize verdicts, save the run bundle, and generate the report from the ${answeredCount} recorded turn(s).`
+                : `This submits your ${answeredCount} recorded answer(s) for review. You won't be able to change them after finishing.`}
             </p>
             <div className="flex items-center justify-between pt-2">
               <Button variant="ghost" className="text-ev-bad hover:text-ev-bad" onClick={() => void ctrl.discard()}>
@@ -1034,7 +1253,7 @@ export function InterviewPage() {
                   onClick={() => void ctrl.finish()}
                   className="bg-ev-accent text-white hover:bg-ev-accent-hover"
                 >
-                  Finish &amp; save
+                  {isInterviewer ? "Finish & save" : "Finish interview"}
                 </Button>
               </div>
             </div>

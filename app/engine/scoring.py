@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from .probes import REQUIREMENT_WORDS, Probe
 from .repo import RepoFacts
 from .resume import Requirement, ResumeProject
-from .util import content_terms, covered, match_tokens, normalize_ws, term_hit, tokens, unique
+from .util import content_terms, covered, match_tokens, normalize_ws, stem, term_hit, tokens, unique
 from .verify import (
     CONTRADICTED,
     COVERAGE_VERIFIED,
@@ -35,6 +35,16 @@ from .verify import (
 
 RUBRIC_PASS = 0.50
 RUBRIC_PARTIAL = 0.25
+# In the lexical path a rubric term only counts when the clause that contains
+# it is a statement (it carries a function-word frame) and has at least this
+# many predicate/mechanism signals. A bare keyword list ("caching, hashing,
+# sharding", "store assertEqual folder fail") states no idea and earns nothing.
+LEXICAL_MECHANISM_MIN = 1
+# Concise statement allowance when function words are omitted: bounded tokens
+# and mechanism words, with at least one mechanism word outside the rubric's
+# own label set so a list of labels cannot certify itself.
+LEXICAL_CONCISE_MAX_TOKENS = 5
+LEXICAL_CONCISE_MAX_MECHANISMS = 2
 # Two rubric points must actually be stated. On a two-point probe, one hit is
 # half the rubric and would otherwise pass at 0.50, turning a partial answer
 # into a full one; one keyword is not a passing answer.
@@ -101,6 +111,136 @@ _CONTRAST = re.compile(r"\b(?:but|however|although|though|yet|whereas|while|exce
 _CLAUSE_SPLIT = re.compile(r"[.;:!?]")
 _NEGATION_IDIOMS = ("no doubt", "no problem", "not only", "not just", "not sure", "no wonder", "no matter")
 
+# Predicate, mechanism and action words that show a segment states something
+# rather than listing keywords. Inflected forms are matched by stemming, with
+# the common irregulars listed explicitly.
+_MECHANISM_WORDS = frozenset(
+    """
+    is are was were be been being am has have had do does did can could will would should
+    must may might use store build read write return keep run send create handle check
+    compare mean allow prevent cause call update loop parse split add remove open close
+    load save cache hash shard sort filter map compute calculate iterate fetch request
+    respond render draw paint protect fail break test assert expect raise catch log
+    validate verify control manage depend rely support enable provide take give go come
+    make get set put find look see know think want need try start stop finish change work
+    show tell say explain describe point pick choose decide design implement organize move
+    turn apply contain include represent generate produce process convert transform ensure
+    avoid hit miss count track detect match search query index group merge join connect
+    expose wrap pass hold carry affect matter require limit scale grow increase decrease
+    reduce improve optimize fix rewrite refactor commit release deploy refresh reload
+    persist recover restore fail break postpone pause resume allocate free lock unlock
+    read write execute compile measure test check compare share split slice copy clone
+    """.split()
+)
+_MECHANISM_IRREGULAR = frozenset(
+    "built wrote written ran sent kept read split put set found drew drawn made took gave came went saw knew thought said told got done".split()
+)
+_CAUSAL_CONNECTIVES = re.compile(
+    r"\b(?:because|since|therefore|thus|hence|so|if|when|whenever|unless|then|after|before|until|instead|otherwise|means|allows|prevents|causes)\b",
+    re.IGNORECASE,
+)
+_WORD = re.compile(r"[a-z0-9_+#.\-/']+")
+# Function words that turn a bag of keywords into a grammatical statement.
+# Causal words such as "because"/"instead" and sequence words such as
+# "then"/"first" are deliberately absent: keyword lists often contain them.
+_STRUCTURE_WORDS = frozenset(
+    """
+    i me my mine myself you your yours yourself it its itself we us our ours
+    ourselves they them their theirs themselves he him his himself she her hers
+    herself this that these those who whom whose which what a an the some any
+    each every all both either neither no another other such many much few
+    several own same am is are was were be been being have has had having do
+    does did can could will would should must may might shall in on at to for
+    with from by of about into onto over under after before between through
+    during without within against across along around behind below beneath
+    beside beyond near off out up down inside outside upon per via as than and
+    or but if when whenever while although though whereas unless until there
+    here
+    """.split()
+)
+
+
+def _has_statement_structure(clause: str) -> bool:
+    """Whether a clause has a function-word frame rather than being a bare list."""
+    for raw in _WORD.findall(clause.lower()):
+        word = raw.strip(".-/'")
+        if word in _STRUCTURE_WORDS:
+            return True
+    return False
+
+
+def _morph_candidates(word: str) -> set[str]:
+    candidates = {word, stem(word)}
+    if word.endswith("ies") and len(word) > 4:
+        candidates.add(word[:-3] + "y")
+    for suffix in ("s", "es", "ed", "d"):
+        if word.endswith(suffix) and len(word) > len(suffix) + 1:
+            base = word[: -len(suffix)]
+            candidates.add(base)
+            candidates.add(base + "e")
+            candidates.add(stem(base))
+            candidates.add(stem(base + "e"))
+    return candidates
+
+
+def _is_mechanism_word(word: str) -> bool:
+    # A bare gerund ("caching, hashing, sharding") is a list item, not a
+    # finite predicate. Explicit auxiliaries or another predicate word in the
+    # clause still satisfy the mechanism requirement.
+    if word.endswith("ing") and len(word) > 5 and word not in _MECHANISM_WORDS:
+        return False
+    for candidate in _morph_candidates(word):
+        if candidate in _MECHANISM_WORDS or candidate in _MECHANISM_IRREGULAR:
+            return True
+    return False
+
+
+def _mechanism_words(segment: str) -> list[str]:
+    words: list[str] = []
+    for raw in _WORD.findall(segment.lower()):
+        word = raw.strip(".-/'")
+        if word and _is_mechanism_word(word):
+            words.append(word)
+    return words
+
+
+def _mechanism_count(segment: str) -> int:
+    """Number of predicate/mechanism signals in one clause or segment."""
+    count = len(_mechanism_words(segment))
+    if _CAUSAL_CONNECTIVES.search(segment):
+        count += 1
+    return count
+
+
+def _segment_has_mechanism(segment: str, excluded: frozenset[str] = frozenset()) -> bool:
+    """Whether the clause states a mechanism rather than listing keywords.
+
+    A grammatical statement needs a function-word frame plus a mechanism
+    signal. A concise statement without function words ("Caching improves
+    performance.") still counts when it carries a mechanism word that is not
+    itself one of the rubric's own label words. A bare keyword list fails both.
+    """
+    tokens = _WORD.findall(segment.lower())
+    if _has_statement_structure(segment) and _mechanism_count(segment) >= LEXICAL_MECHANISM_MIN:
+        return True
+    mechanisms = _mechanism_words(segment)
+    if (
+        len(tokens) > LEXICAL_CONCISE_MAX_TOKENS
+        or len(mechanisms) > LEXICAL_CONCISE_MAX_MECHANISMS
+    ):
+        return False
+    non_rubric = [
+        word
+        for word in mechanisms
+        if not (_morph_candidates(word) & excluded)
+    ]
+    return len(non_rubric) >= LEXICAL_MECHANISM_MIN
+
+
+def _term_pattern(term: str) -> re.Pattern[str]:
+    """Whole-term match that also handles terms beginning with symbols (#shopp)."""
+    return re.compile(r"(?<![a-z0-9_])%s(?![a-z0-9_])" % re.escape(term.lower()))
+
 
 def _clauses(text: str) -> list[str]:
     """Split text on sentence ends and contrast words, not on list commas."""
@@ -140,6 +280,42 @@ def _term_is_negated(term: str, text: str) -> bool:
     return found_any
 
 
+def _term_occurs_in_clause(term: str, clause: str) -> bool:
+    """Whether the clause contains the rubric term by the same token rules as scoring."""
+    lowered = term.lower()
+    if " " in lowered:
+        return _term_pattern(lowered).search(clause) is not None
+    for word in _WORD.findall(clause):
+        if term_hit(lowered, set(match_tokens(word))):
+            return True
+    return False
+
+
+def _term_has_mechanism(
+    term: str,
+    text: str,
+    rubric_words: frozenset[str] = frozenset(),
+) -> bool:
+    """Whether a clause containing the term also carries a predicate/mechanism signal.
+
+    The lexical path only credits a rubric term when the clause holding it
+    states something ("it caches notes and hashes keys") instead of being a
+    bare keyword list ("caching, hashing, sharding", "cache hash shard"). The
+    validated model ``stated`` path never calls this function.
+    """
+    if not term:
+        return False
+    for clause in _clauses(text.lower()):
+        clean = clause
+        for idiom in _NEGATION_IDIOMS:
+            clean = clean.replace(idiom, " ")
+        if not _segment_has_mechanism(clean, rubric_words):
+            continue
+        if _term_occurs_in_clause(term, clean):
+            return True
+    return False
+
+
 def _group_labels(probe: Probe) -> list[str]:
     groups = probe.rubric or (tuple(AREA_FALLBACK.get(probe.area, ())),)
     return [str(group[0]) for group in groups if group and isinstance(group[0], str)]
@@ -173,6 +349,12 @@ def _score(
         judged = "model"
     else:
         hits_list = []
+        rubric_words = frozenset(
+            item.lower()
+            for group in groups
+            for item in group
+            if isinstance(item, str) and item
+        )
         for group in groups:
             words = tuple(item for item in group if isinstance(item, str))
             matched = None
@@ -181,6 +363,10 @@ def _score(
                     continue
                 # A keyword in a negated clause is not a stated concept.
                 if _term_is_negated(word, text):
+                    continue
+                # A keyword in a bare list with no predicate/mechanism in its
+                # clause is not a stated concept either.
+                if not _term_has_mechanism(word, text, rubric_words):
                     continue
                 matched = word
                 break
@@ -823,6 +1009,27 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
             "source": "Declared in app/engine/scoring.py; stops a two-word guess from earning credit.",
         },
         {
+            "name": "Lexical rubric hit mechanism requirement",
+            "raw_value": LEXICAL_MECHANISM_MIN,
+            "threshold": LEXICAL_MECHANISM_MIN,
+            "verdict": "In the deterministic keyword path, a rubric term only counts when its clause is a grammatical statement (a function-word frame from _STRUCTURE_WORDS) with at least this many predicate/mechanism signals (a finite verb or a causal/contrast connective), or is a concise (at most 5-token, at most 2 mechanism-word) statement with a mechanism word that is not one of the rubric label words; a bare keyword list earns nothing.",
+            "source": "Declared in app/engine/scoring.py as LEXICAL_MECHANISM_MIN, _STRUCTURE_WORDS and _MECHANISM_WORDS; the validated model stated path is unchanged.",
+        },
+        {
+            "name": "Lexical concise statement token limit",
+            "raw_value": LEXICAL_CONCISE_MAX_TOKENS,
+            "threshold": LEXICAL_CONCISE_MAX_TOKENS,
+            "verdict": "A clause without a function-word frame can qualify as a concise statement only up to this many tokens.",
+            "source": "Declared in app/engine/scoring.py as LEXICAL_CONCISE_MAX_TOKENS.",
+        },
+        {
+            "name": "Lexical concise statement mechanism-word limit",
+            "raw_value": LEXICAL_CONCISE_MAX_MECHANISMS,
+            "threshold": LEXICAL_CONCISE_MAX_MECHANISMS,
+            "verdict": "A concise clause can contain at most this many mechanism words, and at least one must not be a rubric label word.",
+            "source": "Declared in app/engine/scoring.py as LEXICAL_CONCISE_MAX_MECHANISMS.",
+        },
+        {
             "name": "Ownership answer level needed to corroborate authorship",
             "raw_value": 3,
             "threshold": 3,
@@ -916,9 +1123,65 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
         {
             "name": "AI-only early-stop rule",
             "raw_value": "all planned skill areas and every project have graded evidence",
-            "threshold": "ownership, understanding, design_reasoning, job_fit (when planned) and one graded ownership answer per project",
-            "verdict": "In AI-only mode the system returns no further question once this evidence is complete; copilot mode never stops the interviewer.",
+            "threshold": "ownership, understanding, design_reasoning, job_fit (when planned) and one graded ownership answer per project, with no weak below/partial/unanswered key-area last turn whose follow-up is still available",
+            "verdict": "In AI-only mode the system returns no further question once this evidence is complete, but does not stop on a vague or partial key answer while a follow-up and question budget remain; copilot mode never stops the interviewer.",
             "source": "Declared in app/copilot.py; uses the same level thresholds as scoring.",
+        },
+        {
+            "name": "AI-only remaining-question value stop",
+            "raw_value": 2,
+            "threshold": "at most 2 question slots left, every remaining probe targets an area already demonstrated at or above the probe level",
+            "verdict": "With low remaining budget and only already-met area probes left, AI-only mode stops with a value-aware reason instead of spending the turns.",
+            "source": "Declared as AI_ONLY_LOW_BUDGET in app/copilot.py; demonstrated levels use the same scoring thresholds.",
+        },
+        {
+            "name": "Follow-up budget reservation for primary project",
+            "raw_value": 1,
+            "threshold": "one spare question slot is reserved for the lead project; with 3+ projects depth-2 needs the lead project weak and zero reserved coverage",
+            "verdict": "A secondary project cannot take the only spare follow-up turn, and a second follow-up on a 3+ project interview is allowed only for a weak lead-project answer after other projects and job fit are covered.",
+            "source": "Declared in app/engine/planner.py should_follow_up; max_questions defaults to MAX_QUESTIONS = 10.",
+        },
+        {
+            "name": "Multi-project follow-up depth cap threshold",
+            "raw_value": 3,
+            "threshold": "3 or more linked projects",
+            "verdict": "At this many projects second follow-ups are restricted to a weak lead-project answer when no other coverage is reserved.",
+            "source": "Declared in app/engine/planner.py should_follow_up as len(project_names) >= 3.",
+        },
+        {
+            "name": "Deterministic follow-up grounding limits",
+            "raw_value": 10,
+            "threshold": "quote at most 10 answer words and keep the question at most 320 characters",
+            "verdict": "The deterministic follow-up fallback quotes the candidate answer, names real code identifiers or file anchors, avoids repeated questions, and stays within one bounded question.",
+            "source": "Declared in app/copilot.py as FOLLOW_UP_QUOTE_WORDS = 10 and QUESTION_MAX_CHARS = 320.",
+        },
+        {
+            "name": "Unscored bridge acknowledgement length limit",
+            "raw_value": 140,
+            "threshold": 140,
+            "verdict": "The additive acknowledgement between turns is a single unscored line of at most this many characters; it is omitted before the first turn.",
+            "source": "Declared in app/copilot.py as BRIDGE_MAX_CHARS = 140.",
+        },
+        {
+            "name": "Clarification step-down decrement",
+            "raw_value": 1,
+            "threshold": "same area at probe level minus 1, clamped to level 1",
+            "verdict": "A candidate who says they do not know gets a concrete question one level lower without recording a failed or scored turn.",
+            "source": "Declared in app/copilot.py clarify(); the level floor is 1.",
+        },
+        {
+            "name": "Interviewer-asked question repository evidence blocks",
+            "raw_value": 3,
+            "threshold": 3,
+            "verdict": "An interviewer-asked question is grounded in at most this many matched repository code blocks from repo lines and code-index symbols.",
+            "source": "Declared in app/copilot.py as ADHOC_EVIDENCE_LIMIT = 3.",
+        },
+        {
+            "name": "Interviewer-asked question repository anchors",
+            "raw_value": 4,
+            "threshold": 4,
+            "verdict": "At most this many matched repository identifier anchors are appended to an interviewer-asked question's rubric.",
+            "source": "Declared in app/copilot.py as ADHOC_IDENTIFIER_LIMIT = 4; anchors come from RepoFacts.find_term_lines and CodeIndex symbols/identifiers.",
         },
     ]
     for project, repo in project_facts:

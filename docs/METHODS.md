@@ -477,9 +477,12 @@ test. On Qwen2.5-1.5B choices, the raw reader has 58 false accepts, 38 false
 rejects, exact row 0.1042 and level accuracy 0.3750. All gates and level
 calibrations at alpha 0.05 and 0.10 fall back to keyword scoring on every row.
 The gate at alpha 0.20 has 60 false accepts, 37 false rejects, exact row
-0.1042 and level accuracy 0.3750. The negation-aware keyword baseline has 71
-false accepts, 6 false rejects, exact row 0.4167 and level accuracy 0.6458
-(the negation fix removed 22 false accepts and added 1 false reject).
+0.1042 and level accuracy 0.3750. The negation-aware keyword baseline with the
+lexical mechanism guard (`LEXICAL_MECHANISM_MIN = 1` in `app/engine/scoring.py`)
+has 33 false accepts, 6 false rejects, exact row 0.5833 and level accuracy
+0.8125, and accepts none of the 38 `keyword_stuffed_bluff` rows (the negation
+fix removed 22 false accepts and added 1 false reject; the mechanism guard
+then removed the 38 keyword-list false accepts and added none).
 This is a negative transfer result for the 1.5B reader. See
 `calibration/NATURAL_ANSWERS.md`.
 

@@ -789,7 +789,7 @@ def _trace_probe(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> Pro
 
 
 def _numeric_probe(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> Probe | None:
-    """A factual numeric question with the answer key stored on the probe."""
+    """A reasoning question grounded in a repository metric, with the metric stored on the probe."""
     data = metrics_mod.repo_metrics(repo)
     tests = data["tests"]
     if tests["test_functions"]:
@@ -801,8 +801,15 @@ def _numeric_probe(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> P
             area="understanding",
             level=2,
             project=project.name,
-            question="How many test functions does %s contain, and which test file holds the most?" % project.name,
-            reason="Numeric question from the test files on main: the exact count is %d." % count,
+            question=(
+                "In %s, %d test functions cover the project, with the largest set in %s. "
+                "Which behaviour would fail first if the main module changed, and why?"
+            )
+            % (project.name, count, _short_path(largest.path)),
+            reason=(
+                "Reasoning question grounded in the test files on main: the exact test-function "
+                "count is %d and the largest test file is %s." % (count, _short_path(largest.path))
+            ),
             evidence=(_block(repo, largest.path, 1, min(3, len(largest.lines))),),
             rubric=((str(count),), ("test", "tests", "suite"), *_identifier_groups(largest, 2)),
             follow_up="Which test function would fail first if the main module changed?",
@@ -812,16 +819,24 @@ def _numeric_probe(repo: RepoFacts, project: ResumeProject, core: CodeFile) -> P
     if data["commit_shape"]["commits"]:
         count = data["commit_shape"]["commits"]
         commit = repo.commits[0]
+        latest_path = _short_path(sorted(commit.files)[0]) if commit.files else _short_path(core.path)
         return Probe(
             key="numeric",
             area="understanding",
             level=2,
             project=project.name,
-            question="How many commits are on this branch, and what did the latest one change?",
-            reason="Numeric question from git log on main: the exact count is %d." % count,
+            question=(
+                "In %s, the branch records %d commits including the latest change touching %s. "
+                "Which change mattered most to the design, and how do you know?"
+            )
+            % (project.name, count, latest_path),
+            reason=(
+                "Reasoning question from git log on main: the exact commit count is %d; "
+                "the candidate explains which change mattered and why." % count
+            ),
             evidence=(commit_evidence(repo, commit.sha),),
             rubric=((str(count),), ("commit", "commits", "latest", "change"), *_identifier_groups(core, 2)),
-            follow_up="Which commit changed the most files, and why?",
+            follow_up="Which change was the hardest to get right, and why?",
             tags=("numeric",),
             metrics={"numeric": {"fact": "commits", "value": count}},
         )

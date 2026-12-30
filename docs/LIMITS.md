@@ -388,7 +388,8 @@ These eight layers are opt-in or additive and are documented in
   rows from one annotator, 8 probes and 6 styles. Its 1.5B transfer result is
   negative: gates and level calibrations at alpha 0.05 and 0.10 fall back to
   keyword scoring on every row, and the gate at alpha 0.20 has exact row
-  0.1042 against 0.417 for negation-aware keyword scoring. This benchmark is
+  0.1042 against 0.583 for negation-aware keyword scoring with the lexical
+  mechanism guard. This benchmark is
   small and not a human-interview sample. The 7B natural-answer collection was not run. A
   missing or malformed `INTERVIEW_CONFORMAL_LEVELS` file is treated as not
   configured (`load_level_calibration` returns `None`), so the reader runs
@@ -424,6 +425,14 @@ These eight layers are opt-in or additive and are documented in
 - Negation handling is lexical: a negation marker in the same clause cancels
   a rubric word. Sarcasm, long-range negation and a word repeated once
   positively and once negatively are approximated by clauses, not understood.
+- The lexical mechanism guard (`LEXICAL_MECHANISM_MIN = 1`) is also a heuristic:
+  a rubric word counts only in a clause that carries a function-word frame with
+  a predicate/mechanism signal, or in a short clause with a mechanism word that
+  is not itself a rubric label. Bare keyword lists earn nothing, but a fluent
+  wrong sentence that does contain a mechanism word can still earn credit, and
+  a very terse correct fragment without function words may be rejected. The
+  guard is declared in the report's heuristics; the validated model `stated`
+  path is unchanged.
 - Repository metrics are deterministic counts from the branch read, not
   quality judgements. A high test-to-source ratio says nothing about test
   quality. GitHub issue and pull-request metrics are unavailable offline and

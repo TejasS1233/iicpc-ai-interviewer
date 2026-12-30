@@ -49,6 +49,18 @@ from app.ingest.repository import (
 
 MAX_QUESTIONS = 10
 MAX_ITEM_ENTRIES = 4
+# AI-only mode may end early for low remaining-question value once this many
+# (or fewer) question slots remain and every remaining probe revisits an area
+# where the candidate already demonstrated the probe's level or higher.
+AI_ONLY_LOW_BUDGET = 2
+# At most this many repository identifiers are added to an interviewer-asked
+# question's rubric as grounding anchors.
+ADHOC_IDENTIFIER_LIMIT = 4
+ADHOC_EVIDENCE_LIMIT = 3
+BRIDGE_MAX_CHARS = 140
+QUESTION_MAX_CHARS = 320
+FOLLOW_UP_QUOTE_WORDS = 10
+CLOSING_TEXT = "Thanks - those answers give me what I need. I will wrap up here."
 
 
 def _flag(name: str) -> bool:
@@ -79,6 +91,7 @@ class Interviewer:
         self.builds: dict[str, dict] = {}
         self.build_facts: dict[str, build_mod.BuildFacts] = {}
         self.contexts: list[planner.ProjectContext] = []
+        self.facts_by_project: dict[str, RepoFacts] = {}
         self.repos: dict[str, RepoFacts] = {}
         self.verdicts: dict[str, list] = {}
         self.item_verdicts: dict[str, list] = {}
@@ -676,7 +689,9 @@ class Interviewer:
         Every planned skill area has a graded answer, job fit was touched when
         it is planned, and every project has at least one graded answer and a
         graded ownership answer when an ownership probe was planned for it.
-        Same conversation in copilot mode never stops the interviewer.
+        A vague or partial last answer in a key area with a follow-up still
+        available and question budget remaining never counts as enough. Same
+        conversation in copilot mode never stops the interviewer.
         """
         if self.mode != "ai_only" or not self.contexts or not self.turns:
             return False
@@ -697,26 +712,105 @@ class Interviewer:
             if any(probe.project == name and probe.area == "ownership" for probe in self.queue):
                 if not any(turn.project == name and turn.area == "ownership" for turn in graded):
                     return False
+        last = self.turns[-1]
+        if len(self.turns) < MAX_QUESTIONS:
+            weak_outcome = getattr(last, "outcome", "") in ("below", "partial", "unanswered")
+            key_area = getattr(last, "area", "") in (
+                "ownership",
+                "understanding",
+                "design_reasoning",
+            )
+            follow_possible = bool(getattr(last, "follow_up", None)) and not str(
+                getattr(last, "probe_key", "")
+            ).endswith("_follow2")
+            if weak_outcome and key_area and follow_possible:
+                return False
         return True
+
+    def _value_aware_stop(self) -> bool:
+        """True when low remaining budget only has probes for already-met areas."""
+        remaining_slots = MAX_QUESTIONS - len(self.turns)
+        if remaining_slots > AI_ONLY_LOW_BUDGET or remaining_slots < 0:
+            return False
+        remaining = [
+            probe
+            for probe in self._remaining_probes()
+            if (probe.project, probe.key) not in self.skipped_probes
+        ]
+        if not remaining:
+            return False
+        demonstrated: dict[str, int] = {}
+        for turn in self.turns:
+            if turn.level is not None:
+                demonstrated[turn.area] = max(demonstrated.get(turn.area, 0), turn.level)
+        return all(demonstrated.get(probe.area, 0) >= probe.level for probe in remaining)
+
+    def _ai_only_stop_reason(self) -> str | None:
+        """Deterministic AI-only stop reason, including value-aware wording."""
+        if self.mode != "ai_only" or not self._evidence_sufficient():
+            return None
+        if self._value_aware_stop():
+            remaining_slots = max(0, MAX_QUESTIONS - len(self.turns))
+            remaining = [
+                probe
+                for probe in self._remaining_probes()
+                if (probe.project, probe.key) not in self.skipped_probes
+            ]
+            return (
+                "AI-only stop: every planned skill area and every project have graded evidence, "
+                "and with %d question slot(s) left the %d remaining probe(s) only revisit areas "
+                "already at or above their level, so no further question adds value."
+                % (remaining_slots, len(remaining))
+            )
+        return (
+            "AI-only stop: every planned skill area and every project have graded evidence, "
+            "so no further question is needed."
+        )
+
+    def _bridge_text(self) -> str | None:
+        """A short unscored acknowledgement of the previous answer, or None."""
+        if not self.turns:
+            return None
+        outcome = getattr(self.turns[-1], "outcome", "")
+        if outcome == "met":
+            text = "Thanks - that gives me a clear picture."
+        elif outcome == "partial":
+            text = "Thanks - let us dig a little deeper into that."
+        elif outcome == "unanswered":
+            text = "No problem - let us move on to the next question."
+        elif outcome == "below":
+            text = "No problem - let us take a different angle on that."
+        else:
+            text = "Thanks - let us keep going."
+        return text[:BRIDGE_MAX_CHARS]
+
+    def _decorate_suggestion(self, reply: dict, terminal: bool = False) -> dict:
+        """Add the additive bridge acknowledgement and, at the end, closing."""
+        bridge = self._bridge_text()
+        if bridge:
+            reply["bridge"] = bridge
+        if terminal:
+            reply["closing"] = CLOSING_TEXT
+        return reply
 
     def suggest(self):
         selector = self.robust or self.active
         if selector is not None:
             if len(self.turns) >= MAX_QUESTIONS:
-                return {
-                    "question": None,
-                    "reason": "The plan is covered: every planned area for this candidate has been asked.",
-                }
+                return self._decorate_suggestion(
+                    {
+                        "question": None,
+                        "reason": "The plan is covered: every planned area for this candidate has been asked.",
+                    },
+                    terminal=True,
+                )
             probe = self._adaptive_probe()
             if probe is None:
-                if self.mode == "ai_only" and self._evidence_sufficient():
-                    return {
-                        "question": None,
-                        "reason": (
-                            "AI-only stop: every planned skill area and every project have graded "
-                            "evidence, so no further question is needed."
-                        ),
-                    }
+                stop_reason = self._ai_only_stop_reason()
+                if stop_reason is not None:
+                    return self._decorate_suggestion(
+                        {"question": None, "reason": stop_reason}, terminal=True
+                    )
                 probe = selector.choose()
             if probe is None:
                 if (
@@ -724,37 +818,133 @@ class Interviewer:
                     and self.robust.stopped
                     and self.robust.stop_reason not in ("", "no_probes")
                 ):
-                    return {
+                    return self._decorate_suggestion(
+                        {
+                            "question": None,
+                            "reason": "Stopped early by the cost-aware planner: %s."
+                            % self.robust.stop_reason,
+                        },
+                        terminal=True,
+                    )
+                return self._decorate_suggestion(
+                    {
                         "question": None,
-                        "reason": "Stopped early by the cost-aware planner: %s."
-                        % self.robust.stop_reason,
-                    }
-                return {
+                        "reason": "The plan is covered: every planned area for this candidate has been asked.",
+                    },
+                    terminal=True,
+                )
+            self.last_suggested = probe
+            return self._decorate_suggestion(probe.to_suggestion())
+        self._advance_skipped()
+        if len(self.turns) >= MAX_QUESTIONS:
+            return self._decorate_suggestion(
+                {
                     "question": None,
                     "reason": "The plan is covered: every planned area for this candidate has been asked.",
-                }
-            self.last_suggested = probe
-            return probe.to_suggestion()
-        self._advance_skipped()
-        if len(self.turns) >= MAX_QUESTIONS or self.index >= len(self.queue):
-            return {
-                "question": None,
-                "reason": "The plan is covered: every planned area for this candidate has been asked.",
-            }
+                },
+                terminal=True,
+            )
+        if self.index >= len(self.queue):
+            return self._decorate_suggestion(
+                {
+                    "question": None,
+                    "reason": "The plan is covered: every planned area for this candidate has been asked.",
+                },
+                terminal=True,
+            )
         probe = self._adaptive_probe()
         if probe is None:
-            if self.mode == "ai_only" and self._evidence_sufficient():
-                return {
-                    "question": None,
-                    "reason": (
-                        "AI-only stop: every planned skill area and every project have graded "
-                        "evidence, so no further question is needed."
-                    ),
-                }
+            stop_reason = self._ai_only_stop_reason()
+            if stop_reason is not None:
+                return self._decorate_suggestion(
+                    {"question": None, "reason": stop_reason}, terminal=True
+                )
             probe = self.queue[self.index]
             self.index += 1
         self.last_suggested = probe
-        return probe.to_suggestion()
+        return self._decorate_suggestion(probe.to_suggestion())
+
+    def _step_down_question(self, probe: probe_mod.Probe) -> str:
+        """A concrete simpler question for a candidate who said they do not know."""
+        project = probe.project or "this project"
+        for item in probe.evidence:
+            if item.get("type") == "code" and item.get("path"):
+                path = item["path"]
+                if probe.area == "ownership":
+                    return (
+                        "Let's start smaller: in %s, which part of %s did you write yourself?"
+                        % (path, project)
+                    )
+                if probe.area == "design_reasoning":
+                    return (
+                        "Let's start smaller: in %s, what is one choice you made, and what was "
+                        "the simpler option?" % path
+                    )
+                return (
+                    "Let's start smaller: what does %s in %s do at a high level?" % (path, project)
+                )
+            if item.get("type") == "commit":
+                return (
+                    "Let's start smaller: what did the latest change in %s alter, and why?" % project
+                )
+        if probe.area == "ownership":
+            return "Let's start smaller: what is one specific part of %s that you wrote yourself?" % project
+        if probe.area == "design_reasoning":
+            return (
+                "Let's start smaller: what is one choice you made in %s, and what was the simpler option?"
+                % project
+            )
+        if probe.area == "job_fit":
+            return "Let's start smaller: name one thing you built that is closest to this requirement."
+        return "Let's start smaller: what is one thing %s does?" % project
+
+    def clarify(self, kind: str) -> dict:
+        """Rephrase the open question or step down without recording a turn."""
+        normalized = str(kind or "").strip().lower()
+        if normalized not in ("rephrase", "dont_know"):
+            raise ValueError("kind must be rephrase or dont_know")
+        probe = self.pending or self.last_suggested
+        if probe is None or not getattr(probe, "question", ""):
+            raise ValueError("no open question")
+        if normalized == "rephrase":
+            focus = {
+                "ownership": "what you personally built and decided",
+                "understanding": "what the main pieces do and how they fit together",
+                "design_reasoning": "the choice you made and the alternative you rejected",
+                "job_fit": "one real example from your own work",
+            }.get(probe.area, "one concrete example from your own work")
+            project = probe.project or "this project"
+            text = (
+                "Sure - let me put that another way. Focus on %s in %s and answer in your own words."
+                % (focus, project)
+            )
+            return {"kind": "rephrase", "text": text, "question": probe.question}
+        root_key = str(probe.key or "question")
+        for suffix in ("_follow2", "_follow", "_step"):
+            if root_key.endswith(suffix):
+                root_key = root_key[: -len(suffix)]
+        new_key = root_key + "_step"
+        level = max(1, int(probe.level or 1) - 1)
+        question = self._step_down_question(probe)
+        simpler = probe_mod.Probe(
+            key=new_key,
+            area=probe.area,
+            level=level,
+            project=probe.project,
+            question=question,
+            reason=(
+                "Step-down question: the candidate said they did not know, so the same area "
+                "is asked one level lower at level %d." % level
+            ),
+            evidence=tuple(probe.evidence),
+            rubric=tuple(probe.rubric),
+            follow_up=probe.follow_up,
+            tags=tuple(probe.tags) + (() if "step_down" in probe.tags else ("step_down",)),
+            metrics=dict(probe.metrics),
+        )
+        self.pending = simpler
+        self.dynamic_probes[(simpler.project, simpler.key)] = simpler
+        return {"kind": "dont_know", "text": "No problem — let's start smaller.", "question": question}
 
     def _root_probe(self, project: str, key: str) -> probe_mod.Probe | None:
         """The planned probe behind a key, following any _follow suffix."""
@@ -847,30 +1037,214 @@ class Interviewer:
             return narrowed
         return root.rubric
 
-    def _step_down_fallback(self, root: probe_mod.Probe, last_turn, depth: int) -> str:
-        """Concrete fallback question when a model follow-up is unused or rejected."""
-        if "jd" in root.tags:
-            return last_turn.follow_up or root.follow_up or (
-                "Can you give one concrete example from your own work that shows that?"
+    @staticmethod
+    def _clamp_question(text: str) -> str:
+        cleaned = normalize_ws(text)
+        if len(cleaned) > QUESTION_MAX_CHARS:
+            cleaned = cleaned[: QUESTION_MAX_CHARS - 1].rstrip()
+            if cleaned and cleaned[-1] not in "?.!":
+                cleaned = cleaned.rstrip(",;:") + "?"
+        if cleaned and cleaned[-1] not in "?.!":
+            cleaned += "?"
+        return cleaned
+
+    def _step_down_references(self, root: probe_mod.Probe, last_turn) -> list[tuple[str, str]]:
+        """Real answer identifiers and code anchors for a deterministic follow-up."""
+        repo = getattr(self, "facts_by_project", {}).get(root.project)
+        index = repo.code_index() if repo is not None else None
+        refs: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+
+        def add(path: str, symbol: str = "") -> None:
+            clean_path = normalize_ws(path or "")
+            clean_symbol = normalize_ws(symbol or "")
+            if not clean_path and not clean_symbol:
+                return
+            key = (clean_path, clean_symbol)
+            if key not in seen:
+                seen.add(key)
+                refs.append(key)
+
+        def symbol_for(path: str, start: int | None = None) -> str:
+            if index is None:
+                return ""
+            symbols = [item for item in index.symbols if item.path == path and item.name]
+            if not symbols:
+                primary = index.primary_symbol(path)
+                return primary.name if primary is not None else ""
+            anchor = int(start or 1)
+            symbols.sort(key=lambda item: (abs(item.line - anchor), item.line, item.name))
+            return symbols[0].name
+
+        for name in getattr(last_turn, "specifics", ()) or ():
+            name = str(name or "")
+            if not name:
+                continue
+            path = ""
+            if index is not None:
+                found = index.identifiers.get(name.lower())
+                if found:
+                    path = found[0]
+            if path:
+                add(path, name)
+            else:
+                add("", name)
+        for item in root.evidence or ():
+            if item.get("type") == "code" and item.get("path"):
+                path = item["path"]
+                start = item.get("start_line")
+                add(path, symbol_for(path, start if isinstance(start, int) else None))
+        if repo is not None:
+            terms = set(content_terms(getattr(last_turn, "answer", "") or "")) | set(
+                content_terms(root.question or "")
             )
-        if depth:
-            for item in root.evidence:
-                if item.get("type") == "code" and item.get("path"):
-                    return (
-                        "In %s, which function or block in %s shows that?"
-                        % (root.project, item["path"])
+            for path, start, _end in repo.find_term_lines(terms, limit=2):
+                symbol = symbol_for(path, start)
+                add(path, symbol)
+            if not refs:
+                source = sorted(repo.source_files, key=lambda item: item.path)
+                if source:
+                    path = source[0].path
+                    add(path, symbol_for(path))
+        return refs
+
+    def _step_down_fallback(self, root: probe_mod.Probe, last_turn, depth: int) -> str:
+        """Concrete deterministic follow-up when a model follow-up is unused or rejected.
+
+        The question always quotes the candidate's own answer when there is one,
+        names real answer identifiers or code anchors when the repository supplies
+        them, and never repeats a question already asked in this conversation.
+        """
+        words = normalize_ws(getattr(last_turn, "answer", "") or "").split()
+        quote = " ".join(words[:FOLLOW_UP_QUOTE_WORDS])
+        quote_prefix = 'You said: "%s". ' % quote if quote else ""
+        project = root.project or "the project"
+        refs = self._step_down_references(root, last_turn)
+        candidates: list[str] = []
+
+        def add(text: str) -> None:
+            if text:
+                candidates.append(text)
+
+        if "jd" in root.tags:
+            if quote:
+                add(
+                    quote_prefix
+                    + "Can you give one concrete example from your own work that shows that?"
+                )
+            add(
+                getattr(last_turn, "follow_up", None)
+                or root.follow_up
+                or "Can you give one concrete example from your own work that shows that?"
+            )
+            add("What is one concrete example from your own work that shows that?")
+        elif depth:
+            for path, symbol in refs:
+                if path and symbol:
+                    add(
+                        quote_prefix
+                        + "In %s, what does %s do that shows that?" % (path, symbol)
                     )
-            return "Can you point to one file, function or commit in %s that shows that?" % root.project
-        if getattr(last_turn, "outcome", "") == "below" and root.level >= 3:
-            for item in root.evidence:
-                if item.get("type") == "code" and item.get("path"):
-                    return (
-                        "Start smaller: what does %s do before that decision matters?"
-                        % item["path"]
+                    add(
+                        quote_prefix
+                        + "In %s, how does %s connect to that?" % (path, symbol)
                     )
-        return last_turn.follow_up or root.follow_up or (
-            "Can you point to one file, function or commit in %s that shows that?" % root.project
+                elif path:
+                    add(
+                        quote_prefix
+                        + "In %s, which function or block shows that?" % path
+                    )
+                elif symbol:
+                    add(
+                        quote_prefix
+                        + "How does %s in %s show that?" % (symbol, project)
+                    )
+            if quote:
+                add(
+                    quote_prefix
+                    + "Which function or block in %s shows that?" % project
+                )
+            else:
+                add("Which function or block in %s shows that?" % project)
+        elif getattr(last_turn, "outcome", "") == "below" and root.level >= 3:
+            for path, symbol in refs:
+                if path and symbol:
+                    add(
+                        quote_prefix
+                        + "Start smaller: in %s, what does %s do before that decision matters?"
+                        % (path, symbol)
+                    )
+                elif path:
+                    add(
+                        quote_prefix
+                        + "Start smaller: in %s, what does the code do first?" % path
+                    )
+                elif symbol:
+                    add(
+                        quote_prefix
+                        + "Start smaller: what does %s in %s do first?" % (symbol, project)
+                    )
+            if quote:
+                add(
+                    quote_prefix
+                    + "Start smaller: what is one step you took first in %s?" % project
+                )
+            else:
+                add("Start smaller: what is one step you took first in %s?" % project)
+        else:
+            for path, symbol in refs:
+                if path and symbol:
+                    add(
+                        quote_prefix
+                        + "In %s, how does %s handle that?" % (path, symbol)
+                    )
+                    add(
+                        quote_prefix
+                        + "In %s, what does %s do step by step?" % (path, symbol)
+                    )
+                elif path:
+                    add(
+                        quote_prefix
+                        + "In %s, which function or block shows how that works?" % path
+                    )
+                elif symbol:
+                    add(
+                        quote_prefix
+                        + "How does %s in %s show that?" % (symbol, project)
+                    )
+            if quote:
+                add(
+                    quote_prefix
+                    + "What is one concrete detail from your own work that shows that?"
+                )
+            else:
+                add("What is one concrete detail from your own work that shows that?")
+        add(
+            getattr(last_turn, "follow_up", None)
+            or root.follow_up
+            or "Can you point to one concrete example in %s?" % project
         )
+
+        asked = {
+            normalize_ws(getattr(turn, "question", "") or "").lower()
+            for turn in self.turns
+            if getattr(turn, "question", None)
+        }
+        for candidate in candidates:
+            question = self._clamp_question(candidate)
+            if question and question.lower() not in asked:
+                return question
+        base = self._clamp_question(candidates[0] if candidates else "Can you give one concrete example?")
+        stem = base.rstrip("?.! ")
+        for suffix in (
+            " Can you be specific about one detail?",
+            " What is one concrete detail you remember?",
+            " Which single example best shows that?",
+        ):
+            question = self._clamp_question(stem + "." + suffix)
+            if question.lower() not in asked:
+                return question
+        return base
 
     def _adaptive_probe(self) -> probe_mod.Probe | None:
         """Ask a structured follow-up only when the unified planner allocates a turn."""
@@ -1026,6 +1400,78 @@ class Interviewer:
             )
         self.plan_adaptations.append(entry)
 
+    def _adhoc_grounding(self, project: str, question: str, parent) -> tuple[tuple[dict, ...], tuple[str, ...]]:
+        """Real repository evidence and identifier anchors for an interviewer question."""
+        repo = getattr(self, "facts_by_project", {}).get(project)
+        if repo is None:
+            return (tuple(parent.evidence) if parent is not None else (), ())
+        question_terms = set(content_terms(question))
+        wanted = {term for term in question_terms if len(term) >= 3}
+        for term in list(wanted):
+            for part in normalize_ws(term.replace("_", " ").replace("-", " ").replace("/", " ")).split():
+                if len(part) >= 3:
+                    wanted.add(part)
+        evidence: list[dict] = []
+        seen_blocks: set[tuple] = set()
+
+        def add_block(block: dict) -> None:
+            key = (block.get("type"), block.get("path"), block.get("start_line"), block.get("end_line"))
+            if key not in seen_blocks and len(evidence) < ADHOC_EVIDENCE_LIMIT:
+                seen_blocks.add(key)
+                evidence.append(block)
+
+        matched_paths: list[str] = []
+        if wanted:
+            for path, start, end in repo.find_term_lines(wanted, limit=2):
+                add_block(code_evidence(repo, path, start, end))
+                matched_paths.append(path)
+        index = repo.code_index()
+        cleaned = normalize_ws(
+            (question or "").replace("_", " ").replace("-", " ").replace("/", " ").replace(".", " ")
+        )
+        query_terms = set(tokens(cleaned))
+        scored: list[tuple[int, str, int, str, object]] = []
+        for symbol in index.symbols:
+            if not symbol.name:
+                continue
+            symbol_terms = set(tokens(symbol.name.replace("_", " ").replace("-", " ")))
+            path_terms = set(tokens(symbol.path.replace("_", " ").replace("-", " ").replace("/", " ")))
+            overlap = len(symbol_terms & query_terms) * 2 + len(path_terms & query_terms)
+            direct = any(term in symbol.name.lower() for term in wanted)
+            if (symbol_terms & query_terms) or direct:
+                scored.append((-overlap, symbol.path, symbol.line, symbol.name, symbol))
+        scored.sort(key=lambda row: row[:4])
+        symbol_names: list[str] = []
+        for row in scored[:2]:
+            symbol = row[4]
+            end_line = symbol.end_line if symbol.end_line >= symbol.line else symbol.line
+            add_block(code_evidence(repo, symbol.path, symbol.line, end_line))
+            matched_paths.append(symbol.path)
+            if symbol.name not in symbol_names:
+                symbol_names.append(symbol.name)
+        identifiers: list[str] = list(symbol_names)
+        file_scores: dict[str, int] = {}
+        for path in sorted(set(matched_paths)):
+            for name, count in sorted((index.file_identifiers.get(path) or {}).items()):
+                if name and len(name) >= 3:
+                    file_scores[name] = max(file_scores.get(name, 0), count)
+
+        def rank_identifier(item: tuple[str, int]) -> tuple[int, int, str]:
+            name, count = item
+            name_terms = set(tokens(name.replace("_", " ").replace("-", " ")))
+            return (-len(name_terms & query_terms), -count, name.lower())
+
+        for name, _count in sorted(file_scores.items(), key=rank_identifier):
+            if name not in identifiers:
+                identifiers.append(name)
+            if len(identifiers) >= ADHOC_IDENTIFIER_LIMIT:
+                break
+        anchors = tuple(identifiers[:ADHOC_IDENTIFIER_LIMIT])
+        if evidence:
+            return tuple(evidence), anchors
+        fallback = tuple(parent.evidence) if parent is not None else ()
+        return fallback, anchors
+
     def _adhoc_probe(self, question: str) -> probe_mod.Probe:
         """The interviewer asked their own question; grade it against its own terms.
 
@@ -1033,19 +1479,24 @@ class Interviewer:
         suggested last: an off-plan question must not be able to earn a level 4
         answer credit. The local model may read the question's area, level and
         key terms; its reply is validated against the question's own content
-        terms and discarded on any doubt. The previous artifact is kept as
-        provenance so the note stays checkable.
+        terms and discarded on any doubt, and its level is capped below 4.
+        Evidence and identifier anchors are drawn from repository files and
+        symbols that match the question's own terms, never invented.
         """
         parent = self.last_suggested
         area = parent.area if parent is not None else "understanding"
         project = parent.project if parent is not None else (self.contexts[0].project.name if self.contexts else "")
         lowered = normalize_ws(question).lower()
+        known_projects = [context.project.name for context in self.contexts]
+        for name in sorted(getattr(self, "facts_by_project", {})):
+            if name not in known_projects:
+                known_projects.append(name)
         mentioned = [
-            context.project.name
-            for context in self.contexts
-            if context.project.name
-            and _name_tokens(context.project.name)
-            and _name_tokens(context.project.name) <= set(tokens(lowered))
+            name
+            for name in known_projects
+            if name
+            and _name_tokens(name)
+            and _name_tokens(name) <= set(tokens(lowered))
         ]
         if len(mentioned) == 1:
             project = mentioned[0]
@@ -1055,14 +1506,22 @@ class Interviewer:
         result = llm.classify_question(
             question,
             terms=terms,
-            projects=[context.project.name for context in self.contexts],
+            projects=known_projects,
         )
         self._note_model("classify_question", result.status)
         if result.used:
             area = result.payload["area"]
-            level = result.payload["level"]
+            level = min(3, max(1, int(result.payload["level"])))
             terms = list(result.payload["concepts"])
             reason = "Question asked by the interviewer; the local model read its area, level and rubric terms from the question."
+        evidence, anchors = self._adhoc_grounding(project, question, parent)
+        rubric = tuple((term,) for term in terms)
+        existing = {str(group[0]).lower() for group in rubric if group}
+        extra = tuple(
+            (anchor,)
+            for anchor in anchors
+            if anchor.lower() not in existing
+        )
         return probe_mod.Probe(
             key="adhoc",
             area=area,
@@ -1070,8 +1529,8 @@ class Interviewer:
             project=project,
             question=question,
             reason=reason,
-            evidence=parent.evidence if parent is not None else (),
-            rubric=tuple((term,) for term in terms),
+            evidence=evidence,
+            rubric=rubric + extra,
             follow_up=None,
             tags=("adhoc",),
         )

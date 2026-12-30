@@ -244,14 +244,29 @@ def should_follow_up(
         if reserved > 0:
             return False
 
-    # When 3+ projects share the fixed budget, cap follow-ups at depth 1 so one
-    # project cannot monopolize the interview.
-    if len(project_names) >= 3 and depth >= 1:
-        return False
-
     # Require strict slack above reserved coverage slots before spending a turn
     # on a follow-up.
-    return remaining_slots > reserved
+    slack = remaining_slots - reserved
+    if slack <= 0:
+        return False
+
+    primary = project_names[0] if project_names else None
+    # When only one spare turn exists, reserve it for the lead project's
+    # follow-up instead of spending it on a secondary project.
+    if slack == 1 and primary and getattr(last_turn, "project", "") != primary:
+        return False
+
+    # When 3+ projects share the fixed budget, cap follow-ups at depth 1 so one
+    # project cannot monopolize the interview. The one exception is a weak
+    # answer on the lead project once every other project and job-fit area is
+    # already covered (reserved == 0) and the remaining budget still has slack.
+    if len(project_names) >= 3 and depth >= 1:
+        outcome = getattr(last_turn, "outcome", "")
+        weak = outcome in ("below", "partial")
+        if not (primary and getattr(last_turn, "project", "") == primary and weak and reserved == 0):
+            return False
+
+    return True
 
 
 def plan_for_brief(

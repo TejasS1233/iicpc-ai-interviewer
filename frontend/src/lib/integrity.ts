@@ -65,6 +65,35 @@ export function flagCounts(integrity: IntegrityDto | null | undefined): {
   return { flagged, notices, open: flags.length - reviewed, reviewed }
 }
 
+export type IntegritySeverityFilter = "all" | "flags" | "notices"
+
+export interface IntegrityFlagGroups {
+  readonly flags: readonly IntegrityFlagDto[]
+  readonly notices: readonly IntegrityFlagDto[]
+  readonly info: readonly IntegrityFlagDto[]
+}
+
+/** Split sorted flags into primary flags, notices and info hints. */
+export function groupFlags(flags: readonly IntegrityFlagDto[] | undefined): IntegrityFlagGroups {
+  const sorted = sortFlags(flags)
+  return {
+    flags: sorted.filter((flag) => flag.severity === "flag"),
+    notices: sorted.filter((flag) => flag.severity === "notice"),
+    info: sorted.filter((flag) => flag.severity !== "flag" && flag.severity !== "notice"),
+  }
+}
+
+/** Filter flags for the reviewer view; "notices" covers notice and info severity. */
+export function filterFlags(
+  flags: readonly IntegrityFlagDto[] | undefined,
+  filter: IntegritySeverityFilter,
+): IntegrityFlagDto[] {
+  const grouped = groupFlags(flags)
+  if (filter === "flags") return [...grouped.flags]
+  if (filter === "notices") return [...grouped.notices, ...grouped.info]
+  return [...grouped.flags, ...grouped.notices, ...grouped.info]
+}
+
 export function averageQuestionSeconds(questions: readonly IntegrityQuestionDto[] | undefined): number | null {
   return avgSeconds((questions ?? []).map((row) => row.duration_seconds))
 }

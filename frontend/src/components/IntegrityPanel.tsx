@@ -1,6 +1,7 @@
 import { CaretDownIcon, CaretRightIcon, TrashIcon } from "@phosphor-icons/react"
-import { useEffect, useState } from "react"
-import { formatClock, formatDuration, flagCounts, sortFlags, type IntegrityPanelProps } from "../lib/integrity"
+import { useEffect, useId, useState } from "react"
+import { filterFlags, flagCounts, formatClock, formatDuration, groupFlags, sortFlags } from "../lib/integrity"
+import type { IntegrityPanelProps, IntegritySeverityFilter } from "../lib/integrity"
 import type { IntegrityFlagDto, IntegrityQuestionDto, TurnDto } from "../types/api"
 
 function DraftReplay({ history }: { readonly history: readonly { readonly ms: number; readonly text: string }[] }) {
@@ -74,13 +75,21 @@ function FlagRow({
   readonly onReview: IntegrityPanelProps["onReview"]
 }) {
   const [note, setNote] = useState(flag.review?.note ?? "")
-  const status = flag.review?.status ?? "open"
   const [saving, setSaving] = useState(false)
+  const helperId = useId()
+  const status = flag.review?.status ?? "open"
+  const savedNote = flag.review?.note ?? ""
+  const statusLabel = status === "acknowledged" ? "Acknowledged" : status === "dismissed" ? "Dismissed" : "Open"
+  const currentStatus: "acknowledged" | "dismissed" = status === "dismissed" ? "dismissed" : "acknowledged"
+  const disabled = busy || saving
 
   const apply = async (next: "open" | "acknowledged" | "dismissed") => {
     setSaving(true)
-    await onReview(flag.id, { status: next, note })
-    setSaving(false)
+    try {
+      await onReview(flag.id, { status: next, note })
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -102,45 +111,66 @@ function FlagRow({
           Threshold: <span className="text-foreground/90">{typeof flag.threshold === "object" ? JSON.stringify(flag.threshold) : String(flag.threshold ?? "—")}</span>
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <input
-          type="text"
-          value={note}
-          maxLength={500}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Reviewer note (optional)"
-          aria-label={`Reviewer note for ${flag.title}`}
-          className="h-8 min-w-[180px] flex-1 rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
-        />
-        {(["acknowledged", "dismissed"] as const).map((next) => (
-          <button
-            key={next}
-            type="button"
-            disabled={busy || saving}
-            onClick={() => void apply(next)}
-            aria-pressed={status === next}
-            className={`h-8 rounded-md border px-2.5 text-[12px] font-medium transition-colors ${
-              status === next
-                ? "border-ev-violet/70 bg-ev-selected text-ev-lav"
-                : "border-border text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {next === "acknowledged" ? "Acknowledge" : "Dismiss"}
-          </button>
-        ))}
-        {status !== "open" && (
-          <button
-            type="button"
-            disabled={busy || saving}
-            onClick={() => void apply("open")}
-            className="h-8 rounded-md border border-border px-2.5 text-[12px] font-medium text-muted-foreground hover:text-foreground"
-          >
-            Reopen
-          </button>
-        )}
-        <span className="text-[11.5px] text-muted-foreground">
-          {status === "open" ? "Open" : status === "acknowledged" ? "Acknowledged" : "Dismissed"}
-        </span>
+      <div className="space-y-1.5 pt-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={note}
+            maxLength={500}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Reviewer note (optional)"
+            aria-label={`Reviewer note for ${flag.title}`}
+            aria-describedby={helperId}
+            disabled={saving}
+            className="h-8 min-w-[180px] flex-1 rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:opacity-60"
+          />
+          {(["acknowledged", "dismissed"] as const).map((next) => (
+            <button
+              key={next}
+              type="button"
+              disabled={disabled}
+              onClick={() => void apply(next)}
+              aria-pressed={status === next}
+              className={`h-8 rounded-md border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-60 ${
+                status === next
+                  ? "border-ev-violet/70 bg-ev-selected text-ev-lav"
+                  : "border-border text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {next === "acknowledged" ? "Acknowledge" : "Dismiss"}
+            </button>
+          ))}
+          {status !== "open" && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void apply(currentStatus)}
+              className="h-8 rounded-md border border-border px-2.5 text-[12px] font-medium text-foreground hover:text-ev-lav disabled:opacity-60"
+            >
+              Update note
+            </button>
+          )}
+          {status !== "open" && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void apply("open")}
+              className="h-8 rounded-md border border-border px-2.5 text-[12px] font-medium text-muted-foreground hover:text-foreground disabled:opacity-60"
+            >
+              Reopen
+            </button>
+          )}
+        </div>
+        <p id={helperId} className="text-[11.5px] leading-relaxed text-muted-foreground">
+          Acknowledge or Dismiss saves the note together with the status. Use Update note to change a saved note without reopening.
+        </p>
+        <p className="text-[11.5px] text-muted-foreground" aria-live="polite">
+          Status: <span className="font-medium text-foreground/90">{statusLabel}</span>
+          {savedNote && status !== "open" ? (
+            <> · Saved note: <span className="text-foreground/90">{savedNote}</span></>
+          ) : null}
+          {saving ? " · Saving…" : ""}
+        </p>
       </div>
     </div>
   )
@@ -170,7 +200,7 @@ function QuestionRow({
         <td className="py-2 pr-2 tabular-nums">{row.timed_out ? "yes" : "no"}</td>
         <td className="py-2">
           <button type="button" className="inline-flex items-center gap-1 text-[12px] text-ev-lav" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-            {open ? <CaretDownIcon /> : <CaretRightIcon />}
+            {open ? <CaretDownIcon aria-hidden="true" /> : <CaretRightIcon aria-hidden="true" />}
             Details
           </button>
         </td>
@@ -214,13 +244,26 @@ function QuestionRow({
   )
 }
 
+const FILTERS: readonly { readonly key: IntegritySeverityFilter; readonly label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "flags", label: "Flags" },
+  { key: "notices", label: "Notices" },
+]
+
 /**
  * The report's Interview integrity block: separate from the verdict and skill
  * levels. Flags are facts beside the verdict; they never change the score.
+ * The compact summary is always visible; the detailed reviewer view is on demand.
  */
 export function IntegrityPanel(props: IntegrityPanelProps) {
   const { integrity, turns, origin, practice, busyFlag, deleting, fileUrl, snapshotUrl, onReview, onDelete } = props
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [detailOpen, setDetailOpen] = useState(false)
+  const [filter, setFilter] = useState<IntegritySeverityFilter>("all")
+  const [noticesOpen, setNoticesOpen] = useState(false)
+  const detailId = useId()
+  const noticesId = useId()
+
   if (!integrity) {
     return (
       <section className="rounded-xl border border-border bg-card p-5 space-y-2">
@@ -234,10 +277,19 @@ export function IntegrityPanel(props: IntegrityPanelProps) {
   const summary = (integrity.summary ?? {}) as Record<string, unknown>
   const counts = flagCounts(integrity)
   const flags = sortFlags(integrity.flags)
+  const filteredGroups = groupFlags(filterFlags(flags, filter))
+  const secondary = [...filteredGroups.notices, ...filteredGroups.info]
   const questions = integrity.questions ?? []
   const timeline = integrity.timeline ?? []
   const notes = integrity.notes ?? []
   const settings = integrity.settings ?? {}
+  const compactStats: readonly (readonly [string, string | number])[] = [
+    ["Flags", counts.flagged],
+    ["Notices", counts.notices],
+    ["Questions", String(summary.total_questions ?? 0)],
+    ["Avg per question", formatClock(summary.average_question_seconds as number | null)],
+  ]
+
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -295,110 +347,204 @@ export function IntegrityPanel(props: IntegrityPanelProps) {
         </p>
       )}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        {[
-          ["Flags", counts.flagged],
-          ["Notices", counts.notices],
-          ["Questions", summary.total_questions ?? 0],
-          ["Avg per question", formatClock(summary.average_question_seconds as number | null)],
-          ["Total answer time", formatDuration(summary.total_answer_seconds as number | null)],
-          ["Total time", formatDuration(summary.total_seconds as number | null)],
-          ["Tab switches", summary.tab_switches ?? 0],
-          ["Time away", formatDuration(summary.time_away_seconds as number | null)],
-          ["Paste events", summary.paste_events ?? 0],
-          ["Pasted chars", summary.pasted_chars ?? 0],
-          ["Copy events", summary.copy_events ?? 0],
-          ["Timed out", Array.isArray(summary.timed_out_turns) ? summary.timed_out_turns.length : 0],
-          ["Paused", formatDuration(summary.paused_seconds as number | null)],
-          ["Added time", formatDuration(summary.extended_seconds as number | null)],
-          ["Breaks", summary.breaks_used ?? 0],
-          ["Fullscreen exits", summary.fullscreen_exits ?? 0],
-          ["Offline events", summary.offline_events ?? 0],
-          ["Device changes", summary.device_changes ? "yes" : "no"],
-        ].map(([label, value]) => (
-          <div key={String(label)} className="rounded-lg border border-border bg-card px-3 py-2">
-            <div className="text-[11.5px] text-muted-foreground">{String(label)}</div>
-            <div className="mt-0.5 text-[15px] font-medium text-foreground tabular-nums">{String(value)}</div>
-          </div>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Integrity summary">
+        {compactStats.map(([label, value]) => (
+          <span
+            key={label}
+            className="inline-flex items-baseline gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-[12px] text-muted-foreground"
+          >
+            {label}{" "}
+            <strong className="text-[14px] font-medium text-foreground tabular-nums">{String(value)}</strong>
+          </span>
         ))}
+        <button
+          type="button"
+          aria-expanded={detailOpen}
+          aria-controls={detailId}
+          onClick={() => setDetailOpen((value) => !value)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-[12px] font-medium text-foreground hover:text-ev-lav"
+        >
+          {detailOpen ? <CaretDownIcon aria-hidden="true" /> : <CaretRightIcon aria-hidden="true" />}
+          {detailOpen ? "Hide integrity details" : "Show integrity details"}
+        </button>
       </div>
 
-      <div className="rounded-xl border border-border bg-card p-4 text-[12px] text-muted-foreground">
-        Plan: {formatDuration(settings.question_limit_seconds)} per question limit ·{" "}
-        {formatDuration(settings.total_limit_seconds)} total · extra time {settings.extra_time_percent ?? 0}%
-        {settings.allow_pause ? " · pause allowed" : ""} · link valid {settings.link_ttl_hours ?? 24} h
-      </div>
-
-      <div className="space-y-2">
-        <h3 className="text-[14px] font-semibold text-foreground">Flags and notices</h3>
-        {flags.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">No integrity flag was triggered. Facts like tab switches and paste counts are still listed above.</p>
-        ) : (
-          <div className="space-y-2">
-            {flags.map((flag) => (
-              <FlagRow key={flag.id} flag={flag} busy={busyFlag === flag.id} onReview={onReview} />
+      {detailOpen && (
+        <div id={detailId} className="space-y-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+            {[
+              ["Flags", counts.flagged],
+              ["Notices", counts.notices],
+              ["Questions", summary.total_questions ?? 0],
+              ["Avg per question", formatClock(summary.average_question_seconds as number | null)],
+              ["Total answer time", formatDuration(summary.total_answer_seconds as number | null)],
+              ["Total time", formatDuration(summary.total_seconds as number | null)],
+              ["Tab switches", summary.tab_switches ?? 0],
+              ["Time away", formatDuration(summary.time_away_seconds as number | null)],
+              ["Paste events", summary.paste_events ?? 0],
+              ["Pasted chars", summary.pasted_chars ?? 0],
+              ["Copy events", summary.copy_events ?? 0],
+              ["Timed out", Array.isArray(summary.timed_out_turns) ? summary.timed_out_turns.length : 0],
+              ["Paused", formatDuration(summary.paused_seconds as number | null)],
+              ["Added time", formatDuration(summary.extended_seconds as number | null)],
+              ["Breaks", summary.breaks_used ?? 0],
+              ["Fullscreen exits", summary.fullscreen_exits ?? 0],
+              ["Offline events", summary.offline_events ?? 0],
+              ["Device changes", summary.device_changes ? "yes" : "no"],
+            ].map(([label, value]) => (
+              <div key={String(label)} className="rounded-lg border border-border bg-card px-3 py-2">
+                <div className="text-[11.5px] text-muted-foreground">{String(label)}</div>
+                <div className="mt-0.5 text-[15px] font-medium text-foreground tabular-nums">{String(value)}</div>
+              </div>
             ))}
           </div>
-        )}
-      </div>
 
-      {questions.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-[14px] font-semibold text-foreground">Per-question timing</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-[12.5px] text-foreground [&_th]:pb-2 [&_th]:pr-2 [&_th]:text-[11.5px] [&_th]:font-medium [&_th]:text-muted-foreground">
-              <thead>
-                <tr className="border-b border-border">
-                  <th>Turn</th>
-                  <th>Time</th>
-                  <th>Limit</th>
-                  <th>Words</th>
-                  <th>WPM</th>
-                  <th>Pastes</th>
-                  <th>Tab switches</th>
-                  <th>Timed out</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {questions.map((row) => (
-                  <QuestionRow
-                    key={row.turn}
-                    row={row}
-                    turn={turns.find((item) => item.number === row.turn)}
-                    snapshotUrl={snapshotUrl}
-                  />
-                ))}
-              </tbody>
-            </table>
+          <div className="rounded-xl border border-border bg-card p-4 text-[12px] text-muted-foreground">
+            Plan: {formatDuration(settings.question_limit_seconds)} per question limit ·{" "}
+            {formatDuration(settings.total_limit_seconds)} total · extra time {settings.extra_time_percent ?? 0}%
+            {settings.allow_pause ? " · pause allowed" : ""} · link valid {settings.link_ttl_hours ?? 24} h
           </div>
-        </div>
-      )}
 
-      {timeline.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-[14px] font-semibold text-foreground">Timeline</h3>
-          <div className="max-h-64 overflow-y-auto rounded-lg border border-border bg-card p-3">
-            <ul className="space-y-1 text-[12px] text-muted-foreground">
-              {timeline.map((row, index) => (
-                <li key={`${row.at}-${row.type}-${index}`} className="flex flex-wrap gap-2">
-                  <span className="font-mono tabular-nums">{row.at.slice(11, 19)}</span>
-                  <span className="text-foreground/90">{row.label}</span>
-                  {row.turn != null && <span>turn {row.turn}</span>}
-                  {row.detail && <span>{row.detail}</span>}
-                </li>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[14px] font-semibold text-foreground">Flags and notices</h3>
+              {flags.length > 0 && (
+                <div
+                  role="group"
+                  aria-label="Filter integrity signals"
+                  className="inline-flex rounded-md border border-border bg-card p-0.5"
+                >
+                  {FILTERS.map(({ key, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={filter === key}
+                      onClick={() => {
+                        setFilter(key)
+                        if (key === "notices") setNoticesOpen(true)
+                        if (key === "flags") setNoticesOpen(false)
+                      }}
+                      className={`rounded px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                        filter === key ? "bg-ev-selected text-ev-lav" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {flags.length === 0 ? (
+              <p className="text-[13px] text-muted-foreground">No integrity signals recorded.</p>
+            ) : (
+              <div className="space-y-3">
+                {filteredGroups.flags.length > 0 && (
+                  <div className="space-y-2" aria-label="Flag-severity signals">
+                    {filteredGroups.flags.map((flag) => (
+                      <FlagRow
+                        key={`${flag.id}:${flag.review?.status ?? "open"}:${flag.review?.note ?? ""}`}
+                        flag={flag}
+                        busy={busyFlag === flag.id}
+                        onReview={onReview}
+                      />
+                    ))}
+                  </div>
+                )}
+                {filter === "flags" && filteredGroups.flags.length === 0 && (
+                  <p className="text-[12.5px] text-muted-foreground">No flag-severity signals were recorded.</p>
+                )}
+                {secondary.length > 0 && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      aria-expanded={noticesOpen}
+                      aria-controls={noticesId}
+                      onClick={() => setNoticesOpen((value) => !value)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-[12.5px] font-medium text-foreground hover:text-ev-lav"
+                    >
+                      {noticesOpen ? <CaretDownIcon aria-hidden="true" /> : <CaretRightIcon aria-hidden="true" />}
+                      Notices ({secondary.length})
+                    </button>
+                    {noticesOpen && (
+                      <div id={noticesId} className="space-y-2 rounded-lg border border-border/70 bg-background/40 p-2">
+                        {secondary.map((flag) => (
+                          <FlagRow
+                            key={`${flag.id}:${flag.review?.status ?? "open"}:${flag.review?.note ?? ""}`}
+                            flag={flag}
+                            busy={busyFlag === flag.id}
+                            onReview={onReview}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {filter === "notices" && secondary.length === 0 && (
+                  <p className="text-[12.5px] text-muted-foreground">No notices were recorded.</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {questions.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-[14px] font-semibold text-foreground">Per-question timing</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-[12.5px] text-foreground [&_th]:pb-2 [&_th]:pr-2 [&_th]:text-[11.5px] [&_th]:font-medium [&_th]:text-muted-foreground">
+                  <thead>
+                    <tr className="border-b border-border">
+                      <th>Turn</th>
+                      <th>Time</th>
+                      <th>Limit</th>
+                      <th>Words</th>
+                      <th>WPM</th>
+                      <th>Pastes</th>
+                      <th>Tab switches</th>
+                      <th>Timed out</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {questions.map((row) => (
+                      <QuestionRow
+                        key={row.turn}
+                        row={row}
+                        turn={turns.find((item) => item.number === row.turn)}
+                        snapshotUrl={snapshotUrl}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {timeline.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-[14px] font-semibold text-foreground">Timeline</h3>
+              <div className="max-h-64 overflow-y-auto rounded-lg border border-border bg-card p-3">
+                <ul className="space-y-1 text-[12px] text-muted-foreground">
+                  {timeline.map((row, index) => (
+                    <li key={`${row.at}-${row.type}-${index}`} className="flex flex-wrap gap-2">
+                      <span className="font-mono tabular-nums">{row.at.slice(11, 19)}</span>
+                      <span className="text-foreground/90">{row.label}</span>
+                      {row.turn != null && <span>turn {row.turn}</span>}
+                      {row.detail && <span>{row.detail}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {notes.length > 0 && (
+            <ul className="list-disc space-y-1 pl-5 text-[12px] text-muted-foreground">
+              {notes.map((note, index) => (
+                <li key={index}>{note}</li>
               ))}
             </ul>
-          </div>
+          )}
         </div>
-      )}
-
-      {notes.length > 0 && (
-        <ul className="list-disc space-y-1 pl-5 text-[12px] text-muted-foreground">
-          {notes.map((note, index) => (
-            <li key={index}>{note}</li>
-          ))}
-        </ul>
       )}
     </section>
   )

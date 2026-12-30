@@ -32,6 +32,10 @@ THRESHOLDS = {
     "style_uppercase_delta": 0.25,
     "speech_overlap": 0.2,
     "second_device_window_seconds": 30,
+    # Notice-level hints are merged per kind across answers. One aggregated
+    # notice is emitted once the number of matching answers reaches this
+    # count; the raw per-answer values stay on the question rows.
+    "notice_min_occurrences": 1,
 }
 
 DEFAULT_SETTINGS = {
@@ -573,6 +577,8 @@ def evaluate(
     longest_away = 0.0
     away_rows: list[dict] = []
     first_switch_notice = None
+    first_blur_at = None
+    first_fullscreen_exit_at = None
     turn_windows = []
     for row in questions:
         asked = parse_iso(row.get("asked_at"))
@@ -613,8 +619,12 @@ def evaluate(
                 hidden_since = None
         elif kind == "blur":
             blur_events += 1
+            if first_blur_at is None:
+                first_blur_at = event.get("received_at")
         elif kind == "fullscreen_exit":
             fullscreen_exits += 1
+            if first_fullscreen_exit_at is None:
+                first_fullscreen_exit_at = event.get("received_at")
         elif kind == "offline":
             offline_events += 1
         elif kind == "online":
@@ -661,10 +671,10 @@ def evaluate(
 
     flags: list[dict] = []
 
-    def add_flag(kind, title, detail, threshold, observed, time=None, turn=None, severity="flag", evidence=None):
+    def add_flag(kind, title, detail, threshold, observed, time=None, turn=None, severity="flag", evidence=None, flag_id=None):
         flags.append(
             {
-                "id": "%s-%s" % (kind, turn if turn is not None else len(flags) + 1),
+                "id": flag_id or "%s-%s" % (kind, turn if turn is not None else len(flags) + 1),
                 "kind": kind,
                 "severity": severity,
                 "title": title,
@@ -686,6 +696,7 @@ def evaluate(
             len(second_device_events),
             time=second_device_events[0].get("received_at"),
             severity="flag",
+            evidence={"source": "events", "type": "second_device"},
         )
     if device_changes:
         add_flag(
@@ -696,6 +707,7 @@ def evaluate(
             len(fingerprints),
             time=first_switch_notice or (events[0].get("received_at") if events else None),
             severity="flag",
+            evidence={"source": "devices/events", "fingerprints": len(fingerprints)},
         )
     if tab_switches >= THRESHOLDS["tab_switches"] or longest_away >= THRESHOLDS["time_away_seconds"]:
         add_flag(
@@ -707,6 +719,7 @@ def evaluate(
             {"switches": tab_switches, "total_away_seconds": round(total_away, 1), "longest_away_seconds": round(longest_away, 1)},
             time=first_switch_notice,
             severity="flag",
+            evidence={"source": "events", "type": "visibility_hidden"},
         )
     if blur_events >= THRESHOLDS["blur_events"]:
         add_flag(
@@ -715,8 +728,9 @@ def evaluate(
             "%d window blur event(s). A notification or a second screen can also cause a blur." % blur_events,
             "blur events >= %d" % THRESHOLDS["blur_events"],
             blur_events,
-            time=None,
+            time=first_blur_at,
             severity="flag",
+            evidence={"source": "events", "type": "blur"},
         )
     if fullscreen_exits >= THRESHOLDS["fullscreen_exits"]:
         add_flag(
@@ -725,8 +739,18 @@ def evaluate(
             "%d fullscreen exit(s)." % fullscreen_exits,
             "fullscreen exits >= %d" % THRESHOLDS["fullscreen_exits"],
             fullscreen_exits,
+            time=first_fullscreen_exit_at,
             severity="flag",
+            evidence={"source": "events", "type": "fullscreen_exit"},
         )
+    # Notice-level hints are collected per kind and merged into one notice
+    # per kind below, so repeated hints across answers cannot bury real flags.
+    style_hits: list[dict] = []
+    idle_hits: list[dict] = []
+    timeout_hits: list[dict] = []
+    empty_hits: list[dict] = []
+    speech_hits: list[dict] = []
+
     for row in questions:
         number = row["turn"]
         stamp = row.get("submitted_at")
@@ -739,6 +763,7 @@ def evaluate(
                 row["max_paste_chars"],
                 time=stamp,
                 turn=number,
+                evidence={"source": "turn.paste", "turn": number},
             )
         if (
             row.get("word_count", 0) >= THRESHOLDS["fast_answer_words"]
@@ -754,6 +779,7 @@ def evaluate(
                 {"words": row["word_count"], "seconds": row["duration_seconds"]},
                 time=stamp,
                 turn=number,
+                evidence={"source": "turn.word_count/duration_seconds", "turn": number},
             )
         if row.get("large_delete_rewrite"):
             add_flag(
@@ -769,66 +795,26 @@ def evaluate(
                 "detected",
                 time=stamp,
                 turn=number,
+                evidence={"source": "turn.draft_history", "turn": number},
             )
         shift = row.get("style_shift")
         if isinstance(shift, dict) and shift.get("shifted"):
-            add_flag(
-                "style_shift",
-                "Typed and pasted text differ in style (%d)" % number,
-                "Soft hint only. Pasting a different text can change word length or capital letters.",
-                "average word length delta >= %.1f or uppercase ratio delta >= %.2f"
-                % (THRESHOLDS["style_word_length_delta"], THRESHOLDS["style_uppercase_delta"]),
-                {"word_length_delta": shift.get("word_length_delta"), "uppercase_delta": shift.get("uppercase_delta")},
-                time=stamp,
-                turn=number,
-                severity="notice",
-                evidence=shift,
+            style_hits.append(
+                {
+                    "turn": number,
+                    "time": stamp,
+                    "word_length_delta": shift.get("word_length_delta"),
+                    "uppercase_delta": shift.get("uppercase_delta"),
+                }
             )
         if isinstance(row.get("idle_seconds"), (int, float)) and row["idle_seconds"] >= THRESHOLDS["idle_seconds"]:
-            add_flag(
-                "long_idle",
-                "Long idle time in answer %d" % number,
-                "%.0f s with no key press or mouse move." % row["idle_seconds"],
-                "idle >= %d s" % THRESHOLDS["idle_seconds"],
-                row["idle_seconds"],
-                time=stamp,
-                turn=number,
-                severity="notice",
-            )
+            idle_hits.append({"turn": number, "time": stamp, "seconds": row["idle_seconds"]})
         if row.get("timed_out"):
-            add_flag(
-                "timed_out",
-                "Question %d timed out" % number,
-                "No answer was submitted before the question limit.",
-                "question limit reached",
-                row.get("limit_seconds"),
-                time=stamp,
-                turn=number,
-                severity="notice",
-            )
+            timeout_hits.append({"turn": number, "time": stamp, "limit_seconds": row.get("limit_seconds")})
         if row.get("empty_answer") and not row.get("timed_out"):
-            add_flag(
-                "empty_answer",
-                "Empty answer on question %d" % number,
-                "The viewee submitted an empty answer.",
-                "answer with no text",
-                0,
-                time=stamp,
-                turn=number,
-                severity="info",
-            )
+            empty_hits.append({"turn": number, "time": stamp})
         if isinstance(row.get("speech_overlap"), (int, float)) and row["speech_overlap"] < THRESHOLDS["speech_overlap"]:
-            add_flag(
-                "speech_mismatch",
-                "Spoken text and typed answer differ (%d)" % number,
-                "Only %d%% of the spoken words appear in the typed answer."
-                % int(row["speech_overlap"] * 100),
-                "spoken word overlap < %.2f" % THRESHOLDS["speech_overlap"],
-                row["speech_overlap"],
-                time=stamp,
-                turn=number,
-                severity="notice",
-            )
+            speech_hits.append({"turn": number, "time": stamp, "overlap": row["speech_overlap"]})
         if isinstance(row.get("snapshot_faces"), int) and row["snapshot_faces"] != 1:
             add_flag(
                 "face_count",
@@ -838,7 +824,106 @@ def evaluate(
                 row["snapshot_faces"],
                 time=stamp,
                 turn=number,
+                evidence={"source": "turn.snapshot_faces", "turn": number},
             )
+
+    min_notice_hits = THRESHOLDS["notice_min_occurrences"]
+
+    def _hits_claim(hits: list[dict]) -> str:
+        turns = [hit["turn"] for hit in hits]
+        return "answer %d" % turns[0] if len(turns) == 1 else "%d answers" % len(turns)
+
+    if len(style_hits) >= min_notice_hits:
+        turns = [hit["turn"] for hit in style_hits]
+        max_word_delta = max(float(hit.get("word_length_delta") or 0) for hit in style_hits)
+        max_upper_delta = max(float(hit.get("uppercase_delta") or 0) for hit in style_hits)
+        add_flag(
+            "style_shift",
+            "Typed and pasted text differ in style (%s)" % ("question %d" % turns[0] if len(turns) == 1 else "%d questions" % len(turns)),
+            "Soft hint only. Pasting a different text can change word length or capital letters. "
+            "%d answer(s) showed a shift." % len(style_hits),
+            "average word length delta >= %.1f or uppercase ratio delta >= %.2f; at least %d answer(s)"
+            % (
+                THRESHOLDS["style_word_length_delta"],
+                THRESHOLDS["style_uppercase_delta"],
+                min_notice_hits,
+            ),
+            {
+                "count": len(style_hits),
+                "turns": turns,
+                "max_word_length_delta": max_word_delta,
+                "max_uppercase_delta": max_upper_delta,
+            },
+            time=style_hits[0].get("time"),
+            turn=turns[0] if len(turns) == 1 else None,
+            severity="notice",
+            evidence={"source": "turn.style_shift", "occurrences": style_hits},
+            flag_id="style_shift",
+        )
+    if len(idle_hits) >= min_notice_hits:
+        turns = [hit["turn"] for hit in idle_hits]
+        worst_idle = max(hit["seconds"] for hit in idle_hits)
+        add_flag(
+            "long_idle",
+            "Long idle time in %s" % _hits_claim(idle_hits),
+            "%d answer(s) with long idle time; longest %.0f s with no key press or mouse move."
+            % (len(idle_hits), worst_idle),
+            "per answer idle >= %d s; at least %d answer(s)" % (THRESHOLDS["idle_seconds"], min_notice_hits),
+            {"count": len(idle_hits), "max_seconds": worst_idle, "turns": turns, "seconds": [hit["seconds"] for hit in idle_hits]},
+            time=idle_hits[0].get("time"),
+            turn=turns[0] if len(turns) == 1 else None,
+            severity="notice",
+            evidence={"source": "turn.idle_seconds", "occurrences": idle_hits},
+            flag_id="long_idle",
+        )
+    if len(timeout_hits) >= min_notice_hits:
+        turns = [hit["turn"] for hit in timeout_hits]
+        add_flag(
+            "timed_out",
+            "Question %d timed out" % turns[0] if len(turns) == 1 else "%d questions timed out" % len(turns),
+            "No answer was submitted before the question limit. %d question(s) timed out." % len(timeout_hits),
+            "question limit reached; at least %d question(s)" % min_notice_hits,
+            {
+                "count": len(timeout_hits),
+                "turns": turns,
+                "limits_seconds": [hit.get("limit_seconds") for hit in timeout_hits],
+            },
+            time=timeout_hits[0].get("time"),
+            turn=turns[0] if len(turns) == 1 else None,
+            severity="notice",
+            evidence={"source": "turn.timed_out", "occurrences": timeout_hits},
+            flag_id="timed_out",
+        )
+    if len(empty_hits) >= min_notice_hits:
+        turns = [hit["turn"] for hit in empty_hits]
+        add_flag(
+            "empty_answer",
+            "Empty answer on question %d" % turns[0] if len(turns) == 1 else "Empty answers on %d questions" % len(turns),
+            "The viewee submitted an empty answer. %d answer(s) were empty." % len(empty_hits),
+            "answer with no text; at least %d answer(s)" % min_notice_hits,
+            {"count": len(empty_hits), "turns": turns},
+            time=empty_hits[0].get("time"),
+            turn=turns[0] if len(turns) == 1 else None,
+            severity="info",
+            evidence={"source": "turn.empty_answer", "occurrences": empty_hits},
+            flag_id="empty_answer",
+        )
+    if len(speech_hits) >= min_notice_hits:
+        turns = [hit["turn"] for hit in speech_hits]
+        min_overlap = min(hit["overlap"] for hit in speech_hits)
+        add_flag(
+            "speech_mismatch",
+            "Spoken text and typed answer differ (%s)" % ("question %d" % turns[0] if len(turns) == 1 else "%d questions" % len(turns)),
+            "Only %d%% of the spoken words appear in the typed answer on the lowest match; "
+            "%d answer(s) were below the overlap threshold." % (int(min_overlap * 100), len(speech_hits)),
+            "spoken word overlap < %.2f; at least %d answer(s)" % (THRESHOLDS["speech_overlap"], min_notice_hits),
+            {"count": len(speech_hits), "turns": turns, "min_overlap": min_overlap, "overlaps": [hit["overlap"] for hit in speech_hits]},
+            time=speech_hits[0].get("time"),
+            turn=turns[0] if len(turns) == 1 else None,
+            severity="notice",
+            evidence={"source": "turn.speech_overlap", "occurrences": speech_hits},
+            flag_id="speech_mismatch",
+        )
 
     flagged = sum(1 for flag in flags if flag["severity"] == "flag")
     notices = sum(1 for flag in flags if flag["severity"] == "notice")

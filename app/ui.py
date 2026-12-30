@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import copy
 import datetime as dt
 import io
 import json
@@ -61,6 +62,9 @@ MAX_COMMIT_CHARS = 12000
 MAX_SNAPSHOT_BYTES = 60 * 1024 * 1024
 SNAPSHOT_SKIP = ("node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build", ".next")
 DEFAULT_PORT = 8770
+# A question is only settled as timed out on the server once it is this many
+# seconds past its limit, so an explicit submit at the deadline can still win.
+TIMEOUT_SETTLE_GRACE_SECONDS = 2.0
 
 STATIC_FILES = {
     "index.html": "text/html; charset=utf-8",
@@ -681,11 +685,11 @@ class UiApp:
         last = events[-1]
         return int(last.get("seq") or len(events)) + 1 if isinstance(last, dict) else len(events) + 1
 
-    def _append_event(self, session: dict, kind: str, **fields) -> dict:
+    def _append_event(self, session: dict, event_type: str, **fields) -> dict:
         events = session.setdefault("events", [])
         event = {
             "seq": self._next_event_seq(session),
-            "type": kind,
+            "type": event_type,
             "received_at": _now_iso(),
         }
         for key, value in fields.items():
@@ -701,20 +705,145 @@ class UiApp:
             return True
         return any(isinstance(e, dict) and e.get("type") == "consent" for e in session.get("events") or [])
 
-    def _session_integrity(self, session: dict) -> dict:
-        timer = dict(self._session_timer(session))
-        timer["paused_seconds"] = integrity_mod.timer_state(session, time.time()).get("paused_seconds")
-        return integrity_mod.evaluate(
-            session.get("turns") or [],
-            session.get("events") or [],
-            self._session_settings(session),
-            timer,
-            session.get("created"),
+    def _integrity_now(self, session: dict, wall_now: float) -> float:
+        """The clock `integrity_mod.evaluate` uses: finish time once finished, else now."""
+        finished = session.get("finished")
+        if finished:
+            finished_ts = integrity_mod.parse_iso(finished)
+            if finished_ts is not None:
+                return finished_ts
+        return wall_now
+
+    @staticmethod
+    def _integrity_time_dependent(session: dict) -> bool:
+        """True when evaluate's output depends on the clock beyond the live overlay.
+
+        An open (unclosed) `visibility_hidden` event keeps growing its time-away
+        totals with the clock, and a turn without `submitted_at` would fall back
+        to now as its window end. Those sessions skip the cache.
+        """
+        hidden_open = False
+        for event in session.get("events") or []:
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "visibility_hidden":
+                hidden_open = True
+            elif kind in ("visibility_visible", "blur") and hidden_open:
+                hidden_open = False
+        if hidden_open:
+            return True
+        for turn in session.get("turns") or []:
+            if isinstance(turn, dict) and not turn.get("submitted_at"):
+                return True
+        return False
+
+    def _integrity_fingerprint(self, session: dict) -> tuple:
+        turns = session.get("turns") or []
+        events = session.get("events") or []
+        timer = self._session_timer(session)
+        last_turn = turns[-1] if turns and isinstance(turns[-1], dict) else None
+        last_event = events[-1] if events and isinstance(events[-1], dict) else None
+        pauses = []
+        for item in timer.get("pauses") or []:
+            if isinstance(item, dict):
+                pauses.append((item.get("start"), item.get("end"), item.get("kind")))
+            else:
+                pauses.append(item)
+        devices = session.get("devices") or {}
+        device_rows = []
+        if isinstance(devices, dict):
+            for device_id in sorted(devices, key=str):
+                row = devices.get(device_id)
+                if isinstance(row, dict):
+                    device_rows.append(
+                        (
+                            device_id,
+                            row.get("role"),
+                            row.get("first_seen"),
+                            row.get("last_seen"),
+                            row.get("user_agent"),
+                            row.get("platform"),
+                            row.get("screen"),
+                        )
+                    )
+                else:
+                    device_rows.append((device_id, row))
+        settings = self._session_settings(session)
+        try:
+            settings_key = json.dumps(settings, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            settings_key = repr(settings)
+        return (
+            len(turns),
+            last_turn.get("number") if last_turn else None,
+            last_turn.get("submitted_at") if last_turn else None,
+            last_turn.get("waiting_seconds") if last_turn else None,
+            len(events),
+            last_event.get("seq") if last_event else None,
+            last_event.get("type") if last_event else None,
+            tuple(pauses),
+            int(timer.get("extended_seconds") or 0),
+            int(timer.get("question_extension_seconds") or 0),
+            int(timer.get("breaks_used") or 0),
+            session.get("status"),
             session.get("finished"),
-            session.get("devices") or {},
-            mode=session.get("mode") or "",
-            practice=bool(session.get("practice")),
+            bool(session.get("consent")),
+            settings_key,
+            session.get("mode") or "",
+            bool(session.get("practice")),
+            tuple(device_rows),
         )
+
+    def _session_integrity(self, session: dict) -> dict:
+        wall_now = time.time()
+        now_ts = self._integrity_now(session, wall_now)
+        fingerprint = self._integrity_fingerprint(session)
+        cacheable = not self._integrity_time_dependent(session)
+        cache = session.get("_integrity_cache")
+        if cacheable and isinstance(cache, dict) and cache.get("fingerprint") == fingerprint:
+            integrity = copy.deepcopy(cache.get("value") or {})
+        else:
+            timer = dict(self._session_timer(session))
+            timer["paused_seconds"] = integrity_mod.timer_state(session, wall_now).get("paused_seconds")
+            integrity = integrity_mod.evaluate(
+                session.get("turns") or [],
+                session.get("events") or [],
+                self._session_settings(session),
+                timer,
+                session.get("created"),
+                session.get("finished"),
+                session.get("devices") or {},
+                mode=session.get("mode") or "",
+                practice=bool(session.get("practice")),
+            )
+            if cacheable:
+                session["_integrity_cache"] = {
+                    "fingerprint": fingerprint,
+                    "value": copy.deepcopy(integrity),
+                }
+            else:
+                session.pop("_integrity_cache", None)
+        # Overlay the fields `evaluate` derives from the ticking clock so a
+        # cached entry still reports live elapsed/paused time and timestamp.
+        paused_seconds = integrity_mod.timer_state(session, wall_now).get("paused_seconds")
+        signals = integrity.get("signals")
+        summary = integrity.get("summary")
+        if isinstance(signals, dict):
+            if "paused_seconds" in signals and isinstance(paused_seconds, (int, float)):
+                signals["paused_seconds"] = round(paused_seconds, 1)
+            live_paused = signals.get("paused_seconds")
+        else:
+            live_paused = paused_seconds
+        if isinstance(summary, dict):
+            pauses = self._session_timer(session).get("pauses") or []
+            elapsed_total = integrity_mod.effective_seconds(session.get("created"), now_ts, pauses)
+            summary["total_seconds"] = round(max(0.0, elapsed_total), 1)
+            if "paused_seconds" in summary and isinstance(live_paused, (int, float)):
+                summary["paused_seconds"] = live_paused
+        if "generated_at" in integrity:
+            integrity["generated_at"] = integrity_mod.iso_from(now_ts)
+        return integrity
 
     def _session_view(self, session: dict, include_brief: bool = True) -> dict:
         default_role = "interviewer" if session["mode"] == "copilot" else "viewee"
@@ -751,7 +880,10 @@ class UiApp:
         return view
 
     def session_detail(self, sid: str) -> dict:
-        return self._session_view(self._session(sid))
+        session = self._session(sid)
+        with session["lock"]:
+            self._settle_timeouts_locked(session)
+            return self._session_view(session)
 
     def check_token(self, sid: str, token: str | None) -> None:
         """A session link must carry a valid signed token. Raises 401 otherwise."""
@@ -818,6 +950,7 @@ class UiApp:
             self._cancel_prefetch(session)
             if session["status"] == "finished":
                 raise UiError("this interview is finished; start a new one or open its report")
+            self._settle_timeouts_locked(session)
             if len(session["turns"]) >= copilot.MAX_QUESTIONS:
                 return {
                     "question": None,
@@ -875,6 +1008,7 @@ class UiApp:
             self._cancel_prefetch(session)
             if session["status"] == "finished":
                 raise UiError("this interview is finished")
+            self._settle_timeouts_locked(session)
             interviewer = self._ensure_interviewer(session)
             started = time.time()
             interviewer.asked(question)
@@ -986,16 +1120,220 @@ class UiApp:
         session.setdefault("snapshots", []).append({"turn": turn_number, "name": name})
         return name, stt_mod.count_faces(target)
 
+    def _build_turn(
+        self,
+        session: dict,
+        *,
+        number: int,
+        question: str,
+        answer: str,
+        result: dict,
+        elapsed: float,
+        area: str,
+        level,
+        project: str,
+        asked_at: str,
+        now: str,
+        now_ts: float,
+        payload: dict,
+        timed_out: bool,
+    ) -> dict:
+        """Build one turn dict; shared by explicit `record` and server timeouts."""
+        timers = self._session_timer(session)
+        pauses = timers.get("pauses") or []
+        duration = round(integrity_mod.effective_seconds(asked_at, now_ts, pauses), 1)
+        words = integrity_mod.word_count(answer)
+        typing_seconds = self._clamp_number(payload.get("typing_seconds"), 0.0, 86400.0)
+        wpm = round(words / (typing_seconds / 60.0), 1) if typing_seconds and typing_seconds >= 1 else None
+        pasted_samples = [self._clean_text(item, 500) for item in (payload.get("pasted_samples") or [])[:10] if isinstance(item, str)]
+        draft_history = self._clean_draft_history(payload.get("draft_history"))
+        speech_text = self._clean_text(payload.get("speech_text"), 5000).strip()
+        snapshot_name, snapshot_faces = self._save_snapshot(session, number, payload.get("snapshot_base64"))
+        turn = {
+            "number": number,
+            "question": question,
+            "answer": answer,
+            "assessment": result.get("assessment", ""),
+            "follow_up": result.get("follow_up"),
+            "evidence": result.get("evidence") or [],
+            "seconds": elapsed,
+            "area": area,
+            "level": level,
+            "project": project,
+            "asked_at": asked_at,
+            "submitted_at": now,
+            "duration_seconds": duration,
+            "question_limit_seconds": session.get("question_limit_seconds"),
+            "timed_out": timed_out,
+            "word_count": words,
+            "char_count": len(answer),
+            "empty_answer": not answer.strip(),
+            "wpm": wpm,
+            "typing_seconds": None if typing_seconds is None else round(typing_seconds, 1),
+            "first_keystroke_seconds": self._clamp_number(payload.get("first_keystroke_seconds"), 0.0, 86400.0),
+            "idle_seconds": self._clamp_number(payload.get("idle_seconds"), 0.0, 86400.0),
+            "max_idle_seconds": self._clamp_number(payload.get("max_idle_seconds"), 0.0, 86400.0),
+            "paste_count": self._clamp_int(payload.get("paste_count"), 0, 1000),
+            "pasted_chars": self._clamp_int(payload.get("pasted_chars"), 0, 1000000),
+            "max_paste_chars": self._clamp_int(payload.get("max_paste_chars"), 0, 1000000),
+            "copy_count": self._clamp_int(payload.get("copy_count"), 0, 1000),
+            "edit_count": self._clamp_int(payload.get("edit_count"), 0, 1000000),
+            "delete_count": self._clamp_int(payload.get("delete_count"), 0, 1000000),
+            "clear_count": self._clamp_int(payload.get("clear_count"), 0, 1000),
+            "pasted_samples": pasted_samples,
+            "large_delete_rewrite": integrity_mod.detect_large_delete_rewrite(draft_history),
+            "style_shift": integrity_mod.style_shift(pasted_samples, answer),
+            "snapshot": snapshot_name,
+            "snapshot_faces": snapshot_faces,
+            "speech_text": speech_text or None,
+            "speech_overlap": integrity_mod.speech_overlap(speech_text, answer) if speech_text else None,
+            "audio": self._clean_audio(payload.get("audio")),
+        }
+        if draft_history and len(answer) <= 4000:
+            turn["draft_history"] = draft_history
+        if result.get("reader"):
+            turn["reader"] = result["reader"]
+        return turn
+
+    def _commit_turn_locked(
+        self,
+        session: dict,
+        *,
+        turn: dict,
+        answer: str,
+        result: dict,
+        elapsed: float,
+        area: str,
+        level,
+        project: str,
+        timed_out: bool,
+        timeout_source: str | None = None,
+    ) -> dict:
+        """Append a built turn, close the open question, emit events and persist."""
+        number = turn["number"]
+        session["turns"].append(turn)
+        session["calls"].append(
+            {
+                "method": "record",
+                "params": {"candidate_answer": answer},
+                "result": result,
+                "seconds": elapsed,
+                "area": area,
+                "level": level,
+                "project": project,
+            }
+        )
+        session["current_question"] = ""
+        session["suggestion"] = None
+        session["question_asked_at"] = None
+        session["question_limit_seconds"] = None
+        session["question_meta"] = None
+        self._append_event(
+            session,
+            "answer_submitted",
+            turn=number,
+            detail="%d words in %.0f s" % (turn["word_count"], turn["duration_seconds"]),
+        )
+        if timed_out:
+            if timeout_source:
+                self._append_event(session, "timed_out", turn=number, source=timeout_source)
+            else:
+                self._append_event(session, "timed_out", turn=number)
+        self._persist_session(session)
+        return turn
+
+    def _record_timeout_locked(self, session: dict, *, question: str, asked_at: str, now_ts: float) -> dict:
+        """Record the empty timed-out turn for the open question (caller holds lock)."""
+        interviewer = self._ensure_interviewer(session)
+        probe = interviewer.pending or interviewer.last_suggested
+        area = getattr(probe, "area", "") if probe is not None else ""
+        level = getattr(probe, "level", None) if probe is not None else None
+        project = getattr(probe, "project", "") if probe is not None else ""
+        started = time.time()
+        result = interviewer.record("")
+        elapsed = round(time.time() - started, 3)
+        number = len(session["turns"]) + 1
+        now = integrity_mod.iso_from(now_ts)
+        turn = self._build_turn(
+            session,
+            number=number,
+            question=question,
+            answer="",
+            result=result,
+            elapsed=elapsed,
+            area=area,
+            level=level,
+            project=project,
+            asked_at=asked_at,
+            now=now,
+            now_ts=now_ts,
+            payload={},
+            timed_out=True,
+        )
+        return self._commit_turn_locked(
+            session,
+            turn=turn,
+            answer="",
+            result=result,
+            elapsed=elapsed,
+            area=area,
+            level=level,
+            project=project,
+            timed_out=True,
+            timeout_source="server",
+        )
+
+    def _settle_timeouts_locked(self, session: dict, now_ts: float | None = None) -> dict | None:
+        """Server-side question timeout settlement, independent of the browser.
+
+        Caller holds session["lock"]. A question still inside its limit plus
+        grace, or paused/on a break, is left alone. Never called from `record`:
+        an explicit submit inside the grace window must win.
+        """
+        if session.get("status") != "active":
+            return None
+        question = session.get("current_question")
+        asked_at = session.get("question_asked_at")
+        limit = session.get("question_limit_seconds")
+        if not question or not asked_at:
+            return None
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            return None
+        now = time.time() if now_ts is None else float(now_ts)
+        pauses = self._session_timer(session).get("pauses") or []
+        if integrity_mod.is_paused_now(pauses, now):
+            return None
+        state = integrity_mod.timer_state(session, now)
+        remaining = state.get("question_remaining_seconds")
+        if remaining is None:
+            return None
+        expired = remaining <= -TIMEOUT_SETTLE_GRACE_SECONDS
+        if not expired and remaining <= 0:
+            elapsed = state.get("question_elapsed_seconds")
+            effective_limit = state.get("question_limit_seconds")
+            if isinstance(elapsed, (int, float)) and isinstance(effective_limit, (int, float)):
+                expired = (elapsed - effective_limit) >= TIMEOUT_SETTLE_GRACE_SECONDS
+        if not expired:
+            return None
+        return self._record_timeout_locked(session, question=question, asked_at=asked_at, now_ts=now)
+
     def record(self, sid: str, payload: dict) -> dict:
         session = self._session(sid)
         answer = payload.get("answer")
         if answer is None:
             answer = ""
         answer = str(answer)
+        timed_out = bool(payload.get("timed_out"))
         with session["lock"]:
             self._cancel_prefetch(session)
             if session["status"] == "finished":
                 raise UiError("this interview is finished")
+            if not session.get("current_question") and timed_out:
+                turns = session.get("turns") or []
+                last = turns[-1] if turns else None
+                if isinstance(last, dict) and last.get("timed_out"):
+                    # The server already settled this timeout; ignore the browser's duplicate.
+                    return last
             question = session["current_question"] or str((session.get("suggestion") or {}).get("question") or "")
             if not question:
                 raise UiError("ask a question before recording an answer")
@@ -1010,94 +1348,85 @@ class UiApp:
             number = len(session["turns"]) + 1
             now = _now_iso()
             now_ts = time.time()
-            timers = self._session_timer(session)
-            pauses = timers.get("pauses") or []
             asked_at = session.get("question_asked_at") or now
-            duration = round(integrity_mod.effective_seconds(asked_at, now_ts, pauses), 1)
-            timed_out = bool(payload.get("timed_out"))
-            words = integrity_mod.word_count(answer)
-            typing_seconds = self._clamp_number(payload.get("typing_seconds"), 0.0, 86400.0)
-            wpm = round(words / (typing_seconds / 60.0), 1) if typing_seconds and typing_seconds >= 1 else None
-            pasted_samples = [self._clean_text(item, 500) for item in (payload.get("pasted_samples") or [])[:10] if isinstance(item, str)]
-            draft_history = self._clean_draft_history(payload.get("draft_history"))
-            speech_text = self._clean_text(payload.get("speech_text"), 5000).strip()
-            snapshot_name, snapshot_faces = self._save_snapshot(session, number, payload.get("snapshot_base64"))
-            turn = {
-                "number": number,
-                "question": question,
-                "answer": answer,
-                "assessment": result.get("assessment", ""),
-                "follow_up": result.get("follow_up"),
-                "evidence": result.get("evidence") or [],
-                "seconds": elapsed,
-                "area": area,
-                "level": level,
-                "project": project,
-                "asked_at": asked_at,
-                "submitted_at": now,
-                "duration_seconds": duration,
-                "question_limit_seconds": session.get("question_limit_seconds"),
-                "timed_out": timed_out,
-                "word_count": words,
-                "char_count": len(answer),
-                "empty_answer": not answer.strip(),
-                "wpm": wpm,
-                "typing_seconds": None if typing_seconds is None else round(typing_seconds, 1),
-                "first_keystroke_seconds": self._clamp_number(payload.get("first_keystroke_seconds"), 0.0, 86400.0),
-                "idle_seconds": self._clamp_number(payload.get("idle_seconds"), 0.0, 86400.0),
-                "max_idle_seconds": self._clamp_number(payload.get("max_idle_seconds"), 0.0, 86400.0),
-                "paste_count": self._clamp_int(payload.get("paste_count"), 0, 1000),
-                "pasted_chars": self._clamp_int(payload.get("pasted_chars"), 0, 1000000),
-                "max_paste_chars": self._clamp_int(payload.get("max_paste_chars"), 0, 1000000),
-                "copy_count": self._clamp_int(payload.get("copy_count"), 0, 1000),
-                "edit_count": self._clamp_int(payload.get("edit_count"), 0, 1000000),
-                "delete_count": self._clamp_int(payload.get("delete_count"), 0, 1000000),
-                "clear_count": self._clamp_int(payload.get("clear_count"), 0, 1000),
-                "pasted_samples": pasted_samples,
-                "large_delete_rewrite": integrity_mod.detect_large_delete_rewrite(draft_history),
-                "style_shift": integrity_mod.style_shift(pasted_samples, answer),
-                "snapshot": snapshot_name,
-                "snapshot_faces": snapshot_faces,
-                "speech_text": speech_text or None,
-                "speech_overlap": integrity_mod.speech_overlap(speech_text, answer) if speech_text else None,
-                "audio": self._clean_audio(payload.get("audio")),
-            }
-            if draft_history and len(answer) <= 4000:
-                turn["draft_history"] = draft_history
-            if result.get("reader"):
-                turn["reader"] = result["reader"]
-            session["turns"].append(turn)
-            session["calls"].append(
-                {
-                    "method": "record",
-                    "params": {"candidate_answer": answer},
-                    "result": result,
-                    "seconds": elapsed,
-                    "area": area,
-                    "level": level,
-                    "project": project,
-                }
+            turn = self._build_turn(
+                session,
+                number=number,
+                question=question,
+                answer=answer,
+                result=result,
+                elapsed=elapsed,
+                area=area,
+                level=level,
+                project=project,
+                asked_at=asked_at,
+                now=now,
+                now_ts=now_ts,
+                payload=payload,
+                timed_out=timed_out,
             )
-            session["current_question"] = ""
-            session["suggestion"] = None
-            session["question_asked_at"] = None
-            session["question_limit_seconds"] = None
-            session["question_meta"] = None
-            self._append_event(session, "answer_submitted", turn=number, detail="%d words in %.0f s" % (words, duration))
-            if timed_out:
-                self._append_event(session, "timed_out", turn=number)
+            return self._commit_turn_locked(
+                session,
+                turn=turn,
+                answer=answer,
+                result=result,
+                elapsed=elapsed,
+                area=area,
+                level=level,
+                project=project,
+                timed_out=timed_out,
+            )
+
+    def clarify(self, sid: str, payload: dict) -> dict:
+        """Rephrase the open question or step down to a simpler probe.
+
+        Never adds a turn and never touches the timers: the same question stays
+        open with its clock still running.
+        """
+        session = self._session(sid)
+        with session["lock"]:
+            if session["status"] == "finished":
+                raise UiError("this interview is finished")
+            kind = str(payload.get("kind") or "").strip().lower()
+            if kind not in ("rephrase", "dont_know"):
+                raise UiError("kind must be rephrase or dont_know")
+            interviewer = self._ensure_interviewer(session)
+            if not session.get("current_question") and not (interviewer.pending or interviewer.last_suggested):
+                raise UiError("no question is open")
+            try:
+                reply = interviewer.clarify(kind)
+            except ValueError as error:
+                raise UiError(str(error) or "no question is open")
+            if not isinstance(reply, dict):
+                raise UiError("the interviewer returned an invalid clarification", 500)
+            returned_question = reply.get("question")
+            if (
+                isinstance(returned_question, str)
+                and returned_question.strip()
+                and returned_question != session.get("current_question")
+            ):
+                session["current_question"] = returned_question
+            question = session.get("current_question") or ""
+            self._append_event(session, "clarify", kind=kind, question=question[:200])
             self._persist_session(session)
-            return turn
+            return {
+                "kind": kind,
+                "text": str(reply.get("text") or ""),
+                "question": question,
+                "timer_state": integrity_mod.timer_state(session),
+            }
 
     def preview_notes(self, sid: str) -> dict:
         session = self._session(sid)
         with session["lock"]:
+            self._settle_timeouts_locked(session)
             return self._ensure_interviewer(session).notes()
 
     def finish(self, sid: str) -> dict:
         session = self._session(sid)
         with session["lock"]:
             self._cancel_prefetch(session)
+            self._settle_timeouts_locked(session)
             if session["status"] != "finished":
                 interviewer = self._ensure_interviewer(session)
                 started = time.time()
@@ -1223,16 +1552,20 @@ class UiApp:
             timers = self._session_timer(session)
             now_ts = time.time()
             now = integrity_mod.iso_from(now_ts)
+            if action not in ("pause", "resume", "extend", "break"):
+                raise UiError("timer action must be pause, resume, extend or break")
             if action in ("pause", "resume", "extend"):
                 if role != "interviewer" or session["mode"] != "copilot":
                     raise UiError("only the interviewer can %s the timer" % action, 403)
             if action == "pause":
                 if not settings.get("allow_pause"):
                     raise UiError("timer pause is off for this interview")
+                self._settle_timeouts_locked(session, now_ts)
                 if not integrity_mod.is_paused_now(timers.get("pauses") or [], now_ts):
                     timers.setdefault("pauses", []).append({"start": now, "end": None})
                 self._append_event(session, "timer_pause", role=role)
             elif action == "resume":
+                self._settle_timeouts_locked(session, now_ts)
                 for item in reversed(timers.get("pauses") or []):
                     if isinstance(item, dict) and item.get("end") is None:
                         item["end"] = now
@@ -1244,11 +1577,12 @@ class UiApp:
                 seconds = self._clamp_int(payload.get("seconds"), 30, 1800)
                 if seconds < 30:
                     raise UiError("send 30 seconds or more to extend")
+                self._settle_timeouts_locked(session, now_ts)
                 timers["extended_seconds"] = int(timers.get("extended_seconds") or 0) + seconds
                 if session.get("current_question"):
                     timers["question_extension_seconds"] = int(timers.get("question_extension_seconds") or 0) + seconds
                 self._append_event(session, "timer_extend", role=role, detail="+%d s" % seconds)
-            elif action == "break":
+            else:
                 if role != "viewee":
                     raise UiError("only the viewee can take a break", 403)
                 if not settings.get("allow_break"):
@@ -1256,13 +1590,12 @@ class UiApp:
                 if int(timers.get("breaks_used") or 0) >= 1:
                     raise UiError("the viewee already used the one short break")
                 seconds = self._clamp_int(settings.get("break_seconds"), 30, 300) or 60
+                self._settle_timeouts_locked(session, now_ts)
                 timers["pauses"].append(
                     {"start": now, "end": integrity_mod.iso_from(now_ts + seconds), "kind": "break"}
                 )
                 timers["breaks_used"] = int(timers.get("breaks_used") or 0) + 1
                 self._append_event(session, "break", role=role, detail="%d s" % seconds)
-            else:
-                raise UiError("timer action must be pause, resume, extend or break")
             self._persist_session(session)
             return {
                 "action": action,
@@ -1280,11 +1613,13 @@ class UiApp:
 
     def session_events(self, sid: str) -> dict:
         session = self._session(sid)
-        return {
-            "events": list(session.get("events") or []),
-            "integrity": self._session_integrity(session),
-            "consent": self._consent_given(session),
-        }
+        with session["lock"]:
+            self._settle_timeouts_locked(session)
+            return {
+                "events": list(session.get("events") or []),
+                "integrity": self._session_integrity(session),
+                "consent": self._consent_given(session),
+            }
 
     # ------------------------------------------------------ session persistence
     # An active interview is written to `runs_dir/sessions/<id>.json` after every
@@ -2395,6 +2730,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if action == "cancelprefetch":
                     self._json(app.cancel_prefetch(sid))
+                    return
+                if action == "clarify":
+                    self._json(app.clarify(sid, body))
                     return
                 if action == "notes":
                     self._json(app.preview_notes(sid))

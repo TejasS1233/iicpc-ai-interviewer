@@ -32,7 +32,7 @@ still the standard library only. To rebuild the UI, run `npm ci` and
 | --- | --- |
 | Overview | Saved run count, verified and contradicted claim totals, verdict mix, recent runs and quick actions |
 | New interview | Resume, job description, review and start, plus a repositories step only when the resume has no repository links. Resume and job description accept upload, a server file path or pasted text. Repository links printed in the resume (project links and owner/repo links) become repository inputs automatically, so the setup goes straight from the job description to review; enable URL cloning there to fetch them, or edit the list to point at local folders. The parsed preview shows name, contact, confidence, warnings, confirmation prompts, projects, experience, tiered items and skills before you continue. A multi-resume PDF shows page-range choices instead of guessing. The review step chooses Copilot or AI-only mode. Copilot asks for a starting role (interviewer or viewee); AI-only fixes the role to viewee because the AI asks the questions. |
-| Interview | Brief summary, planned areas, question timer and progress. Copilot mode has two roles: the interviewer suggests, edits and asks questions (and can switch role or copy a viewee link), while the viewee sees the asked question and submits the answer. The page checks for changes from the other role every 1.5 seconds. AI-only mode has only the viewee role: the AI suggests and asks each question automatically, and the viewee only answers. Copilot's interviewer view shows an editable suggested question with its reason, evidence chips and, when the probe comes from a repository metric, a compact repo-metrics line. Each answer shows its assessment, follow-up and evidence. Job-description questions follow the same flow: their label is `Job description`, they carry a job-description quote as evidence, and their rubric comes from the requirement line. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. |
+| Interview | Brief summary, planned areas, question timer and progress. Copilot mode has two roles and each sees a different page. The interviewer suggests, edits and asks questions (and can switch role or copy a viewee link), sees the brief, plan, repositories, evidence chips, reason, recorded turns with levels and assessments, and a live **Interviewer notes** panel (verified / contradicted / unclear points, refreshed after each answer) with "Press deeper" (edit the suggestion or ask a follow-up) and "Move on / different question" actions. The viewee sees only the current question, bridge line, own answer box, timer, progress and their own submitted answers ("Your answers"): no levels, assessments, rubric areas, evidence chips, brief, plan, notes or repositories. The finished screen follows the same split: the candidate sees a completion count and own answers, while the interviewer sees summary metrics, "Open report" and collapsed "What was logged" details. The page checks for changes from the other role every 1.5 seconds. AI-only mode has only the viewee role: the AI suggests and asks each question automatically, the candidate answers, and a `closing` line appears when no question remains. Before the first question the candidate sees a consent notice. The candidate can press **Need a hint** (`rephrase`) or **I don't know** (`dont_know`) on an open question; the callout shows the clarification or step-down question, keeps the typed draft, adds no turn and does not reset the timer. When the question changes after a step-down, the displayed question, copy and read-aloud actions use the new text. Job-description questions follow the same flow: their label is `Job description`, they carry a job-description quote as evidence, and their rubric comes from the requirement line. Up to 10 questions; a weak answer gets up to two follow-ups. While the candidate types, a paused draft answer starts a reader prefetch for the pending question, so a matching submit reads the validated cache. Editing the draft or submitting cancels the running prefetch on the server. A question left open past its limit plus the server grace window is recorded as timed out even if the tab is gone. |
 | Report | Verdict, summary, claim counters, skill gauges (ownership, understanding, design reasoning), project verdicts with claims and checked statements, a research methods card, job fit by requirement, resume-only entries and tiered items, transcript, ingestion warnings, repository table, declared heuristics with thresholds and sources, role profile, and raw meta. Tabs: Overview, Evidence & claims, Job fit, Transcript, Integrity & rules. The Integrity tab starts with an Interview integrity block: summary tiles, timing per question, flags with thresholds and reviewer notes (acknowledge, dismiss, reopen), a timeline, `events.json`, `events.csv` and `integrity.json` downloads, camera snapshots, and a delete button for local runs. Integrity flags never change the verdict or the scores. |
 | Runs | All saved runs: UI runs from `ui-runs/` plus harness sample runs from `starter-kit/runs/`. Search and filter by verdict or origin. |
 | Compare | Select runs and rank them with the same deterministic key as `rank`: verified authorship first, then job fit. A model takes no part. A timing and integrity table below the ranking shows average time per question, flag count and tab switches against the group average. |
@@ -142,7 +142,8 @@ simple requests without CORS preflight.
 | GET | `/api/session/{id}` | current session state, turns, brief, report when finished, settings, timer state, consent, live integrity and token |
 | POST | `/api/session/{id}/suggest` | `Interviewer.suggest` |
 | POST | `/api/session/{id}/asked` | `Interviewer.asked` with the question actually asked; returns the question, limit and timer state |
-| POST | `/api/session/{id}/record` | `Interviewer.record` with a candidate answer plus optional timing, paste, draft history, speech, audio and snapshot fields |
+| POST | `/api/session/{id}/record` | `Interviewer.record` with a candidate answer plus optional timing, paste, draft history, speech, audio and snapshot fields. A duplicate `timed_out` submit after the server already settled the timeout returns the recorded turn unchanged |
+| POST | `/api/session/{id}/clarify` | `Interviewer.clarify` with `kind` `rephrase` (repeat the open question with a hint) or `dont_know` (replace the pending probe with a simpler level-1 step-down). Returns `{kind, text, question, timer_state}`, adds no turn and does not reset the timer |
 | POST | `/api/session/{id}/event` | accept a batch of browser integrity events (focus, visibility, paste, media, consent, role); warns on a second viewee device |
 | POST | `/api/session/{id}/timer` | interview timer: `pause`, `resume`, `extend` (interviewer) or `break` (viewee, once) |
 | POST | `/api/session/{id}/stt` | run the optional local speech-to-text command on one recorded answer |
@@ -170,8 +171,31 @@ expired token returns `401`. The token lifetime comes from
 `question_limit_seconds`, `total_limit_seconds`, `extra_time_percent`,
 `link_ttl_hours`, `allow_pause`, `allow_extend`, `allow_break`, `camera` and
 `stt`; each value is clamped and validated. `practice: true` makes a run
-with feedback but no saved run and no score. The task checklist for timing,
-integrity and media is `docs/INTEGRITY_CHECKLIST.md`.
+with feedback but no saved run and no score. The timing, integrity and media
+thresholds live in `app/engine/integrity.py` and are returned by `/api/meta`.
+
+### Reliability
+
+- **Server-side timeouts.** A question left open past its limit by
+  `TIMEOUT_SETTLE_GRACE_SECONDS` (2.0 s, a constant in `app/ui.py`) is settled by
+  the server on the next session poll, event poll, suggest, asked, notes,
+  timer action or finish, even if the browser tab is closed or frozen. The turn
+  is built by the same shared builder as an explicit submit, scored by
+  `Interviewer.record("")`, marked `timed_out: true`, and emits
+  `answer_submitted` plus a `timed_out` event with `source: "server"`. Paused
+  timers and a viewee break block settlement, an explicit submit inside the
+  grace window is still graded normally, and a duplicate browser timeout after
+  server settlement is idempotent.
+- **Integrity cache.** Live integrity is cached per open session between polls
+  and recomputed when a turn, event, timer change, pause, extension, finish or
+  consent changes the fingerprint. The ticking fields (`generated_at`,
+  `total_seconds`, `paused_seconds`) are refreshed on every read, and sessions
+  with an unclosed visibility-hidden interval bypass the cache. The cache is
+  never written to the session file.
+- **Fairness and noise.** The integrity panel is collapsed by default and flags
+  are listed before soft notices; notices are grouped by kind and the panel can
+  filter All / Flags / Notices. Reviewer notes save inline and are disabled
+  while saving.
 
 `mode` is `copilot` (default) or `ai_only`. `fetch` turns on network cloning
 for that session only; local repository paths work without it. Repository rows
@@ -277,8 +301,16 @@ and upload, the multi-resume page-range response, the full start to report flow
 and saved files (including the methods snapshot and certificate counts),
 bundle download, rank detail, session reload and clean errors, lazy session
 restore after a restart, repo snapshot evidence after the checkout is removed,
-ranking, run lookup and evidence path guards. `tests/test_evidence_ux.py`
-covers the change-verdict and ranking detail payloads. Browser behavior was
+ranking, run lookup and evidence path guards. `tests/test_ui_reliability.py`
+covers server-side timeout settlement, grace and paused timers, duplicate
+timeouts, the integrity cache and the clarify route. `tests/test_integrity.py`
+and `tests/test_integrity_ux.py` cover timing signals, notice aggregation and
+reviewer notes. `tests/test_evidence_ux.py`
+covers the change-verdict and ranking detail payloads. On the frontend,
+`frontend/src/tests/interview-page.test.tsx` checks the role split, bridge,
+closing, clarification controls, live notes and the finished screen; the other
+suites cover token auth, clarify API/controller wiring, integrity grouping and
+the architecture boundaries. Browser behavior was
 checked manually with headless Chrome over the DevTools protocol, including a
 real resume, two repositories, ten turns, the report tabs, the evidence modal,
 the runs library, comparison, the command palette, the theme toggle and a

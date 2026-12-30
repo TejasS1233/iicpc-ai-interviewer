@@ -42,6 +42,23 @@ and serialising the reply. The harness limit for each of these is 20 s.
 The slowest non-`start` reply the harness observed across the six recorded runs
 was **0.234 s**, about 1.17 % of the 20 s limit.
 
+## Optional local-model reader (not in the table above)
+
+Every number above is for the deterministic path with **no model configured**.
+When a local reader is enabled, its calls are cached by content and are not
+part of the per-method figures above. Measured reader results are reported
+separately and honestly:
+
+- Qwen2.5-1.5B-Instruct Q4_K_M on CPU (llama.cpp b13718, 8 threads) produced
+  350 accepted `judge_answer_options` payloads in 710.8 s, about 2.03 s per
+  call (`docs/METHODS.md`). That is the reader call only, not a harness
+  end-to-end timing.
+- A 7B reader run on a Tesla T4 (Transformers 4.57.6, 4-bit NF4) is recorded
+  in `calibration/REAL_LEVELS_qwen2.5-7b.md` (349 of 350 questions used),
+  again for the reader task, not for harness method latency.
+- A full harness interview with a model configured has not been timed in this
+  table, so no per-method latency claim is made for that path.
+
 ## Why it is fast
 
 - `start` reads each repository once into an in-memory `RepoFacts` and never

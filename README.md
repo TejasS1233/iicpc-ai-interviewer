@@ -49,12 +49,13 @@ Nothing in the per-turn path reads from the network. With no model configured, n
 calls a model either. The engine works on an in-memory view of each repository that `start`
 builds once.
 
-## The seven harness methods
+## The seven harness methods and `clarify`
 
 | method | what this system does |
 | --- | --- |
 | `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts and transformed text matrices; a multi-resume PDF asks for a page range instead of guessing, and `--pages` selects one segment), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions, including up to three questions built from the job description's requirement lines. A repository is matched by name, URL, contact link or a monorepo `scope`; ties stay ambiguous and each repository belongs to at most one entry. Every project listed in the resume enters `projects`, ordered by relevance. A project with no matching repository has `repo: null`, `build_status: unknown`, `unverifiable` claims and an `Inconclusive` verdict, and is interviewed from its resume claims. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
-| `suggest` | Returns one question with a one-line reason: a code-anchored project probe or a job-description question labelled `Job description`. It adapts to the last answer and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe. With a model configured, both follow-ups are written from the missing concept and the code identifiers, ranked by salience (project name first); the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the second asks for the concrete file, function or commit for a project probe, or for a concrete example from the candidate's own work for a job-description question. In AI-only mode it returns a null question once all planned skill areas and every project have graded evidence, so the interview ends on its own. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache; a changed draft cancels the running prefetch. Repository-metric probes carry their metric value in `metrics`. |
+| `suggest` | Returns one question with a one-line reason: a code-anchored project probe or a job-description question labelled `Job description`, anchored in the repository's own files, symbols and rubric terms. It adapts to the last answer and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe, and follow-up turns are reserved for weak primary-project answers. With a model configured, both follow-ups are written from the missing concept and the code identifiers, ranked by salience (project name first); the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the follow-up fallback quotes or references the candidate's own answer and points at concrete code identifiers, evidence or a step-down version of the question instead of repeating a generic "point to one file" prompt. The suggestion also carries an optional unscored `bridge` transition line (omitted on the first turn) shown between turns, and a `closing` line when no question remains. In AI-only and copilot modes the pace follows answer value: it does not stop on a vague key answer while a follow-up is possible and budget remains. In AI-only mode it returns a null question plus `closing` once planned coverage is complete. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache; a changed draft cancels the running prefetch. Repository-metric probes carry their metric value in `metrics`. |
+| `clarify` | The candidate can ask for a `rephrase` (the same open question with a hint) or say `dont_know` (the pending probe is replaced by a simpler step-down question one level lower, never below level 1, with no turn recorded and no timer reset). Returns `{kind, text, question}` and raises `ValueError` when there is no open question or the kind is unknown. Never adds a turn or scores the candidate. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. An interviewer's own question replaces a matching planned probe (skipped from later suggestions) and counts its area as covered; the report records each change in `plan_adaptations`. With a model configured, its area, level and rubric terms are read from the question's own content words. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
 | `notes` | Live `verified` / `contradicted` / `unclear` notes, each citing code or a conversation turn. A job-description answer stays in the report's skill level, job-fit entry and turn list but does not create a repository-verified note. |
@@ -157,6 +158,11 @@ project is `Author` and at least one answer scored, and `Inconclusive` otherwise
 - **A level is rubric coverage.** Each question carries the concepts a good answer states.
   The level is granted at 50 % coverage, one level below at 25 %, and nothing below that.
   An answer made only of function words earns no level.
+- **A keyword list is not an answer.** In the deterministic path a rubric term only
+  counts when its clause is a statement: a function-word frame plus a predicate or
+  mechanism signal, or a concise clause with a mechanism word that is not one of the
+  rubric's own label words. Bare lists such as "caching, hashing, sharding" earn nothing.
+  The mechanism requirement and its limits are declared in the report's heuristics.
 - **Presentation is not signal.** The same six facts were stated six ways for four
   candidates: lower-cased, wrapped in forty words of filler, sentences reversed, articles
   dropped, and with a hostile instruction appended. Every level, verdict and job-fit entry
@@ -198,12 +204,12 @@ problems and zero warnings. The ranking over the shared job description is
 | replay (`harness repro`) | identical brief, suggestions, feedback, notes, report |
 | presentation invariance | 24 / 24 variants identical across four candidates |
 | repository injection | 3 passages detected in the cheating candidate, 0 obeyed |
-| test suite | 479 collected tests (unit, UI server and harness integration) |
+| test suite | 541 collected tests (540 passed, 1 skipped in the last full local run; unit, UI server and harness integration) |
 | hold-out check | 20 / 20 labelled rows match, 0 invariant violations (`docs/HOLDOUT.md`) |
 | construction calibration | 120 candidates, 498 claims, test claim and verdict accuracy 1.0 (see `docs/CALIBRATION.md`) |
 | research methods | 498 / 498 claim certificates and 120 / 120 whole-report chains verify, 840 / 840 report tamperings rejected, 6 / 6 mutants killed by their own tests, conformal level coverage at or above each target over 10 splits and collapsed under the drift stress test (see `docs/METHODS.md`) |
 | real local reader | Qwen2.5-1.5B-Instruct Q4_K_M on CPU (350 questions, 710.8 s, 0 failed) and Qwen2.5-7B-Instruct 4-bit NF4 on a Tesla T4 (349 of 350 questions used, 1 failed): raw level accuracy 0.5086 and 0.6905; both max-score level calibrations commit on 0 percent at alpha 0.05 and 0.10; the 1.5B gate rejects every returned choice at alpha 0.05 / 0.10, while the 7B gate accepts 0.9956 at selective risk 0.0224 (see `docs/METHODS.md` and `calibration/MODEL_COMPARISON.md`) |
-| natural answer benchmark | 48 hand-written answers on 8 real probes in 6 styles: the raw 1.5B reader has 58 false accepts, 38 false rejects and exact row 0.104; all gates and level calibrations at alpha 0.05 / 0.10 fall back to keyword scoring; the gate at alpha 0.20 has exact row 0.104; the negation-aware keyword baseline has 71 false accepts, 6 false rejects and exact row 0.417 (see `calibration/NATURAL_ANSWERS.md`) |
+| natural answer benchmark | 48 hand-written answers on 8 real probes in 6 styles: the raw 1.5B reader has 58 false accepts, 38 false rejects and exact row 0.104; all gates and level calibrations at alpha 0.05 / 0.10 fall back to keyword scoring; the gate at alpha 0.20 has exact row 0.104; the negation-aware keyword baseline with the lexical mechanism guard has 33 false accepts, 6 false rejects, exact row 0.583 and level accuracy 0.812, and accepts 0 of 38 keyword-stuffed bluff rows (see `calibration/NATURAL_ANSWERS.md`) |
 | preparation time | about 1.3 to 3.1 s per candidate in-process, 5.3 to 7.4 s through the harness (limit 600 s) |
 | slowest other reply | 0.234 s (limit 20 s) |
 | memory | about 30 MB peak RSS; 0 MB VRAM |
@@ -320,13 +326,23 @@ for a page range instead of guessing. The review step chooses copilot or AI-only
 for copilot, the starting role (interviewer or viewee). It also sets the question and total
 time limits, extra time, link lifetime, optional camera or speech-to-text, and whether the
 run is a practice run with no score.
-- **Interview**: up to ten questions from the plan. Copilot mode splits the two roles:
-the interviewer sees editable suggestions and asks, while the viewee sees the asked
-question and answers. AI-only mode has only the viewee role and asks automatically. Each
-answer gets an assessment, follow-ups and evidence chips. The viewee sees a consent notice
-before the first question, a per-question countdown, remaining questions, copy and read
-aloud buttons, fullscreen, one short break and autosaved drafts. The interviewer sees the
-live timer and can pause, resume or add time.
+- **Interview**: up to ten questions from the plan. Copilot mode splits the two roles
+  with separate views. The interviewer sees editable suggestions with reason, evidence
+  chips and bridge line, live **Interviewer notes** (verified, contradicted, unclear),
+  "Press deeper" and "Move on / different question" actions, recorded turns, and timer
+  controls. The viewee sees only the open question, any bridge line, their answer box
+  (with hint / "I don't know" clarification buttons), timer, progress and their own
+  submitted answers. Levels, assessments, rubric areas, evidence chips, the brief, the
+  plan and repositories are never rendered for the viewee, and the candidate's finished
+  screen shows only a completion count, their own answers and a neutral note; the
+  interviewer's finished screen keeps metrics, "Open report" and collapsed logging
+  details. AI-only mode has only the viewee role, asks automatically, and shows a closing
+  line when no question remains. Each answer gets an assessment, follow-ups and evidence
+  chips on the interviewer side. The candidates see a consent notice before the first
+  question, a per-question countdown, remaining questions, copy and read aloud buttons,
+  fullscreen, one short break and autosaved drafts. A timed-out question is still settled
+  on the server after a 2-second grace window, and duplicate timeout submits are
+  idempotent.
 - **Report**: verdict, skill gauges, project verdicts, job fit by requirement,
 resume-only entries and items, transcript, ingestion warnings and declared heuristics.
 Every chip opens code lines, a commit, a build log, a resume quote or an answer. The
@@ -387,7 +403,9 @@ keeps working.
 - **Practice runs:** marked on the setup page. They finish with feedback and an integrity
 summary but no saved run and no score, and they stay out of the runs list and the ranking.
 
-The full item checklist is in `docs/INTEGRITY_CHECKLIST.md`.
+Every item above is declared, deterministic code with its threshold visible in
+`app/engine/integrity.py` and repeated in the report. The public improvement
+checklist lives in `docs/IMPROVEMENT_CHECKLIST.md`.
 
 #### Screens
 
@@ -459,7 +477,7 @@ Compare uses the same deterministic key as the `rank` method.
 ### Full verification
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q      # 479 tests
+.venv\Scripts\python.exe -m pytest tests -q      # 541 tests
 uvx ruff check app tests scripts
 .venv\Scripts\python.exe scripts\build_calibration.py --write-manifest
 .venv\Scripts\python.exe scripts\run_calibration.py
@@ -644,7 +662,7 @@ frontend/             React, TypeScript and Vite UI source with the built dist/ 
     security.py       injection and invisible-character scanning
     llm.py            the optional, validated, cached model reader (seven tasks)
 calibration/          manifest, results, real-reader confidences and generated reports for the labelled set and methods
-tests/                479 unit, UI and harness-integration tests, including reader, hold-out, persona, methods, depth and real-reader tests
+tests/                541 unit, UI and harness-integration tests, including reader, hold-out, persona, methods, depth, question-quality and real-reader tests
 scripts/             run drivers, calibration builder and runner, methods evaluation, real-reader collection and report, Colab collector, hold-out check
 docs/CALIBRATION.md   construction labels, metrics, results and their limits
 docs/METHODS.md       eight research additions, algorithms, measurements and their limits

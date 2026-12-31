@@ -27,3 +27,6 @@ problem-statement.txt
 AI Interviewer Problem Statement.pdf
 AI-interviewer-starter-kit.zip
 docs/INTEGRITY_CHECKLIST.md
+
+# Local environment overrides (per-machine paths and flags)
+.env

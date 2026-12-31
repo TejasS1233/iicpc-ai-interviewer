@@ -95,6 +95,24 @@ def test_partial_coverage_grants_one_level_below():
     assert level == 2
 
 
+def test_level_one_probe_needs_the_pass_threshold_not_partial_credit():
+    target = probe(
+        level=1,
+        area="understanding",
+        rubric=(("forge",), ("benchmark",), ("platform",), ("leaderboard",)),
+    )
+    level, coverage, _hits, _specifics = score_answer(
+        target, "Forge is a tool that I built for my project work.", None, target.question
+    )
+    assert coverage == 0.25
+    assert level is None
+    level, coverage, _hits, _specifics = score_answer(
+        target, "Forge is a benchmark tool for stress testing order books.", None, target.question
+    )
+    assert coverage == 0.5
+    assert level == 1
+
+
 def test_identifiers_already_in_the_question_are_not_specific():
     class Repo:
         def distinctive_identifiers(self):

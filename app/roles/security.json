@@ -176,7 +176,7 @@
       {
         "key": "role_what",
         "level": 1,
-        "template": "In a few sentences, what is {project}, and which part of it is your own work?",
+        "template": "In a few sentences, what is {project}?",
         "reason": "Level 1: establish what the project is and where the candidate's part begins."
       },
       {

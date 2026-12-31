@@ -54,7 +54,7 @@ builds once.
 | method | what this system does |
 | --- | --- |
 | `start` | Parses the resume from text, Markdown, DOCX or PDF (including two-byte CID fonts and transformed text matrices; a multi-resume PDF asks for a page range instead of guessing, and `--pages` selects one segment), detects the role from the job description, loads every repository on its own default branch plus its history, verifies every claim, reads the captured build/run logs, scans docs and source comments for text addressed to a model, ranks projects by relevance, and plans up to 10 questions, including up to three questions built from the job description's requirement lines. A repository is matched by name, URL, contact link or a monorepo `scope`; ties stay ambiguous and each repository belongs to at most one entry. Every project listed in the resume enters `projects`, ordered by relevance. A project with no matching repository has `repo: null`, `build_status: unknown`, `unverifiable` claims and an `Inconclusive` verdict, and is interviewed from its resume claims. Certifications, publications, education and other non-project sections are tiered items: their claims stay `unverifiable` and they fill spare question slots as resume-only probes. |
-| `suggest` | Returns one question with a one-line reason: a code-anchored project probe or a job-description question labelled `Job description`, anchored in the repository's own files, symbols and rubric terms. It adapts to the last answer and follows up when an answer stays below the level the question was built for. A weak answer gets up to two follow-ups on the same probe, and follow-up turns are reserved for weak primary-project answers. With a model configured, both follow-ups are written from the missing concept and the code identifiers, ranked by salience (project name first); the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the follow-up fallback quotes or references the candidate's own answer and points at concrete code identifiers, evidence or a step-down version of the question instead of repeating a generic "point to one file" prompt. The suggestion also carries an optional unscored `bridge` transition line (omitted on the first turn) shown between turns, and a `closing` line when no question remains. In AI-only and copilot modes the pace follows answer value: it does not stop on a vague key answer while a follow-up is possible and budget remains. In AI-only mode it returns a null question plus `closing` once planned coverage is complete. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache; a changed draft cancels the running prefetch. Repository-metric probes carry their metric value in `metrics`. |
+| `suggest` | Returns one question with a one-line reason: a code-anchored project probe or a job-description question labelled `Job description`, anchored in the repository's own files, symbols and rubric terms. It adapts to the last answer and follows up when an answer stays below the level the question was built for. The whole interview gets at most two follow-up turns; follow-ups never take slots reserved for unvisited projects, ownership, design reasoning, job fit or the job-description probes. With a model configured, both follow-ups are written from the missing concept and the code identifiers, ranked by salience (project name first); the second sees the first follow-up and asks for what is still missing. Without a usable model reply, the follow-up fallback quotes or references the candidate's own answer and points at concrete code identifiers, evidence or a step-down version of the question instead of repeating a generic "point to one file" prompt. The suggestion also carries an optional unscored `bridge` transition line (omitted on the first turn) shown between turns, and a `closing` line when no question remains. In AI-only and copilot modes the pace follows answer value: it does not stop on a vague key answer while a follow-up is possible and budget remains. In AI-only mode it returns a null question plus `closing` once planned coverage is complete. In the UI, a prefetch call runs the same reader while the candidate types, so a matching submit reads the validated cache; a changed draft cancels the running prefetch. Repository-metric probes carry their metric value in `metrics`. |
 | `clarify` | The candidate can ask for a `rephrase` (the same open question with a hint) or say `dont_know` (the pending probe is replaced by a simpler step-down question one level lower, never below level 1, with no turn recorded and no timer reset). Returns `{kind, text, question}` and raises `ValueError` when there is no open question or the kind is unknown. Never adds a turn or scores the candidate. |
 | `asked` | Accepts the suggested question, an edited version, or the interviewer's own question. The next answer is judged against the question that was actually asked. An interviewer's own question replaces a matching planned probe (skipped from later suggestions) and counts its area as covered; the report records each change in `plan_adaptations`. With a model configured, its area, level and rubric terms are read from the question's own content words. |
 | `record` | Scores the answer by rubric coverage, never by fluency or length. With a model configured, the model names which rubric concepts the answer states, each with a verbatim quote from the answer; the thresholds stay in code. Returns specific feedback, a concrete follow-up, and the answer quote as evidence. |
@@ -105,7 +105,10 @@ roles and repository types.
   or experience through its name, URL, a contact link in the resume header or the scope
   leaf (for example `packages/ledger`), and refuses to guess when two repositories tie.
   It detects a fork when the remote owner is not the candidate, redacts credentials from
-  reported origins, and caches remote clones with a lock. Network access is off by default.
+  reported origins, and caches remote clones with a lock. Network access is off by default
+  in the CLI and library (`--fetch` or `INTERVIEW_ALLOW_NETWORK=1` turns it on); in the web
+  UI the per-session fetch toggle defaults to on so resume project links clone out of the
+  box, and can be switched off before starting.
 - **Role configuration** is data, not code branches. Nineteen validated JSON configs cover
   backend, frontend, fullstack, data, ML, SDE (Software Development Engineer), AI, devops,
   mobile, security, design, product, writing, research, general, QA, embedded, cloud and
@@ -324,8 +327,10 @@ description and any repositories. The parsed preview shows name, confidence, war
 projects, experience, tiered items and skills before you start. A multi-resume PDF asks
 for a page range instead of guessing. The review step chooses copilot or AI-only mode and,
 for copilot, the starting role (interviewer or viewee). It also sets the question and total
-time limits, extra time, link lifetime, optional camera or speech-to-text, and whether the
-run is a practice run with no score.
+time limits, extra time, link lifetime, camera and speech-to-text switches (speech-to-text
+defaults on when a local engine is configured), and whether the run is a practice run with
+no score. The Repositories step is always shown; it fills rows from project links on code
+hosts and defaults URL cloning to on.
 - **Interview**: up to ten questions from the plan. Copilot mode splits the two roles
   with separate views. The interviewer sees editable suggestions with reason, evidence
   chips and bridge line, live **Interviewer notes** (verified, contradicted, unclear),
@@ -395,11 +400,13 @@ browser cannot see other apps or other tabs, so these are hints, not proof.
 - **Links:** each session link carries a signed token with a set lifetime (default 24
 hours), so a guessed session id does not open a session. Joins and role switches are
 logged. A second viewee device gets a warning.
-- **Local media only:** camera, microphone, screen share and speech-to-text are opt-in.
-Speech-to-text runs through a local whisper.cpp command when `INTERVIEW_STT=1` and the
-model is installed, or through `INTERVIEW_STT_CMD`. Face count runs through
-`INTERVIEW_FACE_CMD`. When a local tool is missing, the page says so and the interview
-keeps working.
+- **Local media only:** camera, microphone and screen share are opt-in; speech-to-text is
+on by default in the UI and can be turned off. Speech-to-text runs through a local
+whisper.cpp command when `INTERVIEW_STT=1` (loaded from a repo-root `.env` by the CLI) and
+the model is installed, or through `INTERVIEW_STT_CMD`. whisper.cpp, the model and ffmpeg
+are auto-detected under `.tools/`, and browser webm/opus recordings are converted to 16 kHz
+mono WAV before transcription. Face count runs through `INTERVIEW_FACE_CMD`. When a local
+tool is missing, the page says so and the interview keeps working.
 - **Practice runs:** marked on the setup page. They finish with feedback and an integrity
 summary but no saved run and no score, and they stay out of the runs list and the ranking.
 
@@ -440,7 +447,9 @@ inputs before the first question.
 
 **Live interview.** The interviewer suggests a question from the plan and cites the exact
 file line it came from. The candidate answer earns a level from rubric coverage, not from
-length or style. A weak answer gets up to two follow-ups on the same probe.
+length or style. The whole interview gets at most two follow-up turns, and they never
+displace unvisited projects, ownership, design reasoning, job fit or reserved
+job-description questions.
 
 | Suggested question and candidate answer | Assessment, evidence chips and plan rail |
 | --- | --- |

@@ -61,6 +61,47 @@ BRIDGE_MAX_CHARS = 140
 QUESTION_MAX_CHARS = 320
 FOLLOW_UP_QUOTE_WORDS = 10
 CLOSING_TEXT = "Thanks - those answers give me what I need. I will wrap up here."
+# Whole-answer refusals typed into the answer box. Matched against the answer
+# with punctuation and case folded, so "I don't know.", "idk" and "same q"
+# are not scored as failed attempts; they are recorded as unanswered turns and
+# earn no follow-up.
+REFUSAL_PHRASES = frozenset(
+    {
+        "i dont know",
+        "i don't know",
+        "i do not know",
+        "idk",
+        "dunno",
+        "no idea",
+        "not sure",
+        "i am not sure",
+        "im not sure",
+        "same q",
+        "same question",
+        "same answer",
+        "same",
+        "irrelevant",
+        "skip",
+        "pass",
+        "no comment",
+        "n/a",
+        "na",
+        "nothing",
+        "none",
+    }
+)
+
+
+def _is_refusal(answer: str) -> bool:
+    cleaned = normalize_ws(str(answer or "").lower())
+    cleaned = cleaned.strip(" .?!,;:\"'")
+    cleaned = " ".join(cleaned.split())
+    if cleaned in REFUSAL_PHRASES:
+        return True
+    # Short dismissals such as "Irrelevant?!" or "same q!!" collapse to one
+    # of the phrases once punctuation is stripped.
+    squeezed = cleaned.replace("'", "")
+    return squeezed in REFUSAL_PHRASES
 
 
 def _flag(name: str) -> bool:
@@ -1008,6 +1049,8 @@ class Interviewer:
         turns_taken: int | None = None,
         extra_visited_projects: set[str] | None = None,
         extra_visited_areas: set[str] | None = None,
+        extra_follow_ups: int = 0,
+        extra_jd: int = 0,
     ) -> bool:
         project_names = [ctx.project.name for ctx in self.contexts]
         visited_projects = {turn.project for turn in self.turns if turn.project}
@@ -1016,6 +1059,14 @@ class Interviewer:
             visited_projects |= extra_visited_projects
         if extra_visited_areas:
             visited_areas |= extra_visited_areas
+        follow_ups_taken = (
+            sum(1 for turn in self.turns if "_follow" in (getattr(turn, "probe_key", "") or ""))
+            + extra_follow_ups
+        )
+        jd_asked = (
+            sum(1 for turn in self.turns if (getattr(turn, "probe_key", "") or "").startswith("jd_"))
+            + extra_jd
+        )
         return planner.should_follow_up(
             last_turn,
             turns_taken=len(self.turns) if turns_taken is None else turns_taken,
@@ -1025,6 +1076,8 @@ class Interviewer:
             visited_areas=visited_areas,
             contradicted_projects=self._contradicted_projects(),
             max_questions=MAX_QUESTIONS,
+            follow_ups_taken=follow_ups_taken,
+            jd_asked=jd_asked,
         )
 
     def _narrowed_rubric(self, root: probe_mod.Probe, last_turn) -> tuple[tuple[str, ...], ...]:
@@ -1159,13 +1212,16 @@ class Interviewer:
                         quote_prefix
                         + "How does %s in %s show that?" % (symbol, project)
                     )
-            if quote:
-                add(
-                    quote_prefix
-                    + "Which function or block in %s shows that?" % project
-                )
-            else:
+            # Only ask for a function or block when the project actually has
+            # a linked repository; a resume-only project has no files to name.
+            if refs and quote:
+                add(quote_prefix + "Which function or block in %s shows that?" % project)
+            elif refs:
                 add("Which function or block in %s shows that?" % project)
+            elif quote:
+                add(quote_prefix + "What is one concrete detail from your own work that shows that?")
+            else:
+                add("What is one concrete detail from your own work that shows that?")
         elif getattr(last_turn, "outcome", "") == "below" and root.level >= 3:
             for path, symbol in refs:
                 if path and symbol:
@@ -1275,15 +1331,24 @@ class Interviewer:
             reason = "Follow-up: the previous answer did not reach the level this question asks for."
         key = root.key + ("_follow" if depth == 0 else "_follow2")
         next_static = None
+        has_repo = bool(root.project and self.facts_by_project.get(root.project) is not None)
         if depth == 0:
             if "jd" in root.tags:
                 next_static = "Can you give one concrete example from your own work that shows that?"
-            else:
+            elif has_repo:
                 next_static = (
                     "Can you point to one file, function or commit in %s that shows that?" % root.project
                 )
+            else:
+                # No repository is linked, so asking for a file or commit
+                # would have no true answer; ask for a concrete detail instead.
+                next_static = "What is one concrete detail from your own work that shows that?"
             if normalize_ws(next_static).lower() in {normalize_ws(turn.question).lower() for turn in self.turns}:
-                next_static = "What concrete change in the code came from that work?"
+                next_static = (
+                    "What concrete change in the code came from that work?"
+                    if has_repo
+                    else "What is one concrete example from your own work that shows that?"
+                )
         follow_probe = probe_mod.Probe(
             key=key,
             area=root.area,
@@ -1335,6 +1400,8 @@ class Interviewer:
             turns_taken=len(turns) + 1,
             extra_visited_projects={probe.project} if probe.project else None,
             extra_visited_areas={probe.area} if probe.area else None,
+            extra_follow_ups=1 if "_follow" in probe.key else 0,
+            extra_jd=1 if probe.key.startswith("jd_") else 0,
         ):
             root = self._root_probe(probe.project, probe.key)
             depth = 1 if probe.key.endswith("_follow") else 0
@@ -1581,6 +1648,43 @@ class Interviewer:
             )
         repo = self.facts_by_project.get(probe.project)
         answer_text = candidate_answer or ""
+        if _is_refusal(answer_text):
+            # A typed "I don't know", "same q" or "Irrelevant?!" is not a
+            # failed attempt at the rubric: record it as unanswered, score
+            # nothing, ask no follow-up and let the plan move on.
+            turn = scoring.TurnRecord(
+                number=number,
+                question=probe.question,
+                answer=answer_text,
+                area=probe.area,
+                project=probe.project,
+                probe_key=probe.key,
+                level=None,
+                coverage=0.0,
+                hits=(),
+                specifics=(),
+                assessment=(
+                    "Turn %d: the answer said the candidate did not know or dismissed the "
+                    "question, so nothing is concluded from it." % number
+                ),
+                follow_up=None,
+                evidence=list(probe.evidence),
+                missing=tuple(probe.rubric and [group[0] for group in probe.rubric if group] or ()),
+                judged="lexical",
+                outcome="unanswered",
+            )
+            self.turns.append(turn)
+            outcome = active_mod.outcome_for(turn.level, probe.level)
+            if self.robust is not None:
+                self.robust.observe(probe, outcome)
+            elif self.active is not None:
+                self.active.observe(probe, outcome)
+            self.pending = None
+            return {
+                "assessment": turn.assessment,
+                "follow_up": None,
+                "evidence": turn.evidence,
+            }
         result, reader_status = self._judge_answer(probe, answer_text)
         if reader_status is not None:
             self.grounded_statuses.append(reader_status)
@@ -1793,7 +1897,8 @@ class Interviewer:
         parts.append("Skill levels: %s." % ", ".join(areas))
         assessed = [entry["requirement"] for entry in job_fit if entry["level"] is not None]
         parts.append(
-            "Job fit assessed on %d of %d requirement(s)." % (len(assessed), len(job_fit))
+            "Job fit coverage: %d of %d requirement(s) assessed (coverage is not a fit score; unassessed requirements are not failures)."
+            % (len(assessed), len(job_fit))
         )
         parts.append(
             "A null level means either the area was not asked or the answer did not reach level 1; it is not a score of zero."

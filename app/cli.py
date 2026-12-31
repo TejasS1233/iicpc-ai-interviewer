@@ -346,7 +346,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def load_dotenv(path: str | None = None) -> list[str]:
+    """Read KEY=VALUE lines from the local .env file without overriding the environment."""
+    env_path = Path(path) if path else Path(__file__).resolve().parents[1] / ".env"
+    loaded: list[str] = []
+    if not env_path.is_file():
+        return loaded
+    try:
+        lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return loaded
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].strip()
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if not key or key in os.environ:
+            continue
+        os.environ[key] = value
+        loaded.append(key)
+    return loaded
+
+
 def main(argv=None) -> int:
+    load_dotenv()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

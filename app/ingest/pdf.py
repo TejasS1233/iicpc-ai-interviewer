@@ -1018,6 +1018,54 @@ _SYMBOL_FALLBACK = {
 
 
 # --------------------------------------------------------------------- layout
+_FUNCTION_WORDS = frozenset(
+    "a an the of to in on for and or by with from at as is are was were be been being "
+    "that this these those it its into over under across within without".split()
+)
+
+
+def _needs_space_between(text: str, current: str, following: str = "") -> bool:
+    """Recover a space that a PDF encoder dropped at a run boundary.
+
+    Some generators split a word across text runs when a symbol or digit font
+    changes (``an`` + ``SE(3)``, ``by`` + ``11.5%``) and the glyph widths make
+    the geometric gap look negative or zero. These rules only fire at a run
+    boundary and only on unambiguous patterns, so identifiers inside one run
+    are untouched.
+    """
+    if not text or not current:
+        return False
+    last = text[-1]
+    first = current[0]
+    if last.isspace() or first.isspace():
+        return False
+    if last == "|" or first == "|":
+        return True
+    if last in ":;" and first.isalnum():
+        return True
+    if not last.islower():
+        return False
+    if first.isdigit():
+        token = re.match(r"\d[\d.,]*%?", current)
+        if token and any(ch in token.group(0) for ch in ".%,"):
+            return True
+    if first.isupper():
+        if re.match(r"^[A-Z]{2,}$", current) and following[:1] in ("(", "-"):
+            return True
+        if re.match(r"^[A-Z]{2,}[(\-]", current):
+            return True
+    if first.islower():
+        prev_match = re.search(r"([A-Za-z]+)$", text)
+        next_match = re.match(r"([A-Za-z]+)", current)
+        prev_word = prev_match.group(1) if prev_match else ""
+        next_word = next_match.group(1) if next_match else ""
+        if next_word and next_word.lower() in _FUNCTION_WORDS:
+            return True
+        if prev_word and prev_word.lower() in _FUNCTION_WORDS:
+            return True
+    return False
+
+
 def _layout_page(runs: list[_Run], page: int, width: float) -> tuple[list[PdfLine], list[str]]:
     warnings: list[str] = []
     if not runs:
@@ -1034,11 +1082,15 @@ def _layout_page(runs: list[_Run], page: int, width: float) -> tuple[list[PdfLin
         group.sort(key=lambda run: run.x)
         text = ""
         previous = None
-        for run in group:
+        for position, run in enumerate(group):
             if previous is not None:
                 gap = run.x - (previous.x + previous.width)
                 if gap > 0.9 and text and not text.endswith(" "):
                     text += " "
+                elif not text.endswith(" "):
+                    following = group[position + 1] if position + 1 < len(group) else None
+                    if _needs_space_between(text, run.text, following.text if following else ""):
+                        text += " "
             text += run.text
             previous = run
         text = _WS.sub(" ", text).strip()

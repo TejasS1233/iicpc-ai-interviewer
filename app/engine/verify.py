@@ -416,6 +416,7 @@ ITEM_KIND_LABELS = {
     "publication": "Claims a publication, paper or talk",
     "education": "Claims an educational qualification",
     "activity": "Claims a volunteer, leadership or extracurricular role",
+    "contribution": "Claims an open-source contribution",
     "language": "Claims a spoken language",
     "coursework": "Claims coursework or training",
 }
@@ -424,6 +425,7 @@ ITEM_KIND_DETAILS = {
     "publication": "A repository cannot confirm authorship or peer review of a publication, so it is recorded as unverifiable and asked about in the interview.",
     "education": "A repository cannot confirm a degree or enrolment, so it is recorded as unverifiable and asked about in the interview.",
     "activity": "A repository cannot confirm volunteering or leadership, so it is recorded as unverifiable and asked about in the interview.",
+    "contribution": "A supplied repository does not prove contributions to external projects, so it is recorded as unverifiable and asked about in the interview.",
     "language": "A repository cannot confirm spoken-language ability, so it is recorded as unverifiable and asked about in the interview.",
     "coursework": "A repository cannot confirm coursework or training, so it is recorded as unverifiable and asked about in the interview.",
 }

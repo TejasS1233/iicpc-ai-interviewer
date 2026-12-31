@@ -3,11 +3,12 @@
 Working checklist for the follow-up improvements after the integrity and web-UI
 work. Items are grouped by area; ticked when implemented, tested and reviewed.
 
-Status: all code and documentation items are done and verified. D3 is blocked
-on the candidate writing `RESEARCH.md` and `SOLUTION.md` by hand. D5 is verified
-except the offline Docker build, which could not run on the development machine
-because the Docker daemon was unavailable (Docker client 29.4.3; daemon returned
-500). `Dockerfile` is unchanged.
+Status: all code and documentation items are done and verified, including the
+follow-up fixes from the first real UI run (section E). D3 is blocked on the
+candidate writing `RESEARCH.md` and `SOLUTION.md` by hand. D5 is verified except
+the offline Docker build, which could not run on the development machine because
+the Docker daemon was unavailable (Docker client 29.4.3; daemon returned 500).
+`Dockerfile` is unchanged.
 
 ## A. Interview feel
 
@@ -73,3 +74,52 @@ because the Docker daemon was unavailable (Docker client 29.4.3; daemon returned
     tests scripts` passed.
   - Offline Docker build: **not run**, Docker daemon unreachable on this
     machine; `Dockerfile` unchanged.
+
+## E. First real run follow-up fixes
+
+- [x] E1. Local speech-to-text works end to end. `.env` is loaded by
+  `app/cli.py` (`INTERVIEW_STT=1`); whisper.cpp, the model and ffmpeg are
+  auto-detected under `.tools/`; browser `webm/opus` audio is converted to 16 kHz
+  mono WAV before transcription. Verified live through `/api/session/{id}/stt`
+  (`available: true`, transcribed text returned). `.env` and `.tools/` stay
+  gitignored. UI defaults speech-to-text on and the interviewer can turn it off.
+- [x] E2. Repository fetch defaults fixed. The UI now always shows the
+  Repositories step, fills rows only from project links on code hosts or
+  repo-like URLs (not social/certificate/header links), and defaults "Allow
+  cloning repository URLs for this interview" to on (`fetch: true`). The
+  Aetheris link `https://github.com/TejasS1233/Aetheris` was cloned and matched
+  to its project live (35 files, 6 commits, 3 claims verified).
+- [x] E3. Resume PDF and open-source parsing fixed. PDF run-boundary spacing no
+  longer glues words together, and a standalone "Open Source Contributions"
+  heading becomes a non-project `open_source` item instead of a fake project.
+- [x] E4. Level-1 "what does it do" rubric tightened: six disjoint groups
+  (project identifier, language, and up to four ranked distinctive domain terms
+  from the descriptor, claims and README intro only). The README overview stops
+  at the first section heading or code fence. Level-1 probes now need
+  `RUBRIC_PASS` (0.50) and cannot pass by partial credit. Term matching treats
+  hyphen/slash/space compounds as equal and allows one edit for words of seven or
+  more characters with the same first letter; short technical tokens are never
+  fuzzy-matched. Tests added in `test_util.py`, `test_scoring.py`,
+  `test_engine_redesign.py`.
+- [x] E5. Planner: follow-ups are capped at `MAX_FOLLOW_UPS = 2` for the whole
+  interview; ownership, design reasoning, job fit and at least
+  `JD_MIN_QUESTIONS = 3` job-description probes are reserved before a follow-up
+  may spend slack; repo-less projects never get follow-ups asking for a file,
+  function or commit. Replay of the real interview now asks ownership, design
+  reasoning and job-description questions inside the 10-turn budget. Tests added
+  in `test_followup_quality.py`.
+- [x] E6. Whole-answer refusal handling: "I don't know", "same q" and
+  "Irrelevant?!" are recorded as `outcome="unanswered"`, score nothing, earn no
+  follow-up and are excluded from `attempted` decision inputs. `no_answer`
+  reasons now say whether answers were attempted and did not reach level 1.
+  Job-fit reporting and the Report/Compare pages show assessed/total coverage
+  and state that coverage is not a fit score.
+- [x] E7. All 16 `app/roles/*.json` `role_what` templates normalized to "In a
+  few sentences, what is {project}?".
+- [x] E8. Verification for section E: `pytest -q` collected 548 tests, 547
+  passed and 1 skipped (up from 541; 6 new regression tests). Regenerated the
+  strong answer scripts and `calibration/NATURAL_ANSWERS.md` from the updated
+  engine. Frontend 93 tests, typecheck, lint and `npm run build` pass and the
+  rebuilt `frontend/dist` is served by the restarted UI server on
+  `127.0.0.1:8770` (`/api/health` ok, `/api/meta` reports
+  `stt.configured: true` and the new bundle `index-L54Pp21k.js`).

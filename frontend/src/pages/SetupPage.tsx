@@ -86,7 +86,10 @@ export function SetupPage() {
 
   const resumeLinkedRepos = reposFromResume(state.parsedResume)
   const hasResumeRepoLinks = resumeLinkedRepos.length > 0
-  const steps = STEPS.filter((s) => !(hasResumeRepoLinks && s.key === "repos"))
+  // Keep the repositories step visible even when links were auto-filled from
+  // the resume: a resume can point at the wrong repository (or at the app
+  // itself), and the candidate needs a clear place to edit or remove it.
+  const steps = STEPS
   const stepIndex = steps.findIndex((s) => s.key === state.step)
   const hideDemoButton =
     (state.step === "resume" && Boolean(state.parsedResume)) ||
@@ -793,10 +796,10 @@ export function SetupPage() {
               </Button>
               <Button
                 disabled={busy}
-                onClick={() => ctrl.goStep(hasResumeRepoLinks ? "review" : "repos")}
+                onClick={() => ctrl.goStep("repos")}
                 className="h-[38px] rounded-lg bg-ev-accent px-4 text-[14px] font-medium text-white hover:bg-ev-accent-hover"
               >
-                {hasResumeRepoLinks ? "Continue to review" : "Continue to repositories"}
+                Continue to repositories
                 <ArrowRightIcon weight="fill" className="ml-1.5 h-3.5 w-3.5" />
               </Button>
             </footer>
@@ -1390,7 +1393,7 @@ export function SetupPage() {
             </label>
 
             <footer className="mt-auto flex items-center justify-between border-t border-border pt-[22px] pb-2">
-              <Button variant="ghost" onClick={() => ctrl.goStep(hasResumeRepoLinks ? "job" : "repos")} className="h-[38px] text-[14px]">
+              <Button variant="ghost" onClick={() => ctrl.goStep("repos")} className="h-[38px] text-[14px]">
                 <ArrowLeftIcon weight="fill" className="mr-1.5 h-3.5 w-3.5" />
                 Back
               </Button>

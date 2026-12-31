@@ -281,14 +281,16 @@ def _term_is_negated(term: str, text: str) -> bool:
 
 
 def _term_occurs_in_clause(term: str, clause: str) -> bool:
-    """Whether the clause contains the rubric term by the same token rules as scoring."""
+    """Whether the clause contains the rubric term by the same token rules as scoring.
+
+    Matching on the whole clause lets compounds cross hyphen/space spellings
+    ("z-score" vs "z score", "rust-wasm" vs "rust wasm") exactly as the main
+    matcher does.
+    """
     lowered = term.lower()
-    if " " in lowered:
-        return _term_pattern(lowered).search(clause) is not None
-    for word in _WORD.findall(clause):
-        if term_hit(lowered, set(match_tokens(word))):
-            return True
-    return False
+    if " " in lowered and _term_pattern(lowered).search(clause) is not None:
+        return True
+    return term_hit(lowered, set(match_tokens(clause)))
 
 
 def _term_has_mechanism(
@@ -392,10 +394,17 @@ def _score(
     min_hits = min(RUBRIC_MIN_HITS, len(groups))
     if coverage >= RUBRIC_PASS and len(hits) >= min_hits:
         level = probe.level
-    elif coverage >= RUBRIC_PARTIAL and ("jd" not in probe.tags or len(hits) >= min_hits):
+    elif (
+        coverage >= RUBRIC_PARTIAL
+        and probe.level > 1
+        and ("jd" not in probe.tags or len(hits) >= min_hits)
+    ):
         # A job-description question has no code anchor, so one fluent keyword
         # is not enough for partial credit. Two rubric points are required.
-        level = max(1, probe.level - 1)
+        # A level-1 probe has no lower level to step down to: restating one or
+        # two words from the question or resume cannot pass it, so it needs
+        # the pass threshold like every other level.
+        level = probe.level - 1
     else:
         level = None
     return level, coverage, hits, specifics, judged, missing
@@ -598,6 +607,7 @@ def project_decision_inputs(
     verified = [verdict for verdict in verdicts if verdict.status == VERIFIED]
     own_turns = [turn for turn in turns if turn.project == project.name]
     answered = [turn for turn in own_turns if turn.level is not None]
+    attempted = [turn for turn in own_turns if getattr(turn, "outcome", "") != "unanswered"]
     ownership = [turn for turn in own_turns if turn.area == "ownership"]
     ownership_level = max((turn.level or 0 for turn in ownership), default=0)
     ownership_three = any(
@@ -614,6 +624,7 @@ def project_decision_inputs(
         "repo_attached": repo is not None,
         "code_expected": bool(role is None or role.code_expected),
         "answered": len(answered),
+        "attempted": len(attempted),
         "ownership_present": bool(ownership),
         "ownership_level": ownership_level,
         "ownership_level_three": ownership_three,
@@ -711,7 +722,14 @@ def verdict_conditions(inputs: dict) -> list[str]:
     if rule in ("no_answer", "no_answer_no_repo"):
         if not inputs.get("repo_attached"):
             conditions.append("Attach a repository that matches this resume project by name, URL or scope.")
-        conditions.append("Record at least one graded answer for this project.")
+        attempts = int(inputs.get("attempted", 0))
+        if attempts:
+            conditions.append(
+                "An answer reaching level 1 or above for this project would count as a graded answer "
+                "(%d answer(s) were recorded but none reached the rubric)." % attempts
+            )
+        else:
+            conditions.append("Record at least one graded answer (level 1 or above) for this project.")
         return conditions
     if rule == "interview_inconclusive":
         conditions.append(
@@ -809,11 +827,22 @@ def project_verdict(
         return payload
 
     if rule in ("no_answer", "no_answer_no_repo"):
-        why = (
-            "No repository matched this project and no answer was recorded, so authorship cannot be checked."
-            if rule == "no_answer_no_repo"
-            else "No answer was recorded for this project, so authorship is not established."
-        )
+        attempted = int(inputs.get("attempted", 0))
+        if rule == "no_answer_no_repo":
+            if attempted:
+                why = (
+                    "No repository matched this project and its %d recorded answer(s) did not reach level 1, "
+                    "so authorship cannot be checked." % attempted
+                )
+            else:
+                why = "No repository matched this project and no answer was recorded, so authorship cannot be checked."
+        elif attempted:
+            why = (
+                "This project's %d recorded answer(s) did not reach level 1, so authorship is not established."
+                % attempted
+            )
+        else:
+            why = "No answer was recorded for this project, so authorship is not established."
         return result({"reason": why})
 
     if rule == "interview_author":
@@ -933,13 +962,18 @@ def notes_from(verdicts_by_project: dict[str, list[ClaimVerdict]], turns: list[T
                 unclear.append({"text": text, "evidence": verdict.evidence})
     for turn in turns:
         if turn.level is None:
-            unclear.append(
-                {
-                    "text": "Turn %d asked about %s but the answer did not reach the rubric (%s)."
-                    % (turn.number, turn.project, turn.assessment),
-                    "evidence": turn.evidence,
-                }
-            )
+            if getattr(turn, "outcome", "") == "unanswered":
+                text = "Turn %d (%s): no substantive answer was recorded, so nothing was scored." % (
+                    turn.number,
+                    turn.project,
+                )
+            else:
+                text = "Turn %d asked about %s but the answer did not reach the rubric (%s)." % (
+                    turn.number,
+                    turn.project,
+                    turn.assessment,
+                )
+            unclear.append({"text": text, "evidence": turn.evidence})
         elif turn.level >= 3:
             # A job-description question has no repository evidence, so its
             # answer stays in the report's skill level, job fit and turn list
@@ -954,7 +988,24 @@ def notes_from(verdicts_by_project: dict[str, list[ClaimVerdict]], turns: list[T
                 )
     if not turns:
         unclear.append({"text": "No answer was recorded, so no interview evidence exists.", "evidence": []})
-    return {"verified": verified[:20], "contradicted": contradicted[:20], "unclear": unclear[:20]}
+    return {
+        "verified": _dedupe_notes(verified)[:20],
+        "contradicted": _dedupe_notes(contradicted)[:20],
+        "unclear": _dedupe_notes(unclear)[:20],
+    }
+
+
+def _dedupe_notes(items: list[dict]) -> list[dict]:
+    """Drop repeated notes (same text) while keeping the first evidence order."""
+    seen: set[str] = set()
+    out: list[dict] = []
+    for item in items:
+        text = normalize_ws(str(item.get("text", ""))).lower()
+        if text in seen:
+            continue
+        seen.add(text)
+        out.append(item)
+    return out
 
 
 def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> list[dict]:
@@ -977,8 +1028,15 @@ def _heuristics(project_facts: list[tuple[ResumeProject, RepoFacts | None]]) -> 
             "name": "Rubric coverage needed for one level below the probe",
             "raw_value": RUBRIC_PARTIAL,
             "threshold": RUBRIC_PARTIAL,
-            "verdict": "Between this and the pass threshold, one level below is granted; below it, no level.",
+            "verdict": "Between this and the pass threshold, one level below is granted; below it, no level. A level-1 probe has no lower level, so it needs the pass threshold: restating one or two words from the question or resume cannot earn level 1.",
             "source": "Declared in app/engine/scoring.py.",
+        },
+        {
+            "name": "Rubric compound and typo tolerance",
+            "raw_value": "hyphen/slash/space compounds equal; one edit for words of 7+ characters",
+            "threshold": "edit distance <= 1 for length >= 7 with the same first letter",
+            "verdict": "A rubric term written with a hyphen, slash or space matches the other spelling (z-score / z score, rust-wasm / rust wasm, end-to-end / end to end), and a long word may differ by one typo (concensus / consensus). Short technical tokens are never fuzzy-matched.",
+            "source": "Declared in app/engine/util.py (term_hit, within_one_edit).",
         },
         {
             "name": "Code identifiers named but absent from the question",

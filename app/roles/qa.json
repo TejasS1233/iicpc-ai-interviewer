@@ -29,7 +29,7 @@
   ],
   "probes": {
     "understanding": [
-      {"key": "qa_what", "level": 1, "template": "In a few sentences, what is {project}, and what did you test or build in it?", "reason": "Level 1: establish the artifact and the candidate's part."},
+      {"key": "qa_what", "level": 1, "template": "In a few sentences, what is {project}?", "reason": "Level 1: establish the artifact and the candidate's part."},
       {"key": "qa_how", "level": 2, "template": "Walk me through how you designed and ran the checks for {project}.", "reason": "Level 2: a concrete test process."}
     ],
     "ownership": [

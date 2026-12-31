@@ -16,6 +16,15 @@ from .verify import UNVERIFIABLE
 
 MAX_QUESTIONS = 10
 MAX_JD_QUESTIONS = 3
+# At most this many follow-up turns earn a slot in one interview. Follow-ups
+# are depth, not breadth: the fixed plan (every project, ownership, design
+# reasoning, job fit) is reserved first and a follow-up only spends slack.
+MAX_FOLLOW_UPS = 2
+# Turns kept back so job-description requirements are covered on their own,
+# not only through one repository job-fit probe.
+JD_MIN_QUESTIONS = MAX_JD_QUESTIONS
+# Areas the plan must touch before follow-ups may spend the remaining budget.
+RESERVED_AREAS = ("ownership", "design_reasoning", "job_fit")
 
 
 @dataclass
@@ -202,13 +211,17 @@ def should_follow_up(
     visited_areas: set[str],
     contradicted_projects: set[str] | None = None,
     max_questions: int = MAX_QUESTIONS,
+    follow_ups_taken: int = 0,
+    jd_asked: int = 0,
 ) -> bool:
     """Budget-aware planner decision on whether a follow-up earns the next turn.
 
-    Follow-ups never steal turns from unvisited linked projects or unassessed
-    ``job_fit`` requirements, and never chase unanswered/skipped replies. When
-    coverage is satisfied and budget has slack, deeper follow-ups (up to depth 2)
-    are permitted.
+    Follow-ups never steal turns from unvisited linked projects, uncovered
+    skill areas (ownership, design reasoning, job fit) or the job-description
+    requirements the plan reserves, and never chase unanswered/skipped replies.
+    A whole interview gets at most ``MAX_FOLLOW_UPS`` follow-up turns. When
+    coverage is satisfied and budget has slack, deeper follow-ups (up to depth
+    2) are permitted.
     """
     if last_turn is None or not getattr(last_turn, "follow_up", None):
         return False
@@ -222,6 +235,8 @@ def should_follow_up(
         return False
     if not outcome and getattr(last_turn, "level", None) is not None:
         return False
+    if follow_ups_taken >= MAX_FOLLOW_UPS:
+        return False
     remaining_slots = max_questions - turns_taken
     if remaining_slots <= 0:
         return False
@@ -232,14 +247,17 @@ def should_follow_up(
         for name in project_names
         if name not in visited_projects and any(p.project == name for p in remaining_probes)
     ]
-    needs_job_fit = (
-        "job_fit" not in visited_areas
-        and any(p.area == "job_fit" for p in remaining_probes)
-    )
-    reserved = len(unvisited_projects) + (1 if needs_job_fit else 0)
+    uncovered_areas = [
+        area
+        for area in RESERVED_AREAS
+        if area not in visited_areas and any(p.area == area for p in remaining_probes)
+    ]
+    jd_remaining = sum(1 for p in remaining_probes if p.key.startswith("jd_"))
+    jd_needed = min(jd_remaining, max(0, JD_MIN_QUESTIONS - max(0, jd_asked)))
+    reserved = len(unvisited_projects) + len(uncovered_areas) + jd_needed
 
     # Never spend a turn following up on a project already contradicted when
-    # other projects still have no turns or job fit has not been touched.
+    # other projects still have no turns or coverage areas are still open.
     if contradicted_projects and last_turn.project in contradicted_projects:
         if reserved > 0:
             return False
@@ -254,6 +272,10 @@ def should_follow_up(
     # When only one spare turn exists, reserve it for the lead project's
     # follow-up instead of spending it on a secondary project.
     if slack == 1 and primary and getattr(last_turn, "project", "") != primary:
+        return False
+    # A second follow-up on a non-primary project needs at least two spare
+    # turns; one spare turn belongs to the lead project's depth.
+    if depth >= 1 and primary and getattr(last_turn, "project", "") != primary and slack <= 1:
         return False
 
     # When 3+ projects share the fixed budget, cap follow-ups at depth 1 so one

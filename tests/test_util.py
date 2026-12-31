@@ -48,6 +48,22 @@ def test_term_hit_does_not_match_everything():
     assert not term_hit("kubernetes", token_set("a small note taking app"))
 
 
+def test_term_hit_treats_hyphen_slash_and_space_compounds_as_equal():
+    assert term_hit("z-score", token_set("a rolling z score threshold"))
+    assert term_hit("rust-wasm", token_set("edge detectors written as rust wasm nodes"))
+    assert term_hit("javascript/typescript", token_set("I have written Javascript and TypeScript"))
+    assert term_hit("end-to-end", token_set("I owned the feature end-to-end"))
+
+
+def test_term_hit_tolerates_one_typo_in_long_words_only():
+    assert term_hit("consensus", token_set("a multi agent concensus"))
+    assert term_hit("consensu", token_set("multi agent concensus"))
+    assert not term_hit("consensus", token_set("consistent conclusions"))
+    # Short technical tokens are never fuzzy-matched.
+    assert not term_hit("rust", token_set("rest and dust"))
+    assert not term_hit("sql", token_set("sequel"))
+
+
 def test_covered_returns_only_matching_needles():
     hit = covered({"hash", "tombstone", "redis"}, token_set("hash table with tombstones"))
     assert hit == {"hash", "tombstone"}

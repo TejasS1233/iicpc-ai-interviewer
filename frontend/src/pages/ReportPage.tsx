@@ -203,10 +203,10 @@ export function ReportPage() {
           </section>
           <section className="panel">
             <div className="spread"><h2>Job fit</h2><button onClick={()=>ctrl.selectTab("job_fit")}>All requirements <ArrowRightIcon/></button></div>
-            <p className="fit-count"><strong>{assessed.length} of {requirements.length}</strong> requirements assessed</p>
+            <p className="fit-count"><strong>{assessed.length} of {requirements.length}</strong> requirements assessed <span className="muted">— coverage, not a fit score</span></p>
             {meter(requirements.length,assessed.length)}
             {best ? <>
-              <div className="spread mt-[28px]"><h3>{best.heading || best.detail}</h3><span className="text-ev-lav shrink-0">Level {best.level} of 4</span></div>
+              <div className="spread mt-[28px]"><h3>{best.heading || best.detail}</h3><span className="text-ev-lav shrink-0">Level {best.level} of 4 on this requirement</span></div>
               <p className="mt-2 muted">{best.reason || (best.heading ? best.detail : "")}</p>
             </> : (
               <p className="muted mt-6">

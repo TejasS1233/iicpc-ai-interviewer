@@ -14,7 +14,7 @@ from ..ingest.roles import RoleConfig
 from . import metrics as metrics_mod
 from .repo import CodeFile, RepoFacts
 from .resume import Requirement, ResumeProject
-from .util import content_terms, normalize_ws, stem, tokens, unique
+from .util import STOPWORDS, content_terms, normalize_ws, stem, unique
 from .verify import UNVERIFIABLE, code_evidence, commit_evidence, declared_dependencies
 
 MECHANISM = ("step", "loop", "call", "function", "update", "check", "read", "write", "return", "store", "send", "parse")
@@ -36,6 +36,70 @@ REQUIREMENT_WORDS = frozenset(
     one least more able comfortable ease later
     """.split()
 )
+
+# Words that describe how a requirement or resume line is phrased rather than
+# what a project or answer must show. They are dropped before stemmed so junk
+# stems ("solid", "grasp", "acros", "s") never become rubric points.
+_GENERIC_RUBRIC_WORDS = REQUIREMENT_WORDS | frozenset(
+    """
+    across along around behind below beneath beside beyond during through throughout
+    within without toward towards upon per via etc eg ie vs also just really very
+    thing things stuff lot lots kind kinds type types part parts way ways
+    solid grasp clear comfort comfortable hands-on one more least able ease
+    amd s t d ll ve re
+    developed develop developing designed designing create created creating
+    implemented implementing shipped shipping leverage leveraged using utilized
+    orchestrated orchestrate simulating simulated validated validate auditing
+    programming programm skill skills language languages
+    """.split()
+)
+
+# Two-letter (or one-letter) technology names that must not be mistaken for
+# noise by the minimum-length check in _ordered_terms.
+_SHORT_TECH_WORDS = frozenset("go js ts ai ml ui ux db qa os ci cd c r".split())
+
+# Extra words that are too generic to count as a description of what a project
+# is or does (README prose filler, not requirement vocabulary).
+_WHAT_NOISE_WORDS = _GENERIC_RUBRIC_WORDS | frozenset(
+    """
+    against submit submits compiles compile compil builds build repo project
+    system systems data layer layers demo single began evolved understand
+    subscriber subscribers node nodes record records reference results result
+    code codes fast live real-time started start
+    """.split()
+)
+
+
+def _ordered_terms(text: str, limit: int | None = None) -> list[str]:
+    """Distinctive, stemmed terms in order of first appearance.
+
+    Function words, job-description boilerplate and short filler are dropped
+    before stemming; compounds such as ``z-score`` or ``rust-wasm`` and
+    symbols such as ``c++`` or ``c#`` stay intact.
+    """
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in re.findall(r"[A-Za-z0-9_+#][A-Za-z0-9_+#.\-/]*", text or ""):
+        word = raw.lower().strip(".-/")
+        if not word or word in STOPWORDS or word in _GENERIC_RUBRIC_WORDS:
+            continue
+        alnum = re.sub(r"[^a-z0-9]", "", word)
+        if alnum.isdigit():
+            continue
+        if len(alnum) < 3 and word not in _SHORT_TECH_WORDS and not any(mark in word for mark in "+#"):
+            continue
+        if "." in word:
+            term = ".".join(stem(part) for part in word.split(".") if part)
+        else:
+            term = stem(word)
+        if not term or term in seen or term in _GENERIC_RUBRIC_WORDS:
+            continue
+        seen.add(term)
+        out.append(term)
+        if limit is not None and len(out) >= limit:
+            break
+    return out
+
 
 TOPICS = (
     ("persistence", re.compile(r"\b(?:fsync|flush|write[- ]ahead|\bwal\b|journal|checkpoint|recover|snapshot|commit)\b", re.IGNORECASE),
@@ -271,6 +335,55 @@ def _literal(repo: RepoFacts) -> tuple[str, int, str, str] | None:
     return path, number, value, name
 
 
+def _readme_overview(lines: list[str], limit_lines: int = 24) -> str:
+    """The intro paragraph of a README, stopping at the first section heading.
+
+    Taking only the opening block keeps install commands, code fences and
+    later implementation detail out of the level-1 "what is this" rubric.
+    """
+    out: list[str] = []
+    seen_title = False
+    for line in lines[:limit_lines]:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            break
+        if stripped.startswith("#"):
+            if stripped.startswith("# ") and not seen_title and not out:
+                seen_title = True
+                out.append(line)
+                continue
+            break
+        out.append(line)
+    return " ".join(out)
+
+
+def _what_domain_terms(project: ResumeProject, overview: str, language_terms: set[str]) -> list[str]:
+    """Distinctive description terms for the level-1 "what does it do" rubric.
+
+    Terms are ranked by how many independent sources mention them (descriptor,
+    each resume claim, and the README intro, weighted double) so a project's
+    central ideas beat incidental words. The project identifier and language
+    are covered by their own rubric groups and are excluded here.
+    """
+    identifier = set(_ordered_terms(project.name, limit=1))
+    scores: dict[str, int] = {}
+
+    def add(text: str, weight: int) -> None:
+        for term in _ordered_terms(text):
+            if term in identifier or term in language_terms or term in _WHAT_NOISE_WORDS:
+                continue
+            if len(term) < 4:
+                continue
+            scores[term] = scores.get(term, 0) + weight
+
+    add(project.descriptor or "", 1)
+    for claim in project.claims:
+        add(claim.text or claim.quote or "", 1)
+    add(overview, 2)
+    ranked = sorted(scores.items(), key=lambda pair: (-pair[1], -len(pair[0]), pair[0]))
+    return [term for term, _score in ranked[:4]]
+
+
 def build_probes(
     repo: RepoFacts,
     project: ResumeProject,
@@ -292,15 +405,21 @@ def build_probes(
         what_evidence = (_block(repo, core.path, 1, min(3, len(core.lines))),)
     else:
         what_evidence = ()
-    overview_text = " ".join(readme.lines[:12]) if readme is not None else (core.text if core is not None else "")
+    overview = _readme_overview(readme.lines if readme is not None else [])
+    if not overview and core is not None:
+        overview = " ".join(core.lines[:8])
     language_terms = set(_language_group(language_name))
-    domain: list[str] = []
-    for term in _frequent_terms(overview_text, 12):
-        if term in language_terms or "/" in term or "." in term or term in domain:
-            continue
-        domain.append(term)
-        if len(domain) == 4:
-            break
+    # Level 1 asks for two things: what the project is (its identifier, and
+    # distinctive things it does) and what it was built with (the language).
+    # Each group is one idea; synonyms inside a group count once. Duplicated
+    # single-word groups used to double-count the project name and let a bare
+    # restatement pass, so identifier, language and domain terms are disjoint.
+    identifier = _ordered_terms(project.name, limit=1) or [project.name.lower()]
+    what_groups: list[tuple[str, ...]] = [
+        tuple(identifier),
+        _language_group(language_name),
+        *((term,) for term in _what_domain_terms(project, overview, language_terms)),
+    ]
     probes.append(
         Probe(
             key="what",
@@ -310,7 +429,7 @@ def build_probes(
             question="In a few sentences, what does %s do, and what did you build it with?" % project.name,
             reason="Level 1 of the skill scale: describe what the project does. This is the baseline every later answer is compared with.",
             evidence=what_evidence,
-            rubric=((project.name.lower(),), _language_group(language_name), *((term,) for term in domain)),
+            rubric=tuple(what_groups[:6]),
             follow_up="Name one thing a user can do with it that the code makes possible.",
             tags=("what",),
         )
@@ -987,13 +1106,45 @@ def build_unverified_probes(
 
 
 def _requirement_rubric(requirement: Requirement, role: RoleConfig | None) -> tuple[tuple[str, ...], ...]:
-    groups: list[tuple[str, ...]] = [(term,) for term in sorted(content_terms(requirement.text) | set(tokens(requirement.text)))]
+    """Rubric points for one job requirement: its own distinctive terms plus
+    the role ontology's synonyms for concepts the requirement really names.
+
+    Boilerplate such as "solid", "grasp" or "one" is dropped, and concept
+    synonyms are added only when the requirement matches at least two surface
+    forms of the concept (or names the concept itself). A phrase that merely
+    brushes an unrelated concept ("end-to-end" touching testing) does not
+    dilute the rubric.
+    """
+    groups: list[tuple[str, ...]] = [(term,) for term in _ordered_terms(requirement.text)]
+    if not groups:
+        # Every word was boilerplate ("Strong communication skills"): fall
+        # back to the content words so the requirement is still answerable.
+        fallback = sorted(content_terms(requirement.text) - _GENERIC_RUBRIC_WORDS)
+        groups = [(term,) for term in fallback[:4]]
     if role is not None:
+        lowered = requirement.text.lower()
         for concept in role.concept_for(requirement.text):
             forms = role.expand((concept,))
-            if forms:
+            if not forms:
+                continue
+            label = concept.replace("_", " ")
+            hits = {
+                form.lower()
+                for form in forms
+                if len(form) >= 2 and re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(form.lower()), lowered)
+            }
+            if label in lowered or len(hits) >= 2:
                 groups.append(forms)
-    return tuple(groups[:8])
+    out: list[tuple[str, ...]] = []
+    seen: set[str] = set()
+    for group in groups:
+        if not group or group[0] in seen:
+            continue
+        seen.add(group[0])
+        out.append(group)
+        if len(out) >= 8:
+            break
+    return tuple(out)
 
 
 def build_jd_probes(
@@ -1051,21 +1202,44 @@ def _claim_evidence(project: ResumeProject, limit: int = 2) -> tuple[dict, ...]:
     return tuple(out)
 
 
-def _claim_terms(project: ResumeProject, limit: int = 3) -> tuple[tuple[str, ...], ...]:
-    counts: dict[str, int] = {}
-    for claim in project.claims:
-        for term in content_terms(claim.text):
-            counts[term] = counts.get(term, 0) + 1
-    ranked = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
-    return tuple((term,) for term, _count in ranked[:limit])
+def _claim_terms(project: ResumeProject, limit: int = 4) -> tuple[tuple[str, ...], ...]:
+    """Distinctive terms from the project's name, descriptor and claims.
+
+    Name and descriptor terms come first (the candidate should at least be
+    able to say what the project is and what it is built with), then the
+    distinctive technology and domain words from the resume claims in the
+    order they appear. Boilerplate and short filler are dropped.
+    """
+    header = _ordered_terms("%s %s" % (project.name or "", project.descriptor or ""))
+    claims = " ".join((claim.text or claim.quote or "") for claim in project.claims)
+    ordered = header + [term for term in _ordered_terms(claims) if term not in set(header)]
+    return tuple((term,) for term in ordered[:limit])
 
 
 def _claim_rubric(project: ResumeProject, area: str, role: RoleConfig | None) -> tuple[tuple[str, ...], ...]:
-    groups: list[tuple[str, ...]] = list(role.rubric(area)) if role is not None else []
-    groups.extend(_claim_terms(project))
+    groups: list[tuple[str, ...]] = []
+    name_terms = _ordered_terms(project.name, limit=3)
+    if name_terms:
+        groups.append(tuple(name_terms))
+    descriptor = [term for term in _ordered_terms(project.descriptor or "") if term not in set(name_terms)]
+    if descriptor:
+        groups.append(tuple(descriptor[:3]))
+    if role is not None:
+        groups.extend(list(role.rubric(area)))
+    known = {group[0] for group in groups}
+    groups.extend(group for group in _claim_terms(project) if group and group[0] not in known)
     if not groups:
         groups.append(tuple(AREA_FALLBACK.get(area, ("because", "then", "result"))))
-    return tuple(groups)
+    out: list[tuple[str, ...]] = []
+    seen: set[str] = set()
+    for group in groups:
+        if not group or group[0] in seen:
+            continue
+        seen.add(group[0])
+        out.append(group)
+        if len(out) >= 9:
+            break
+    return tuple(out)
 
 
 AREA_FALLBACK = {
@@ -1199,6 +1373,13 @@ ITEM_QUESTION = {
         ("won", "award", "selected", "ranked", "built", "led", "submitted", "project", "competition", "result", "team"),
         "What did {name} require that most other people did not do?",
     ),
+    "open_source": (
+        "ownership",
+        2,
+        "You list {name}. Which contribution are you most proud of, what did you change, and how was it reviewed or merged?",
+        ("contributed", "merged", "pull", "commit", "review", "maintained", "published", "package", "upstream", "issue", "tested", "repository"),
+        "Which part of that {name} work was your own change rather than a teammate's or a maintainer's?",
+    ),
     "languages": (
         "understanding",
         2,
@@ -1319,15 +1500,22 @@ def _fill(template: str, project: ResumeProject, role: RoleConfig, area: str) ->
 
 
 def _claim_follow_up(key: str, project: ResumeProject) -> str:
+    """A concrete follow-up prompt tied to the project's own claims.
+
+    The interview layer quotes the candidate's actual answer in front of this
+    prompt, so the wording name-checks the project and leaves room for the
+    answer to be referenced rather than repeating one static sentence.
+    """
+    subject = _short_name(project.name, 48)
     if key == "what":
-        return "Which part of %s would a user notice first if it were missing?" % project.name
+        return "For %s, which single feature matters most to a user, and what in your own work makes it work?" % subject
     if key == "how":
-        return "Which step in that process took the most attempts?"
+        return "For %s, which step of that process took the most attempts, and what changed on the last try?" % subject
     if key == "ownership_history":
-        return "Name one part you changed more than once, and say what changed."
+        return "In %s, which part did you write yourself, and what did someone else contribute?" % subject
     if key == "why_choice":
-        return "What did the alternative cost, and how did you know to reject it?"
-    return "What would you keep exactly as it is?"
+        return "In %s, what did the alternative cost, and how did you know to reject it?" % subject
+    return "In %s, what would you keep exactly as it is, and why?" % subject
 
 
 def _commits_by(repo: RepoFacts, name: str):

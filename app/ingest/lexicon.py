@@ -162,11 +162,11 @@ SECTION_ALIASES = {
     "PROJECT EXPERIENCE": "projects",
     "PROJECT WORK EXPERIENCE": "projects",
     "ACADEMIC PROJECT WORK": "projects",
-    "OPEN SOURCE": "projects",
+    "OPEN SOURCE": "open_source",
     "OPEN SOURCE PROJECTS": "projects",
-    "OPEN SOURCE CONTRIBUTIONS": "projects",
-    "OPEN-SOURCE CONTRIBUTIONS": "projects",
-    "OPEN SOURCE CONTRIBUTION": "projects",
+    "OPEN SOURCE CONTRIBUTIONS": "open_source",
+    "OPEN-SOURCE CONTRIBUTIONS": "open_source",
+    "OPEN SOURCE CONTRIBUTION": "open_source",
     "PORTFOLIO": "projects",
     "PROJECTS AND EXPERIENCE": "projects",
     "SELECTED WORK": "projects",
@@ -228,7 +228,7 @@ SECTION_ALIASES = {
     "RELEVANT PROJECTS": "projects",
     "INTERNSHIP PROJECTS": "projects",
     "PROJECTS AND RESEARCH": "projects",
-    "OPEN SOURCE WORK": "projects",
+    "OPEN SOURCE WORK": "open_source",
     "SELECTED WORK EXPERIENCE": "experience",
     "MANAGEMENT EXPERIENCE": "experience",
     "TEACHING EXPERIENCE": "experience",
@@ -363,7 +363,7 @@ UNVERIFIABLE_KINDS = frozenset({"usage", "award", "collaboration", "deployment",
 # certifications, publications, volunteering, languages, awards, coursework).
 # A repository can never confirm or refute a credential or a publication, so
 # these are always recorded as unverifiable and become interview questions.
-ITEM_CLAIM_KINDS = frozenset({"credential", "publication", "education", "activity", "language", "award", "coursework"})
+ITEM_CLAIM_KINDS = frozenset({"credential", "publication", "education", "activity", "language", "award", "coursework", "contribution"})
 
 # Data for tiering non-project items. Tier 1 is a strong external credential,
 # tier 2 is supporting education or a non-peer-reviewed item, tier 3 is

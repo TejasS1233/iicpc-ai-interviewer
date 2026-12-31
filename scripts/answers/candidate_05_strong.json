@@ -3,11 +3,11 @@
   "turns": [
     {
       "question": null,
-      "answer": "SprintBoard is a project I wrote myself. The main pieces are sprintboard, javascript and board. It also has card, plain and task."
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are sprintboard, javascript and board. It also has task, framework and node.js."
     },
     {
       "question": null,
-      "answer": "timetable-ics is a project I wrote myself. The main pieces are timetable-ics, javascript and calendar. It also has timetable, 2026-08-03 and 2026-11-27."
+      "answer": "timetable-ics is a project I wrote myself. The main pieces are timetable-ic, javascript and timetable. It also has file, calendar and clas."
     },
     {
       "question": null,
@@ -19,7 +19,7 @@
     },
     {
       "question": null,
-      "answer": "SprintBoard is a project I wrote myself. The main pieces are async, asynchronou and await. It also has code, comfortable, includ and javascript."
+      "answer": "SprintBoard is a project I wrote myself. The main pieces are javascript, modern and asynchronou. It also has code, promis, async and await."
     },
     {
       "question": null,
@@ -27,7 +27,7 @@
     },
     {
       "question": null,
-      "answer": "In my own work I did this myself. The main pieces are able, debug and framework. It also has handl, hide, http and node.j."
+      "answer": "In my own work I did this myself. The main pieces are node.js, debug and small. It also has http, rely, framework and hide."
     },
     {
       "question": null,

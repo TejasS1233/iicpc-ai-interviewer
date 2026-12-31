@@ -85,23 +85,99 @@ def token_set(text: str) -> set[str]:
     return set(tokens(text))
 
 
+def _compound_parts(text: str) -> list[str]:
+    """Split hyphen/slash compounds and plain spaces into words.
+
+    Underscores are kept inside identifiers: ``cache_item`` is one token, not
+    evidence for both "cache" and "item" in claim verification.
+    """
+    spaced = re.sub(r"[-/]+", " ", text.lower())
+    return [part.strip(".'") for part in spaced.split() if part.strip(".'")]
+
+
+def _fold(text: str) -> str:
+    """Separator-free lower-case key so 'z-score' and 'z score' agree."""
+    return re.sub(r"[-/\s]+", "", text.lower())
+
+
+def within_one_edit(left: str, right: str) -> bool:
+    """True when two long words differ by at most one insertion, deletion or substitution.
+
+    Only words of seven or more characters qualify, so short technical tokens
+    ("go", "sql", "test") never match a different word by a typo tolerance.
+    """
+    if left == right:
+        return True
+    if min(len(left), len(right)) < 7 or left[0] != right[0]:
+        return False
+    if abs(len(left) - len(right)) > 1:
+        return False
+    i = j = edits = 0
+    while i < len(left) and j < len(right):
+        if left[i] == right[j]:
+            i += 1
+            j += 1
+            continue
+        edits += 1
+        if edits > 1:
+            return False
+        if len(left) > len(right):
+            i += 1
+        elif len(right) > len(left):
+            j += 1
+        else:
+            i += 1
+            j += 1
+    edits += (len(left) - i) + (len(right) - j)
+    return edits <= 1
+
+
 def term_hit(term: str, haystack: set[str]) -> bool:
     """Whether a term is represented in a token set.
 
-    Three tolerances, in order of strength: the term is present; a part of a
-    hyphenated compound is present ("write-ahead" vs "wal" is handled by the
-    caller's synonyms, "open-addressing" vs "open addressing" here); or a token
-    shares a six-character prefix ("recovery" vs "recover", "checksums" vs
-    "checksum" after stemming).
+    Tolerances, in order of strength: the term is present; a compound term
+    matches across hyphen/space/slash spellings ("z-score" vs "z score",
+    "rust-wasm" vs "rust wasm"); a hyphen/slash compound is covered when each
+    of its parts is present; a long word may differ by one typo
+    ("concensus" vs "consensus"); or a token shares a six-character prefix
+    ("recovery" vs "recover", "checksums" vs "checksum" after stemming).
     """
     if term in haystack:
         return True
-    parts = [part for part in re.split(r"[-_/]", term) if len(part) >= 4]
-    if parts and all(any(part == token or (len(part) >= 6 and token.startswith(part[:6])) for token in haystack) for part in parts):
+    parts = _compound_parts(term)
+    if not parts:
+        return False
+    # Build a separator-normalised view of the haystack so a term written with
+    # spaces or hyphens matches an answer written the other way.
+    view: set[str] = set()
+    joined: set[str] = set()
+    for token in haystack:
+        token_parts = _compound_parts(token) or [token.lower()]
+        for part in token_parts:
+            view.add(part)
+            view.add(stem(part))
+        joined.add(_fold(token))
+    folded_term = _fold(term)
+    if len(parts) > 1 and folded_term and any(folded_term in item for item in joined):
+        return True
+    if all(
+        any(
+            variant in view
+            or (len(variant) >= 7 and any(within_one_edit(variant, token) for token in view))
+            for variant in (part, stem(part))
+        )
+        for part in parts
+    ):
+        return True
+    long_parts = [part for part in parts if len(part) >= 4]
+    if long_parts and all(
+        any(part == token or (len(part) >= 6 and token.startswith(part[:6])) for token in view)
+        for part in long_parts
+    ):
         return True
     if len(term) >= 6:
         prefix = term[:6]
-        return any(token.startswith(prefix) and abs(len(token) - len(term)) <= 4 for token in haystack)
+        return any(token.startswith(prefix) and abs(len(token) - len(term)) <= 4 for token in view)
     return False
 
 

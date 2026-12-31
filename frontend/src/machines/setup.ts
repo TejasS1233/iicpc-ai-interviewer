@@ -30,8 +30,25 @@ function looksLikeRepoLink(url: string): boolean {
   }
 }
 
-/** Repository links already present in a parsed resume: project URLs first, then
- * header/detail links that look like owner/repo links. */
+const CODE_HOST = /(?:^|\.)(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|sr\.ht|git\.sr\.ht)$/i
+
+function looksLikeProjectRepo(url: string): boolean {
+  if (!looksLikeRepoLink(url)) return false
+  try {
+    const host = new URL(url.trim()).hostname.toLowerCase()
+    if (CODE_HOST.test(host)) return true
+  } catch {
+    return false
+  }
+  // Non-code hosts are only treated as repositories when both path segments
+  // are plain names (no account/verify/certificate routes).
+  const path = new URL(url.trim()).pathname.split("/").filter(Boolean)
+  return path.length >= 2 && path.length <= 3 && !/(?:account|accomplishments|verify|certificate|certificates|certification|specialization|learn|course|courses)/i.test(url)
+}
+
+/** Repository links attached to resume projects. Header, certificate and
+ * upstream contribution links are deliberately left out: they are not the
+ * candidate's own repositories and must not be probed as if they were. */
 export function reposFromResume(parsed: ResumeParseResponse | null): RepoInputDto[] {
   if (!parsed) return []
   const seen = new Set<string>()
@@ -39,7 +56,7 @@ export function reposFromResume(parsed: ResumeParseResponse | null): RepoInputDt
   const add = (url: string, nameHint?: string) => {
     const cleaned = url.trim()
     const key = normalizeLink(cleaned)
-    if (!looksLikeRepoLink(cleaned) || seen.has(key)) return
+    if (!looksLikeProjectRepo(cleaned) || seen.has(key)) return
     seen.add(key)
     found.push({
       name: (nameHint || repoNameFromUrl(cleaned) || "Repository").trim(),
@@ -54,7 +71,6 @@ export function reposFromResume(parsed: ResumeParseResponse | null): RepoInputDt
     const name = typeof project.name === "string" ? project.name : ""
     if (url) add(url, repoNameFromUrl(url) || name)
   }
-  for (const link of parsed.links) add(link)
   return found
 }
 
@@ -116,13 +132,13 @@ export function createEmptySetupDraft(patch?: Partial<SetupDraft>): SetupDraft {
     mode: "copilot",
     role: "interviewer",
     repos: [],
-    fetchRemote: false,
+    fetchRemote: true,
     questionLimitSeconds: 180,
     totalLimitMinutes: 30,
     extraTimePercent: 0,
     linkTtlHours: 24,
     cameraEnabled: false,
-    sttEnabled: false,
+    sttEnabled: true,
     practice: false,
     ...patch,
   }

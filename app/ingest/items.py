@@ -37,6 +37,7 @@ ITEM_SECTIONS = (
     "publications",
     "activities",
     "achievements",
+    "open_source",
     "languages",
     "coursework",
 )
@@ -47,6 +48,7 @@ SECTION_CLAIM_KIND = {
     "publications": "publication",
     "activities": "activity",
     "achievements": "award",
+    "open_source": "contribution",
     "languages": "language",
     "coursework": "coursework",
 }
@@ -123,6 +125,8 @@ def tier_for(section: str, text: str) -> int:
         return 3
     if section == "achievements":
         return 1 if _PRESTIGE.search(lowered) else 2
+    if section == "open_source":
+        return 2 if ("merged" in lowered or "maintained" in lowered or "published" in lowered) else 3
     # activities, languages, coursework
     return 3
 
@@ -254,6 +258,11 @@ def _blocks(section: str, lines: list) -> list[list]:
                 # A bulleted degree (for example "Bachelor of Science ...")
                 # belongs to the entry above it, not to a new block.
                 make_new = False
+        elif section == "open_source":
+            # Open-source sections are prose bullets; a wrapped continuation
+            # can start with an acronym ("AMD GAIA ...") and is not a new entry.
+            current_text = " ".join(_clean_line(item.text) for item in current)
+            make_new = blank_before and current_text.rstrip().endswith((".", ";"))
         else:
             # activities and achievements: a bullet describes the entry above.
             if bullet:
@@ -275,6 +284,8 @@ def _base_name(section: str, block: list) -> str:
         return "Languages"
     if section == "coursework":
         return "Coursework"
+    if section == "open_source":
+        return "Open Source Contributions"
     first = _clean_line(block[0].text).replace("\xad", "-")
     cleaned = _LEADING_DATE.sub("", first).strip()
     if section == "publications":

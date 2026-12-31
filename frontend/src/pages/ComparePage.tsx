@@ -18,7 +18,7 @@ import { LevelMeter } from "../components/LevelMeter"
 import { VerdictBadge } from "../components/VerdictBadge"
 import { Button } from "../components/ui/button"
 import { useCompareController } from "../controllers/useCompareController"
-import { RANKING_RULES, computeJobFitLevel } from "../lib/compare-selectors"
+import { RANKING_RULES, computeJobFitLevel, formatJobFitCoverage } from "../lib/compare-selectors"
 import { formatRelativeCompleted } from "../lib/date"
 import { formatClock } from "../lib/integrity"
 import { formatVerdictLabel, normalizeVerdictKey } from "../lib/verdict"
@@ -161,8 +161,11 @@ export function ComparePage() {
                       <span>
                         <LevelMeter level={entry.skills.design_reasoning} />
                       </span>
-                      <span>
+                      <span className="block">
                         <LevelMeter level={jobFitLevel} />
+                        <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                          {formatJobFitCoverage(entry.detail?.job_fit)}
+                        </span>
                       </span>
                       <span className="flex justify-end text-muted-foreground">
                         <CaretRightIcon weight="fill" className="h-[15px] w-[15px]" aria-hidden="true" />
@@ -423,8 +426,13 @@ export function ComparePage() {
                   labelVariant="level"
                 />
               </div>
-              <div className="flex h-[45px] items-center justify-between gap-4 text-[13.5px]">
-                <span className="text-foreground">Job fit</span>
+              <div className="flex min-h-[45px] items-center justify-between gap-4 py-2 text-[13.5px]">
+                <span className="text-foreground">
+                  Job fit
+                  <span className="mt-0.5 block text-[11.5px] font-normal text-muted-foreground">
+                    {formatJobFitCoverage(activeDetailEntry.detail?.job_fit)} — coverage, not a fit score
+                  </span>
+                </span>
                 <LevelMeter
                   level={computeJobFitLevel(activeDetailEntry.detail?.job_fit)}
                   size="lg"

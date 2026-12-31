@@ -148,7 +148,7 @@
       {
         "key": "role_what",
         "level": 1,
-        "template": "In a few sentences, what is {project}, and what was your role in it?",
+        "template": "In a few sentences, what is {project}?",
         "reason": "Level 1: establish the artifact and the candidate's part in it."
       },
       {

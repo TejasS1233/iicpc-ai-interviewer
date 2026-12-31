@@ -39,6 +39,21 @@ _MIME_EXT = {
     "audio/mpeg": ".mp3",
 }
 _STAMP = re.compile(r"\[?\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}\s*-->\s*\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}\]?")
+_BUNDLED_ROOT = ".tools"
+
+
+def _repo_root() -> str:
+    return str(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+
+def _bundled_candidates(relative_globs: list[str]) -> list[str]:
+    import glob
+
+    root = _repo_root()
+    found: list[str] = []
+    for pattern in relative_globs:
+        found.extend(sorted(glob.glob(os.path.join(root, pattern), recursive=True)))
+    return found
 
 
 def _flag(name: str) -> bool:
@@ -64,7 +79,47 @@ def _stt_binary() -> tuple[str | None, str]:
         found = shutil.which(name)
         if found:
             return found, ""
+    for candidate in _bundled_candidates(
+        [
+            os.path.join(_BUNDLED_ROOT, "stt", "whisper", "Release", "whisper-cli.exe"),
+            os.path.join(_BUNDLED_ROOT, "stt", "whisper", "*", "whisper-cli.exe"),
+            os.path.join(_BUNDLED_ROOT, "stt", "**", "whisper-cli.exe"),
+            os.path.join(_BUNDLED_ROOT, "stt", "**", "whisper-cli"),
+        ]
+    ):
+        if os.path.isfile(candidate):
+            return candidate, ""
     return None, "Install whisper.cpp (whisper-cli) or set INTERVIEW_STT_CMD."
+
+
+def _ffmpeg_binary() -> str | None:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for candidate in _bundled_candidates(
+        [
+            os.path.join(_BUNDLED_ROOT, "ffmpeg", "**", "ffmpeg.exe"),
+            os.path.join(_BUNDLED_ROOT, "ffmpeg", "**", "ffmpeg"),
+        ]
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _model_path() -> str:
+    explicit = os.environ.get("INTERVIEW_STT_MODEL", "").strip()
+    if explicit:
+        return explicit
+    root = _repo_root()
+    for relative in (
+        os.path.join(_BUNDLED_ROOT, "models", "ggml-base.en.bin"),
+        os.path.join("models", "ggml-base.en.bin"),
+    ):
+        candidate = os.path.join(root, relative)
+        if os.path.isfile(candidate):
+            return candidate
+    return os.path.join(root, "models", "ggml-base.en.bin")
 
 
 def status() -> dict:
@@ -79,7 +134,7 @@ def status() -> dict:
     binary, problem = _stt_binary()
     if binary is None:
         return {"configured": False, "hint": problem}
-    model = os.environ.get("INTERVIEW_STT_MODEL", "").strip() or os.path.join("models", "ggml-base.en.bin")
+    model = _model_path()
     if not os.path.isfile(model):
         return {
             "configured": False,
@@ -109,9 +164,64 @@ def _clean_transcript(stdout: str) -> str:
     lines = []
     for line in (stdout or "").splitlines():
         text = _STAMP.sub(" ", line).strip()
-        if text and not text.startswith(("whisper_", "system_info", "main:", "ggml_")):
-            lines.append(text)
-    return " ".join(" ".join(lines).split())[:MAX_TEXT_CHARS]
+        if not text or text.startswith(("whisper_", "system_info", "main:", "ggml_")):
+            continue
+        # whisper-cli wraps each segment in double quotes; drop only the
+        # wrapping pair so quoted speech inside an answer survives.
+        if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+            text = text[1:-1].strip()
+        if not text or re.fullmatch(r"\[[^\]]+\]", text):
+            continue
+        lines.append(text)
+    joined = " ".join(" ".join(lines).split())
+    if len(joined) >= 2 and joined[0] == '"' and joined[-1] == '"':
+        joined = joined[1:-1].strip()
+    return joined[:MAX_TEXT_CHARS]
+
+
+def _to_wav(source: str, extension: str) -> tuple[str | None, str]:
+    """Convert a browser recording to 16 kHz mono WAV when needed."""
+    if extension == ".wav":
+        return source, ""
+    binary = _ffmpeg_binary()
+    if not binary:
+        return None, "ffmpeg is required to convert recorded audio; install ffmpeg or add it under .tools/ffmpeg."
+    converted = source + ".16k.wav"
+    argv = [
+        binary,
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        source,
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        converted,
+    ]
+    try:
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            env=dict(os.environ, INTERVIEW_ALLOW_NETWORK="0"),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, "Audio conversion could not run: %s" % error
+    if done.returncode != 0 or not os.path.isfile(converted):
+        try:
+            if os.path.isfile(converted):
+                os.remove(converted)
+        except OSError:
+            pass
+        return None, "Audio conversion failed: %s" % (done.stderr or done.stdout)[-300:].strip()
+    return converted, ""
 
 
 def transcribe(audio_base64, mime: str = "audio/webm") -> dict:
@@ -126,6 +236,7 @@ def transcribe(audio_base64, mime: str = "audio/webm") -> dict:
         return reply
     extension = _MIME_EXT.get((mime or "").split(";")[0].strip().lower(), ".webm")
     path = ""
+    converted = ""
     try:
         with tempfile.NamedTemporaryFile(prefix="evident-stt-", suffix=extension, delete=False) as handle:
             handle.write(data)
@@ -138,11 +249,17 @@ def transcribe(audio_base64, mime: str = "audio/webm") -> dict:
             if binary is None:
                 reply["error"] = missing
                 return reply
-            model = os.environ.get("INTERVIEW_STT_MODEL", "").strip() or os.path.join("models", "ggml-base.en.bin")
+            model = _model_path()
             if not os.path.isfile(model):
                 reply["error"] = "The local speech-to-text model file is missing: %s" % model
                 return reply
-            argv = [binary, "-m", model, "-f", path, "-nt"]
+            audio_path, problem = _to_wav(path, extension)
+            if audio_path is None:
+                reply["error"] = problem
+                return reply
+            if audio_path != path:
+                converted = audio_path
+            argv = [binary, "-m", model, "-f", audio_path, "-nt"]
         try:
             done = subprocess.run(
                 argv,
@@ -166,11 +283,12 @@ def transcribe(audio_base64, mime: str = "audio/webm") -> dict:
             reply["error"] = "The local speech-to-text command returned no text."
         return reply
     finally:
-        if path:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+        for leftover in (path, converted):
+            if leftover:
+                try:
+                    os.remove(leftover)
+                except OSError:
+                    pass
 
 
 # ------------------------------------------------------------------ face count

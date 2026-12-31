@@ -614,7 +614,10 @@ Scoring keeps the same thresholds. A rubric word inside a negated clause no
 longer counts: `_term_is_negated` splits the answer into clauses and checks
 for a negation marker before the hit (up to eight words) or after it (up to
 three words), with common idioms such as "no doubt" excluded. A weak answer
-gets up to two follow-ups on the same probe. Both may be written by the local
+can get a follow-up on the same probe, but the whole interview is capped at
+two follow-up turns (`MAX_FOLLOW_UPS = 2`) and follow-ups never take slots
+reserved for unvisited projects, ownership, design reasoning, job fit or the
+`JD_MIN_QUESTIONS = 3` job-description probes. Each may be written by the local
 model from the missing concept and the code identifiers; the second sees the
 first follow-up question and asks again for what is still missing. The project
 name stays the first anchor, and other code identifiers are ranked by shared

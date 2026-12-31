@@ -1,7 +1,7 @@
 """Follow-up quality: B1 grounded deterministic fallbacks, A2 continuity and B2 budget."""
 from __future__ import annotations
 
-from app.copilot import Interviewer
+from app.copilot import Interviewer, _is_refusal
 from app.engine import planner
 from app.engine.probes import Probe
 from app.engine.scoring import TurnRecord
@@ -266,3 +266,86 @@ def test_planner_protects_unvisited_projects_before_a_secondary_follow_up():
         visited_projects={"A"},
         visited_areas={"understanding", "ownership", "design_reasoning", "job_fit"},
     )
+
+
+def test_follow_ups_are_capped_across_the_whole_interview():
+    weak = _turn(
+        number=2,
+        outcome="below",
+        level=None,
+        project="Ledger",
+        probe_key="how",
+        answer="It reads a file and writes some rows.",
+        follow_up="Can you explain?",
+        question="How does Ledger work?",
+    )
+    covered = dict(
+        turns_taken=2,
+        remaining_probes=[],
+        project_names=["Ledger"],
+        visited_projects={"Ledger"},
+        visited_areas={"understanding", "ownership", "design_reasoning", "job_fit"},
+    )
+    assert planner.should_follow_up(weak, follow_ups_taken=0, **covered)
+    assert planner.should_follow_up(weak, follow_ups_taken=1, **covered)
+    assert not planner.should_follow_up(weak, follow_ups_taken=2, **covered)
+    assert planner.MAX_FOLLOW_UPS == 2
+
+
+def test_follow_up_never_steals_a_reserved_job_description_slot():
+    weak = _turn(
+        number=4,
+        outcome="below",
+        level=None,
+        project="Ledger",
+        probe_key="how",
+        answer="It reads a file and writes some rows.",
+        follow_up="Can you explain?",
+        question="How does Ledger work?",
+    )
+    jd = [
+        _probe(key="jd_%d" % index, area="job_fit", level=2, project="Job description")
+        for index in range(3)
+    ]
+    common = dict(
+        project_names=["Ledger"],
+        visited_projects={"Ledger"},
+        visited_areas={"understanding", "ownership", "design_reasoning", "job_fit"},
+    )
+    # Two slots left, three JD questions still open: no slack for a follow-up.
+    assert not planner.should_follow_up(
+        weak, turns_taken=8, remaining_probes=jd, jd_asked=0, **common
+    )
+    # One slot left with the third JD question open is reserved for that question.
+    assert not planner.should_follow_up(
+        weak, turns_taken=9, remaining_probes=jd[2:], jd_asked=2, **common
+    )
+    # Four slots left with three JD questions open leaves exactly one slack turn.
+    assert planner.should_follow_up(
+        weak, turns_taken=6, remaining_probes=jd, jd_asked=0, **common
+    )
+
+
+def test_typed_refusals_are_unanswered_and_earn_no_follow_up():
+    for phrase in ("I don't know", "i dont know", "same q", "Irrelevant?!", "idk"):
+        assert _is_refusal(phrase), phrase
+    assert not _is_refusal("I wrote the scheduler in Go and tested it with two bots.")
+
+    interviewer = Interviewer()
+    probe = _probe(
+        key="what",
+        area="understanding",
+        level=1,
+        project="Ledger",
+        question="What does Ledger do?",
+        follow_up="Name one thing a user can do with it.",
+    )
+    interviewer.queue = [probe]
+    interviewer.pending = probe
+    reply = interviewer.record("I dont know")
+    turn = interviewer.turns[-1]
+    assert turn.outcome == "unanswered"
+    assert turn.level is None
+    assert turn.follow_up is None
+    assert reply["follow_up"] is None
+    assert "nothing is concluded" in reply["assessment"]

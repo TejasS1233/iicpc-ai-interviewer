@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { classifyCitationKind, formatEvidenceChipLabel } from "../lib/citations"
-import { computeJobFitLevel } from "../lib/compare-selectors"
+import {
+  computeJobFitLevel,
+  formatJobFitCoverage,
+  jobFitCoverage,
+} from "../lib/compare-selectors"
 import { selectInterviewSavedSummary } from "../lib/interview-summary"
 import { normalizeRunsList, selectOverviewMetrics, filterRuns, countRunsByVerdict } from "../lib/runs-selectors"
 import type { RunListEntryDto, SessionDetailResponse } from "../types/api"
@@ -139,5 +143,17 @@ describe("runs selectors and adapters", () => {
         { requirement: "SQL", level: 2 },
       ]),
     ).toBe(2)
+  })
+
+  it("reports job-fit coverage separately from the averaged level", () => {
+    const entries = [
+      { requirement: "Python", level: 3 },
+      { requirement: "SQL", level: null },
+      { requirement: "Pipelines", level: null },
+    ]
+    expect(jobFitCoverage(entries)).toEqual({ assessed: 1, total: 3 })
+    expect(formatJobFitCoverage(entries)).toBe("1 of 3 assessed")
+    expect(formatJobFitCoverage([])).toBe("no requirements")
+    expect(jobFitCoverage(undefined)).toEqual({ assessed: 0, total: 0 })
   })
 })

@@ -3,11 +3,11 @@
   "turns": [
     {
       "question": null,
-      "answer": "emberkv is a project I wrote myself. The main pieces are emberkv, c++ and record. It also has store, acros and address."
+      "answer": "emberkv is a project I wrote myself. The main pieces are emberkv, c++ and table. It also has compaction, recovery and store."
     },
     {
       "question": null,
-      "answer": "pagesim is a project I wrote myself. The main pieces are pagesim, c++ and page. It also has evict, algorithm and fifo."
+      "answer": "pagesim is a project I wrote myself. The main pieces are pagesim, c++ and replacement. It also has page, simulator and clock."
     },
     {
       "question": null,
@@ -19,11 +19,7 @@
     },
     {
       "question": null,
-      "answer": "emberkv is a project I wrote myself. The main pieces are 3.6, benchmark and keys. It also has million, wrote, wrote and first."
-    },
-    {
-      "question": null,
-      "answer": "emberkv is a project I wrote myself. The main pieces are basic, crash and cut. It also has file, format, fsync and logg."
+      "answer": "emberkv is a project I wrote myself. The main pieces are storage, basic and file. It also has format, write-ahead, logg and fsync."
     },
     {
       "question": null,
@@ -31,7 +27,7 @@
     },
     {
       "question": null,
-      "answer": "In my own work I did this myself. The main pieces are c++, c++17 and contain. It also has cost, framework, lifetim and non-trivial."
+      "answer": "In my own work I did this myself. The main pieces are c++17, read and non-trivial. It also has c++, framework, understand and object."
     },
     {
       "question": null,

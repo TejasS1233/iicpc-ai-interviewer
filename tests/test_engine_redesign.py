@@ -198,6 +198,41 @@ def test_unanswered_turn_sets_explicit_outcome_and_emits_no_follow_up():
     assert filler.follow_up is None
 
 
+def test_what_rubric_is_disjoint_and_stops_reading_the_readme_at_the_first_section():
+    readme = (
+        "# Orbit\n\n"
+        "Orbit is a distributed benchmark platform that streams task results to a leaderboard.\n\n"
+        "## Installation\n\n"
+        "pip install orbit-tools\n"
+    )
+    source = "def main():\n    return 1\n" * 8
+    repo = _repo(
+        "orbit",
+        [
+            _code_file("README.md", readme, language="markdown", kind="doc"),
+            _code_file("orbit/main.py", source, language="python"),
+        ],
+    )
+    project = ResumeProject(
+        name="Orbit",
+        url=None,
+        descriptor="Distributed benchmark platform",
+        dates="",
+        claims=[Claim(text="Built a leaderboard for experiments", quote="leaderboard", order=0)],
+        order=0,
+    )
+    built = probes.build_probes(repo, project, [], "Test")
+    what = next(item for item in built if item.key == "what")
+    assert 3 <= len(what.rubric) <= 6
+    flattened = [word for group in what.rubric for word in group]
+    assert len(flattened) == len(set(flattened))
+    assert what.rubric[0] == ("orbit",)
+    assert any("python" in group for group in what.rubric)
+    words = set(flattened)
+    assert "leaderboard" in words and "benchmark" in words
+    assert "pip" not in words and "install" not in words
+
+
 def test_order_questions_covers_all_three_projects():
     ctxs = []
     for name in ("A", "B", "C"):
